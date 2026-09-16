@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from "react";
-import type { SectorConfig, PlanCode, CompanyEntity, SubscriptionIntent, Subscription } from "@/lib/types";
+import React, { useState, useEffect, useMemo } from "react";
+import type { SectorConfig, PlanCode, CompanyEntity, SubscriptionIntent, Subscription, SectorCity } from "@/lib/types";
+import { getCities } from "@/lib/registry";
+import { listSectorCities } from "@/services/sectorService";
 import { LogoMark } from "@/components/digione/icons";
 import { CommercialPaymentModal } from "@/components/company/CommercialPaymentModal";
 import {
@@ -149,7 +151,39 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
   const [legalName, setLegalName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [slug, setSlug] = useState("");
-  const [primaryCityId, setPrimaryCityId] = useState("shipyard");
+  const [primaryCityId, setPrimaryCityId] = useState(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const qCity = params.get("city") || params.get("cityId") || params.get("sectorCity");
+      if (qCity) return qCity;
+    }
+    return "shipyard";
+  });
+  const [sectorCities, setSectorCities] = useState<SectorCity[]>(() => getCities(config));
+
+  useEffect(() => {
+    listSectorCities()
+      .then((c) => {
+        if (c && c.length > 0) {
+          setSectorCities(c);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const citiesByCategory = useMemo(() => {
+    const groups: Record<string, SectorCity[]> = {};
+    (sectorCities || []).forEach((city) => {
+      const cat = city.category || "Maritime Industry Domains";
+      if (!groups[cat]) groups[cat] = [];
+      groups[cat].push(city);
+    });
+    Object.keys(groups).forEach((cat) => {
+      groups[cat].sort((a, b) => (a.domain || a.slug).localeCompare(b.domain || b.slug));
+    });
+    return groups;
+  }, [sectorCities]);
+
   const [officialWebsite, setOfficialWebsite] = useState("");
   const [officialEmail, setOfficialEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -1648,16 +1682,30 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="font-semibold text-graphite">Primary Sector City *</label>
+                      <div className="flex items-center justify-between">
+                        <label className="font-semibold text-graphite">Primary Sector City *</label>
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {sectorCities.length} Sectors Available
+                        </span>
+                      </div>
                       <select
                         value={primaryCityId}
                         onChange={(e) => setPrimaryCityId(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-line text-graphite text-xs focus:outline-none focus:border-royal focus:bg-white font-medium transition-all"
                       >
-                        <option value="shipyard">Shipyard City (Shipbuilding &amp; Repair)</option>
-                        <option value="port-authority">Port City (Port Operations &amp; Logistics)</option>
-                        <option value="offshore">Offshore City (Energy &amp; Subsea Operations)</option>
-                        <option value="maritime-services">Logistics City (Maritime Trade &amp; Cargo)</option>
+                        {Object.entries(citiesByCategory).map(([category, citiesInCat]) => (
+                          <optgroup key={category} label={category}>
+                            {citiesInCat.map((city) => {
+                              const cityVal = city.id || city.slug;
+                              const cityDisplay = city.domain || city.slug.toUpperCase();
+                              return (
+                                <option key={cityVal} value={cityVal}>
+                                  {cityDisplay} {city.shortDescription ? `— ${city.shortDescription}` : ""}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        ))}
                       </select>
                     </div>
 

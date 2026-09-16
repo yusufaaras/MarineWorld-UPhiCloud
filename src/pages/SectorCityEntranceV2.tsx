@@ -638,7 +638,7 @@ export function SectorCityEntranceV2({
 
                     <div className="pt-2 flex flex-wrap items-center gap-3">
                       <a
-                        href={`/enter/${city.slug}`}
+                        href={`/onboarding?city=${city.slug}`}
                         className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-royal hover:bg-royal-light text-white font-bold text-xs sm:text-sm uppercase tracking-wider transition-all duration-200 shadow-lg shadow-royal/20"
                       >
                         <span>RESERVE LANDMARK PRESENCE →</span>
@@ -858,7 +858,7 @@ export function SectorCityEntranceV2({
 
               {/* AVAILABLE COMMERCIAL PRESENCE INVENTORY CARDS */}
               <a
-                href={`/enter/${city.slug}`}
+                href={`/onboarding?city=${city.slug}`}
                 className="group relative border border-dashed border-slate-300 bg-slate-50/60 hover:border-royal hover:bg-royal/5/20 rounded-3xl p-6 sm:p-7 transition-all duration-300 flex flex-col justify-between min-h-[230px] space-y-4 shadow-2xs"
               >
                 <div className="space-y-3">
@@ -904,7 +904,7 @@ export function SectorCityEntranceV2({
               </a>
 
               <a
-                href={`/enter/${city.slug}`}
+                href={`/onboarding?city=${city.slug}`}
                 className="group relative border border-dashed border-slate-300 bg-slate-50/60 hover:border-royal hover:bg-royal/5/20 rounded-3xl p-6 sm:p-7 transition-all duration-300 flex flex-col justify-between min-h-[230px] space-y-4 shadow-2xs"
               >
                 <div className="space-y-3">
@@ -1251,7 +1251,7 @@ export function SectorCityEntranceV2({
 
             <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4">
               <a
-                href={`/enter/${city.slug}`}
+                href={`/onboarding?city=${city.slug}`}
                 className="w-full sm:w-auto px-8 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-full text-xs font-bold uppercase tracking-wider transition-colors inline-flex items-center justify-center gap-2 shadow-xs"
               >
                 <span>Establish Company Presence</span>

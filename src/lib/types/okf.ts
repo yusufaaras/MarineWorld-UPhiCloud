@@ -58,6 +58,46 @@ export interface OKFGroundingRules {
   citationRequired: boolean;
 }
 
+export interface OKFMediaItem {
+  url: string;
+  label?: string;
+  type?: string;
+  isCover?: boolean;
+  previewUrl?: string;
+  caption?: string;
+}
+
+export interface OKFSourceDocument {
+  id?: string;
+  title: string;
+  filename?: string;
+  fileType?: string;
+  size?: string;
+  url?: string;
+  uploadedAt?: string;
+  extractedText?: string;
+  summary?: string;
+  confidence?: number;
+  base64Data?: string;
+  origin?: string;
+  description?: string;
+}
+
+export interface OKFTechnicalBlueprint {
+  drawingNumber?: string;
+  modelArchetype?: string;
+  scale?: string;
+  approvalClass?: string;
+  datum?: string;
+  cadFileUrl?: string;
+  cadFileName?: string;
+  dimensions?: Record<string, string>;
+  billOfMaterials?: Array<{ item: string; partNumber?: string; qty?: string; material?: string }>;
+  drawings?: Array<{ id?: string; label: string; fileUrl: string; previewImages?: string[]; type?: string; description?: string }>;
+  notes?: string;
+  annotations?: string[];
+}
+
 export interface OKFDocument {
   okfVersion: "1.0";
   documentId: string;
@@ -78,9 +118,19 @@ export interface OKFDocument {
   classifications: string[];
   specifications: OKFSpecification[];
   certifications: string[];
+  standards?: string[];
   commercialParameters?: OKFCommercialParam;
   operationalBoundaries?: string[];
   tags: string[];
+
+  // Rich Media & Attached PDF Intelligence
+  mediaReferences?: OKFMediaItem[];
+  sourceDocuments?: OKFSourceDocument[];
+  technicalBlueprint?: OKFTechnicalBlueprint;
+  customAttributes?: OKFSpecification[];
+  serviceScope?: string[];
+  coverage?: string[];
+  deliveryModel?: string;
 
   // Content Representation
   summaryText: string;

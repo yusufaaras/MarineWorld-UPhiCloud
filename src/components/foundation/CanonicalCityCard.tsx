@@ -50,12 +50,9 @@ export function CanonicalSectorCityCard({ city }: { city: SectorCity }) {
         )}
       </div>
 
-      <div className="mt-8 flex gap-3 border-t border-line pt-5">
+      <div className="mt-8 border-t border-line pt-5">
         <DigiButton href={`/cities/${city.slug}`} size="sm" className="w-full" icon="arrowRight">
           ENTER CITY
-        </DigiButton>
-        <DigiButton href={`/enter/${city.slug}`} variant="secondary" size="sm" icon="key">
-          Portal
         </DigiButton>
       </div>
     </div>

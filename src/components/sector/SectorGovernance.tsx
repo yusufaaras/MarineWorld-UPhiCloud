@@ -20,7 +20,7 @@ export function SectorGovernance({ config }: { config: SectorConfig }) {
         <Reveal>
           <DigiSectionHeader
             id="governance-title"
-            index="08 / TRUST & COMPLIANCE"
+            index="10 / TRUST & COMPLIANCE"
             eyebrow={governance.eyebrow}
             title={governance.headline}
             lead={governance.lead}

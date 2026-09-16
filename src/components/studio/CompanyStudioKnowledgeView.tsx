@@ -66,7 +66,7 @@ import {
 import { SafeDeleteModal } from "@/components/studio/knowledge/SafeDeleteModal";
 import type { KnowledgeSourceType } from "@/lib/services/knowledgeIngestionService";
 import type { OKFDocument } from "@/lib/types/okf";
-import { buildOKFDocument } from "@/lib/services/okfService";
+import { buildOKFDocument, buildCompleteOKFDocumentFromOffering } from "@/lib/services/okfService";
 import { OKFDocumentViewerModal } from "./knowledge/OKFDocumentViewerModal";
 import { SERVICE_ACCOUNT_EMAIL, DEFAULT_ROOT_WORKSPACE } from "@/lib/services/googleDriveService";
 
@@ -126,21 +126,45 @@ export const CompanyStudioKnowledgeView: React.FC<CompanyStudioKnowledgeViewProp
   const [isOKFInspectOpen, setIsOKFInspectOpen] = useState(false);
 
   const handleInspectOKF = (doc: DocumentEntity) => {
-    const okf = buildOKFDocument({
-      documentId: doc.id,
-      title: doc.title,
-      entityType: doc.productId || doc.serviceId ? "PRODUCT" : "GENERAL_CORPORATE",
-      companyId,
-      offeringId: doc.productId || doc.serviceId,
-      sourceOrigin: doc.sourceType === "GOOGLE_DRIVE" ? "GOOGLE_DRIVE" : doc.sourceType === "URL" ? "URL_SOURCE" : "LOCAL_UPLOAD",
-      originalFileName: doc.title,
-      summaryText: (doc.metadata?.summaryText as string) || doc.title,
-      specifications: (doc.metadata?.specifications as any) || [],
-      certifications: (doc.metadata?.certifications as any) || (doc.documentType === "CERTIFICATE" ? [doc.title] : []),
-      commercialParameters: (doc.metadata?.commercialParameters as any),
-      confidenceScore: (doc.metadata?.confidenceScore as number) || 0.98,
-    });
-    setOkfInspectDoc(okf);
+    const linkedOfferingId = doc.productId || doc.serviceId;
+    const matchedOffering = linkedOfferingId ? offerings.find((o) => o.id === linkedOfferingId) : null;
+
+    if (matchedOffering) {
+      const fullDoc = buildCompleteOKFDocumentFromOffering(matchedOffering, { id: companyId, slug: "" }, doc.metadata as any);
+      setOkfInspectDoc(fullDoc);
+    } else {
+      const okf = buildOKFDocument({
+        documentId: doc.id,
+        title: doc.title,
+        entityType: linkedOfferingId ? "PRODUCT" : "GENERAL_CORPORATE",
+        companyId,
+        offeringId: linkedOfferingId,
+        sourceOrigin: doc.sourceType === "GOOGLE_DRIVE" ? "GOOGLE_DRIVE" : doc.sourceType === "URL" ? "URL_SOURCE" : "LOCAL_UPLOAD",
+        originalFileName: doc.title,
+        summaryText: (doc.metadata?.summaryText as string) || doc.summary || doc.title,
+        rawContent: (doc as any).content || (doc.metadata?.fullOkfMarkdown as string) || doc.summary || doc.title,
+        specifications: (doc.metadata?.specifications as any) || [],
+        certifications: (doc.metadata?.certifications as any) || (doc.documentType === "CERTIFICATE" ? [doc.title] : []),
+        standards: (doc.metadata?.standards as any) || [],
+        sourceDocuments: [
+          {
+            id: doc.id,
+            title: doc.title,
+            filename: doc.title.endsWith(".pdf") ? doc.title : `${doc.title}.pdf`,
+            fileType: "application/pdf",
+            size: "1.5 MB",
+            url: doc.fileReferences?.[0] || undefined,
+            uploadedAt: doc.createdAt,
+            extractedText: (doc as any).content || (doc.metadata?.extractedText as string) || doc.summary || "",
+            summary: doc.summary || `${doc.title} source record.`,
+            confidence: 0.99,
+          },
+        ],
+        commercialParameters: (doc.metadata?.commercialParameters as any),
+        confidenceScore: (doc.metadata?.confidenceScore as number) || 0.98,
+      });
+      setOkfInspectDoc(okf);
+    }
     setIsOKFInspectOpen(true);
   };
 

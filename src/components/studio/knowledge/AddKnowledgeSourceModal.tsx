@@ -293,13 +293,30 @@ export const AddKnowledgeSourceModal: React.FC<AddKnowledgeSourceModalProps> = (
         // Construct canonical OKF document
         const okfDoc = buildOKFDocument({
           title: result.documentTitle,
-          entityType: result.detectedOfferingId ? "PRODUCT" : "GENERAL_CORPORATE",
+          entityType: result.classification === "PRODUCT_DATASHEET" ? "PRODUCT" : "GENERAL_CORPORATE",
           companyId,
-          sourceOrigin: payload.sourceType === "GOOGLE_DRIVE" ? "GOOGLE_DRIVE" : payload.sourceType === "URL_SOURCE" ? "URL_SOURCE" : "LOCAL_UPLOAD",
+          offeringId: selectedOfferingId || undefined,
+          sourceOrigin: payload.sourceType === "GOOGLE_DRIVE" ? "GOOGLE_DRIVE" : payload.sourceType === "URL" ? "URL_SOURCE" : "LOCAL_UPLOAD",
           originalFileName: payload.fileName || result.documentTitle,
           driveFileId: payload.sourceType === "GOOGLE_DRIVE" ? selectedDriveItem?.id : undefined,
           drivePath: payload.googleDrivePath || (selectedDriveItem ? `MarineWorld_Workspace/${selectedDriveItem.name}` : undefined),
           summaryText: result.summaryText || `${result.documentTitle} technical knowledge document.`,
+          rawContent: result.rawContent || result.summaryText,
+          sourceDocuments: [
+            {
+              id: `doc-${Date.now()}`,
+              title: result.documentTitle,
+              filename: payload.fileName || `${result.documentTitle}.pdf`,
+              fileType: payload.mimeType || "application/pdf",
+              size: payload.fileSize ? `${(payload.fileSize / (1024 * 1024)).toFixed(1)} MB` : "1.2 MB",
+              url: payload.fileUrl,
+              uploadedAt: new Date().toISOString(),
+              extractedText: result.rawContent || result.summaryText || "",
+              summary: result.summaryText,
+              confidence: result.confidenceScore || 0.98,
+              origin: payload.sourceType === "GOOGLE_DRIVE" ? "GOOGLE_DRIVE" : "LOCAL_UPLOAD",
+            },
+          ],
           specifications: result.structuredFacts.map((f) => ({
             key: f.field,
             label: f.fieldLabel,

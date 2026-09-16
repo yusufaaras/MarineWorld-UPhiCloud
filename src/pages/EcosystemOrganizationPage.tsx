@@ -18,7 +18,6 @@ import { EcosystemSidebar, type EcosystemNavTab } from "@/components/ecosystem/E
 import { EcosystemHeaderMobile } from "@/components/ecosystem/EcosystemHeaderMobile";
 import { EcosystemEntryPage } from "@/components/ecosystem/EcosystemEntryPage";
 import { EcosystemInviteModal } from "@/components/ecosystem/EcosystemInviteModal";
-import { EcosystemAuthModal } from "@/components/ecosystem/EcosystemAuthModal";
 
 import { EcosystemOverviewView } from "@/components/ecosystem/views/EcosystemOverviewView";
 import { EcosystemMembersView } from "@/components/ecosystem/views/EcosystemMembersView";
@@ -65,7 +64,6 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
   const [activeTab, setActiveTab] = useState<EcosystemNavTab>(getTabFromUrl());
   const [activeOrg, setActiveOrg] = useState<EcosystemOrganizationSummary | null>(null);
   const [inviteModalOpen, setInviteModalOpen] = useState<boolean>(false);
-  const [switcherModalOpen, setSwitcherModalOpen] = useState<boolean>(false);
 
   // Resolve active ecosystem organization context strictly by authenticated tenant
   const refreshContext = () => {
@@ -99,10 +97,6 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
     window.history.pushState({}, "", `/ecosystem/dashboard?tab=${tab}`);
   };
 
-  const handleSwitchContext = () => {
-    setSwitcherModalOpen(true);
-  };
-
   const handleSignOut = () => {
     signOutCurrentUser();
     setActiveOrg(null);
@@ -133,7 +127,6 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
           activeTab={activeTab}
           onTabChange={handleTabChange}
           organization={activeOrg}
-          onSwitchContext={handleSwitchContext}
           onSignOut={handleSignOut}
           onNavigate={navigateTo}
         />
@@ -144,7 +137,6 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
         activeTab={activeTab}
         onTabChange={handleTabChange}
         organization={activeOrg}
-        onSwitchContext={handleSwitchContext}
         onSignOut={handleSignOut}
         onNavigate={navigateTo}
       />
@@ -227,16 +219,6 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
         isOpen={inviteModalOpen}
         organization={activeOrg}
         onClose={() => setInviteModalOpen(false)}
-      />
-
-      <EcosystemAuthModal
-        isOpen={switcherModalOpen}
-        currentOrgId={activeOrg.id}
-        onClose={() => setSwitcherModalOpen(false)}
-        onSuccess={(org) => {
-          setActiveOrg(org);
-          setSwitcherModalOpen(false);
-        }}
       />
     </div>
   );

@@ -34,8 +34,25 @@ export function IndustryDomainsPage({ config }: { config: SectorConfig }) {
       });
   }, []);
 
-  const cities = liveCities;
-  const domains = liveDomains;
+  const CANONICAL_DOMAIN_ORDER = [
+    "industrial-manufacturing",
+    "maritime-services",
+    "yachting-lifestyle",
+    "finance-legal",
+    "marine-technology",
+    "offshore-subsea",
+    "real-estate-hospitality",
+    "governance",
+  ];
+
+  const cities = liveCities.length > 0 ? liveCities : getCities(config);
+  const baseDomains = liveDomains.length > 0 ? liveDomains : getMarineDomains();
+  const domains = [...baseDomains].sort((a, b) => {
+    const idxA = CANONICAL_DOMAIN_ORDER.indexOf(a.slug || a.id);
+    const idxB = CANONICAL_DOMAIN_ORDER.indexOf(b.slug || b.id);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    return (a.sortOrder || 99) - (b.sortOrder || 99);
+  });
 
   const breadcrumbs = [
     { label: "MARINEWORLD", href: "/" },

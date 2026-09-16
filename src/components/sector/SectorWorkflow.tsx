@@ -13,7 +13,7 @@ export function SectorWorkflow({ config }: { config: SectorConfig }) {
         <Reveal>
           <DigiSectionHeader
             id="workflow-title"
-            index="07 / WORKFLOW"
+            index="09 / WORKFLOW"
             eyebrow={workflow.eyebrow}
             title={workflow.headline}
             lead={workflow.lead}

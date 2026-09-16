@@ -41,22 +41,24 @@ import {
   ArrowUpRight,
   Package,
   Wrench,
+  Box,
 } from "lucide-react";
-import type { CompanyOffering, CompanyProfile } from "@/lib/types";
+import { type CompanyOffering, type CompanyProfile, hasActiveBlueprint } from "@/lib/types";
 import { getCompanyProducts, getCompanyServices } from "@/lib/registry";
 import { ShareProtocolModal } from "./ShareProtocolModal";
 import { CommercialInquiryModal } from "./CommercialInquiryModal";
 import { answerOfferingAdvisorQuery, answerOfferingAdvisorQueryAsync, resolvePdfAsBase64, pdfBase64Cache, stripOKFTerminology } from "@/lib/services/offeringAIService";
 import { initializeCanonicalOfferingDefaults } from "@/lib/services/offeringEntityService";
 import type { OKFDocument } from "@/lib/types/okf";
-import { buildOKFDocument, getCompanyOKFDocuments } from "@/lib/services/okfService";
+import { buildOKFDocument, getCompanyOKFDocuments, buildCompleteOKFDocumentFromOffering } from "@/lib/services/okfService";
 import { OKFDocumentViewerModal } from "@/components/studio/knowledge/OKFDocumentViewerModal";
 import { getCurrentAuthSession, subscribeAuthState, isCompanyOwner } from "@/lib/services/securityService";
 import { resolveAccessContext } from "@/lib/services/accessContextService";
 import type { AuthContext } from "@/lib/auth/developmentAuthProvider";
 import { buildOKFSchemaOrg, injectOKFMetaAndLinks, injectJsonLd } from "@/lib/services/schemaOrgService";
+import { TechnicalBlueprint3DViewer } from "@/components/offering/TechnicalBlueprint3DViewer";
 
-export type ModalTab = "overview" | "media" | "downloads" | "company";
+export type ModalTab = "overview" | "media" | "blueprint" | "downloads" | "company";
 
 export const formatMediaImageUrl = (url?: string): string => {
   if (!url) return "";
@@ -311,6 +313,7 @@ export function ProductExperienceModal({
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [showFullSpecs, setShowFullSpecs] = useState(false);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
+  const [isBlueprintExpanded, setIsBlueprintExpanded] = useState(false);
 
   // Focus trap refs
   const modalContainerRef = useRef<HTMLDivElement>(null);
@@ -323,10 +326,19 @@ export function ProductExperienceModal({
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Direct canonical entity resolution
   const activeOffering = useMemo(() => {
     return initializeCanonicalOfferingDefaults(activeOfferingRaw, company);
   }, [activeOfferingRaw, company]);
+
+  const canShowBlueprint = useMemo(() => {
+    return hasActiveBlueprint(activeOffering);
+  }, [activeOffering]);
+
+  useEffect(() => {
+    if (activeTab === "blueprint" && !canShowBlueprint) {
+      setActiveTab("overview");
+    }
+  }, [activeTab, canShowBlueprint]);
 
   // Track active auth session & check if current user is owner of this offering's company
   const [authSession, setAuthSession] = useState<AuthContext>(() => getCurrentAuthSession());
@@ -417,53 +429,9 @@ export function ProductExperienceModal({
     }
   }, [company?.id, activeOffering.id, activeOffering.name]);
 
-  // Sealed OKF Document Resolution for this offering
+  // Sealed OKF Document Resolution for this offering - Fully aggregates all specs, PDF text, media, drawings & standards
   const activeOfferingOKFDoc = useMemo<OKFDocument>(() => {
-    if (firestoreOKFDoc) return firestoreOKFDoc;
-    if (activeOffering.okfDocument) return activeOffering.okfDocument;
-
-    const specsArray: any[] = [];
-    if (activeOffering.specifications) {
-      Object.entries(activeOffering.specifications).forEach(([k, v]) => {
-        specsArray.push({
-          key: k,
-          label: k,
-          value: String(v),
-          confidence: 0.98,
-          category: "GENERAL",
-        });
-      });
-    }
-
-    const docSources = [
-      ...(activeOffering.groundingSources || []),
-      ...(activeOffering.sourceDocuments || []),
-    ];
-    const fullExtracted = docSources.map((d) => d.extractedText || d.summary || "").filter(Boolean).join("\n\n");
-
-    return buildOKFDocument({
-      documentId: `okf-offering-${activeOffering.id}`,
-      title: activeOffering.name,
-      entityType: activeOffering.type === "service" ? "SERVICE" : "PRODUCT",
-      companyId: company.id,
-      companySlug: company.slug,
-      offeringId: activeOffering.id,
-      offeringSlug: activeOffering.slug,
-      sourceOrigin: "LOCAL_UPLOAD",
-      originalFileName: `${activeOffering.name}_Technical_Datasheet.pdf`,
-      summaryText: activeOffering.shortDescription || activeOffering.detailedDescription || `${activeOffering.name} verified engineering specification.`,
-      rawContent: fullExtracted || `${activeOffering.name}\n${activeOffering.shortDescription || ""}\n${activeOffering.detailedDescription || ""}`,
-      specifications: specsArray,
-      certifications: activeOffering.certifications || [],
-      commercialParameters: {
-        price: activeOffering.price || activeOffering.commercialInformation?.price,
-        currency: activeOffering.currency || activeOffering.commercialInformation?.currency || "USD",
-        pricingModel: activeOffering.commercialInformation?.pricingType || "Fixed",
-        leadTimeDays: activeOffering.commercialInformation?.leadTime ? parseInt(activeOffering.commercialInformation.leadTime) || undefined : undefined,
-      },
-      operationalBoundaries: activeOffering.applications || [],
-      confidenceScore: 0.99,
-    });
+    return buildCompleteOKFDocumentFromOffering(activeOffering, company, firestoreOKFDoc);
   }, [activeOffering, company, firestoreOKFDoc]);
 
 
@@ -534,6 +502,24 @@ export function ProductExperienceModal({
           url,
           badgeTag: m.isCover ? "COVER IMAGE" : (m.type || typeLabel).toUpperCase(),
         });
+      });
+    }
+
+    // Add user-uploaded technical blueprint drawings if available
+    if (canShowBlueprint) {
+      const tbDrawings = activeOffering.technicalBlueprint?.drawings || [];
+      tbDrawings.forEach((d, idx) => {
+        const dwgUrl = d.previewImages && d.previewImages.length > 0 ? d.previewImages[0] : d.fileUrl;
+        if (dwgUrl && !items.some((i) => i.url === formatMediaImageUrl(dwgUrl))) {
+          items.push({
+            id: d.id || `tb-dwg-${idx}`,
+            type: "technical_drawing",
+            typeLabel: "Blueprint",
+            title: d.label || `${activeOffering.name} — Technical Drawing`,
+            url: formatMediaImageUrl(dwgUrl),
+            badgeTag: "BLUEPRINT",
+          });
+        }
       });
     }
 
@@ -1036,8 +1022,36 @@ export function ProductExperienceModal({
           </div>
         </div>
 
-        {/* TOP DUAL-PANE BODY AREA (LEFT: PRODUCT/SERVICE | RIGHT: AI ADVISOR) */}
-        <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 divide-y lg:divide-y-0 lg:divide-x divide-line">
+        {/* FULL-WIDTH 3D TECHNICAL BLUEPRINT & SCHEMATICS STUDIO VIEW (WHEN USER EXPANDS FULLSCREEN) */}
+        {isBlueprintExpanded ? (
+          <div className="flex-1 flex flex-col overflow-hidden bg-white">
+            <TechnicalBlueprint3DViewer
+              offering={activeOffering}
+              mediaGallery={mediaGallery}
+              operationalImageryCount={mediaGallery.length}
+              isExpanded={true}
+              onToggleExpand={() => setIsBlueprintExpanded(false)}
+              onSwitchToOperationalImagery={() => {
+                setIsBlueprintExpanded(false);
+                setActiveTab("overview");
+              }}
+              onOpenLightbox={(mediaItem) => {
+                const idx = mediaGallery.findIndex(
+                  (m) => m.id === mediaItem.id || m.url === mediaItem.url
+                );
+                if (idx !== -1) {
+                  setActiveMediaIndex(idx);
+                  setLightboxIndex(idx);
+                }
+                setIsLightboxOpen(true);
+              }}
+              onClose={onClose}
+              className="flex-1"
+            />
+          </div>
+        ) : (
+          /* TOP DUAL-PANE BODY AREA (LEFT: PRODUCT/SERVICE | RIGHT: AI ADVISOR) */
+          <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 divide-y lg:divide-y-0 lg:divide-x divide-line">
 
           {/* LEFT PANE (50%): OFFERING SPECIFICATION RECORD */}
           <div className="flex-1 lg:w-1/2 flex flex-col overflow-hidden bg-white">
@@ -1085,6 +1099,7 @@ export function ProductExperienceModal({
               {[
                 { id: "overview", label: "OVERVIEW", icon: Info },
                 { id: "media", label: `MEDIA (${mediaGallery.length})`, icon: ImageIcon },
+                ...(canShowBlueprint ? [{ id: "blueprint" as ModalTab, label: "3D BLUEPRINT", icon: Box }] : []),
                 { id: "downloads", label: `DOCUMENTS (${downloadDocs.length})`, icon: FolderDown },
                 { id: "company", label: "COMPANY", icon: Building2 },
               ].map((tab) => {
@@ -1100,8 +1115,8 @@ export function ProductExperienceModal({
                     id={`btn-tab-${tab.id}`}
                     onClick={() => setActiveTab(tab.id as ModalTab)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card-xs text-[10.5px] font-bold uppercase tracking-[0.12em] transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isSelected
-                        ? "bg-white text-royal border border-line shadow-2xs"
-                        : "text-stone hover:text-graphite hover:bg-white/60"
+                      ? "bg-white text-royal border border-line shadow-2xs"
+                      : "text-stone hover:text-graphite hover:bg-white/60"
                       }`}
                   >
                     <TabIcon className="w-3.5 h-3.5 text-royal" />
@@ -1112,7 +1127,7 @@ export function ProductExperienceModal({
             </div>
 
             {/* Left Pane Tab Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            <div className={`flex-1 flex flex-col ${activeTab === "blueprint" ? "overflow-hidden p-0" : "overflow-y-auto p-6 space-y-5"}`}>
 
               {/* TAB 1: OVERVIEW */}
               {activeTab === "overview" && (
@@ -1346,8 +1361,8 @@ export function ProductExperienceModal({
                             type="button"
                             onClick={() => setActiveMediaIndex(idx)}
                             className={`group relative w-20 h-14 rounded-card-xs overflow-hidden border transition shrink-0 cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isActive
-                                ? "border-royal ring-2 ring-royal/40 shadow-sm scale-105"
-                                : "border-line opacity-75 hover:opacity-100 hover:border-slate-400"
+                              ? "border-royal ring-2 ring-royal/40 shadow-sm scale-105"
+                              : "border-line opacity-75 hover:opacity-100 hover:border-slate-400"
                               }`}
                             title={m.title}
                             aria-label={`View thumbnail ${idx + 1} of ${mediaGallery.length}: ${m.title}`}
@@ -1380,6 +1395,42 @@ export function ProductExperienceModal({
                       })}
                     </div>
                   </div>
+
+                  {/* 3D Blueprint Quick Access Banner */}
+                  {canShowBlueprint && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("blueprint")}
+                        className="w-full flex items-center justify-between p-3 rounded-card-sm border border-cyan-500/30 bg-gradient-to-r from-slate-900 via-slate-850 to-cyan-950 text-white hover:border-cyan-400 hover:shadow-md transition group text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shrink-0 group-hover:scale-105 transition">
+                            <Box className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                                3D Technical Blueprint & Schematics
+                              </span>
+                              {activeOffering.technicalBlueprint?.drawingNumber && (
+                                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-500/40">
+                                  {activeOffering.technicalBlueprint.drawingNumber}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-slate-400 truncate">
+                              Interactive CAD vector model, general arrangement cutaway & engineering specs
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 text-[10px] font-mono font-bold text-cyan-400 uppercase tracking-wider shrink-0 bg-cyan-500/10 px-2.5 py-1 rounded border border-cyan-400/30 group-hover:bg-cyan-500/20 transition ml-2">
+
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </div>
+                      </button>
+                    </div>
+                  )}
 
                   {/* TWO CLEARLY DIFFERENTIATED CTAs (PROBLEM 4 FIX) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -1590,6 +1641,37 @@ export function ProductExperienceModal({
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* TAB: 3D BLUEPRINT / SCHEMATICS */}
+              {activeTab === "blueprint" && (
+                <div
+                  role="tabpanel"
+                  id="tabpanel-blueprint"
+                  aria-labelledby="btn-tab-blueprint"
+                  className="flex-1 flex flex-col h-full overflow-hidden animate-in fade-in duration-150"
+                >
+                  <TechnicalBlueprint3DViewer
+                    offering={activeOffering}
+                    mediaGallery={mediaGallery}
+                    operationalImageryCount={mediaGallery.length}
+                    isExpanded={false}
+                    onToggleExpand={() => setIsBlueprintExpanded(true)}
+                    onSwitchToOperationalImagery={() => setActiveTab("overview")}
+                    onOpenLightbox={(mediaItem) => {
+                      const idx = mediaGallery.findIndex(
+                        (m) => m.id === mediaItem.id || m.url === mediaItem.url
+                      );
+                      if (idx !== -1) {
+                        setActiveMediaIndex(idx);
+                        setLightboxIndex(idx);
+                      }
+                      setIsLightboxOpen(true);
+                    }}
+                    onClose={onClose}
+                    className="flex-1"
+                  />
                 </div>
               )}
 
@@ -2060,6 +2142,7 @@ export function ProductExperienceModal({
           </div>
 
         </div>
+        )}
 
         {/* BOTTOM ROW: CATALOG ITEMS CAROUSEL (PROBLEM 5 FIX: SINGLE BROWSE STRIP) */}
         <div className="px-6 py-2.5 bg-canvas border-t border-line flex flex-col sm:flex-row sm:items-center gap-3 shrink-0 font-sans">
@@ -2099,8 +2182,8 @@ export function ProductExperienceModal({
                     if (onSelectOffering) onSelectOffering(item);
                   }}
                   className={`flex items-center gap-2 p-1.5 pr-3 rounded-card-sm border transition-all shrink-0 cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isCurrent
-                      ? "bg-white border-royal ring-1 ring-royal/30 shadow-xs"
-                      : "bg-white/80 border-line hover:border-slate-300 hover:bg-white"
+                    ? "bg-white border-royal ring-1 ring-royal/30 shadow-xs"
+                    : "bg-white/80 border-line hover:border-slate-300 hover:bg-white"
                     }`}
                   aria-label={`View offering: ${item.name}`}
                 >
@@ -2148,37 +2231,39 @@ export function ProductExperienceModal({
           role="dialog"
           aria-modal="true"
           aria-label="Enlarged media view"
-          className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-6 animate-in fade-in duration-200 font-sans"
+          className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-6 animate-in fade-in duration-200 font-sans"
+          onClick={() => setIsLightboxOpen(false)}
         >
           <div
             ref={lightboxContainerRef}
             tabIndex={-1}
-            className="relative w-full max-w-5xl h-[88vh] max-h-[820px] bg-white rounded-card-lg border border-line shadow-2xl flex flex-col justify-between p-4 sm:p-5 overflow-hidden animate-in zoom-in-95 duration-200 focus:outline-hidden"
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-5xl h-[88vh] max-h-[820px] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col justify-between p-4 sm:p-5 overflow-hidden animate-in zoom-in-95 duration-200 focus:outline-hidden"
           >
             {/* Lightbox Top Bar */}
-            <div className="flex items-center justify-between gap-4 border-b border-line pb-3 shrink-0">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-200/90 pb-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="px-2.5 py-1 rounded-card-xs bg-royal text-white text-[10px] font-bold uppercase tracking-wider shrink-0">
+                <span className="px-2.5 py-1 rounded-md bg-royal text-white text-[10px] font-bold uppercase tracking-wider shrink-0">
                   {mediaGallery[lightboxIndex]?.typeLabel}
                 </span>
                 <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-graphite truncate uppercase">
+                  <h3 className="text-sm font-bold text-slate-900 truncate uppercase">
                     {mediaGallery[lightboxIndex]?.title}
                   </h3>
-                  <p className="text-[11px] text-stone truncate font-medium">
-                    {activeOffering.name} — <span className="font-semibold text-graphite">{displayName}</span>
+                  <p className="text-[11px] text-slate-500 truncate font-medium">
+                    {activeOffering.name} — <span className="font-semibold text-slate-800">{displayName}</span>
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0 font-mono text-xs">
-                <span className="text-stone font-bold bg-canvas border border-line px-2.5 py-1 rounded-card-xs">
+                <span className="text-slate-700 font-bold bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">
                   {lightboxIndex + 1} / {mediaGallery.length}
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsLightboxOpen(false)}
-                  className="w-8 h-8 rounded-card-xs border border-line bg-canvas hover:bg-soft text-stone hover:text-graphite flex items-center justify-center transition cursor-pointer shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                   title="Close Lightbox (Esc)"
                   aria-label="Close enlarged media lightbox"
                 >
@@ -2192,14 +2277,14 @@ export function ProductExperienceModal({
               <button
                 type="button"
                 onClick={() => setLightboxIndex((prev) => (prev - 1 + mediaGallery.length) % mediaGallery.length)}
-                className="w-10 h-10 rounded-full bg-white hover:bg-soft text-graphite hover:text-royal border border-line flex items-center justify-center transition shrink-0 z-10 cursor-pointer shadow-xs ml-1 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                className="w-10 h-10 rounded-full bg-white hover:bg-slate-100 text-slate-700 hover:text-royal border border-slate-200 flex items-center justify-center transition shrink-0 z-10 cursor-pointer shadow-sm ml-1 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                 title="Previous Media (Left Arrow)"
                 aria-label="View previous media item"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
 
-              <div className="flex-1 flex flex-col items-center justify-center p-2 max-h-[62vh] min-h-0 bg-canvas/50 rounded-card-md border border-line/60 mx-2 overflow-auto">
+              <div className="flex-1 flex flex-col items-center justify-center p-2 max-h-[62vh] min-h-0 bg-slate-50/50 rounded-xl border border-slate-200/80 mx-2 overflow-auto">
                 {mediaGallery[lightboxIndex]?.url?.toLowerCase().includes(".pdf") ? (
                   <div className="w-full h-full flex flex-col items-center justify-center space-y-3 p-4">
                     <iframe

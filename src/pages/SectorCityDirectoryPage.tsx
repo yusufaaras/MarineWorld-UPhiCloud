@@ -181,7 +181,7 @@ export function SectorCityDirectoryPage({
         <section className="max-w-3xl mx-auto text-center pt-24 px-4">
            <div className="h-px w-24 bg-slate-200 mx-auto mb-12"></div>
            <a
-              href={`/enter/${city.slug}`}
+              href={`/cities/${city.slug}`}
               className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 uppercase tracking-widest hover:opacity-70 transition-opacity"
             >
               <span>Establish your commercial presence</span>

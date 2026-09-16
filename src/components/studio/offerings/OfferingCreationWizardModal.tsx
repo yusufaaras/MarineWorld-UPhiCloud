@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   X,
   FileText,
@@ -26,6 +26,7 @@ import {
   RotateCcw,
   Check,
   Layers,
+  Layout,
   Clock,
   BookOpen,
   Folder,
@@ -39,6 +40,15 @@ import {
   Maximize2,
   RefreshCw,
   ExternalLink,
+  Box,
+  Ship,
+  RotateCw,
+  Compass,
+  Anchor,
+  Zap,
+  FileCode,
+  Ruler,
+  Sliders,
 } from "lucide-react";
 import type {
   CompanyOffering,
@@ -50,7 +60,13 @@ import type {
   AdvisorConversationPriority,
   AdvisorCommunicationStyle,
   DocumentEntity,
+  BlueprintModelArchetype,
+  BlueprintDimensions,
+  OfferingTechnicalBlueprint,
+  TechnicalDrawingItem,
+  DrawingTypeCode,
 } from "@/lib/types";
+import { TechnicalBlueprint3DViewer } from "@/components/offering/TechnicalBlueprint3DViewer";
 import {
   simulateAIExtractionFromDocument,
   extractOfferingWithGemini,
@@ -79,7 +95,7 @@ import {
   validateStorageFile,
 } from "@/lib/services/storageService";
 import type { OKFDocument } from "@/lib/types/okf";
-import { buildOKFDocument, saveOKFDocumentToFirestore } from "@/lib/services/okfService";
+import { buildOKFDocument, saveOKFDocumentToFirestore, buildCompleteOKFDocumentFromOffering } from "@/lib/services/okfService";
 import { OKFDocumentViewerModal } from "@/components/studio/knowledge/OKFDocumentViewerModal";
 import { GoogleDriveBrowserModal } from "@/components/studio/knowledge/GoogleDriveBrowserModal";
 
@@ -110,6 +126,7 @@ export type WizardStep =
   | "PARSING"
   | "REVIEW_DRAFT"
   | "MEDIA"
+  | "BLUEPRINT_3D"
   | "ADVISOR_CONFIG";
 
 interface OfferingCreationWizardModalProps {
@@ -134,9 +151,11 @@ const AVAILABLE_ROLES: AdvisorRole[] = [
 
 const AVAILABLE_PRIORITIES: AdvisorConversationPriority[] = [
   "Technical Specifications",
-  "Commercial Terms",
-  "Class & Certification",
-  "Applications & Integrations",
+  "Applications & Suitability",
+  "Certifications & Compliance",
+  "Commercial Information",
+  "Availability & Lead Time",
+  "RFQ / Offer Requests",
 ];
 
 const SUGGESTED_PARAMETERS = [
@@ -224,6 +243,102 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   const [status, setStatus] = useState<"ACTIVE" | "DRAFT" | "ARCHIVED">(
     (initialOffering?.status as any) || "ACTIVE"
   );
+
+  // Live consolidated OKF document keeping 100% fidelity with all user edits, PDF extractions, media, and blueprints
+  const currentLiveOKFDoc = useMemo<OKFDocument>(() => {
+    const specsRecord: Record<string, string> = {};
+    specifications.forEach((s) => {
+      if (s.key && s.value) {
+        specsRecord[s.key] = s.unit ? `${s.value} ${s.unit}` : s.value;
+      }
+    });
+
+    const currentDraftOffering = {
+      id: initialOffering?.id || `offering-${Date.now()}`,
+      name: name || "New Offering",
+      slug: (name || "offering").toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      type: offeringType,
+      category,
+      shortDescription,
+      detailedDescription,
+      specifications: specsRecord,
+      applications,
+      certifications,
+      standards,
+      mediaReferences: mediaList,
+      media: mediaList,
+      groundingSources,
+      technicalBlueprint: {
+        drawingNumber: blueprintDrawingNumber,
+        modelArchetype: blueprintArchetype,
+        scale: blueprintScale,
+        approvalClass: blueprintClass,
+        datum: blueprintDatum,
+        cadFileUrl: blueprintCadFileUrl,
+        cadFileName: blueprintCadFileName,
+        customDimensions: blueprintDimensions,
+        billOfMaterials: blueprintBOM,
+        drawings: blueprintDrawings,
+        enabled: is3DCadActive,
+      },
+      commercialInformation: {
+        price,
+        currency,
+        pricingType,
+        pricingGuidance,
+        incoterms,
+        leadTime,
+        warranty,
+        minOrderQty,
+      },
+      serviceScope,
+      coverage,
+      deliveryModel,
+    };
+
+    return buildCompleteOKFDocumentFromOffering(
+      currentDraftOffering,
+      { id: companyId, slug: "" },
+      offeringOKFDoc
+    );
+  }, [
+    name,
+    offeringType,
+    category,
+    shortDescription,
+    detailedDescription,
+    specifications,
+    applications,
+    certifications,
+    standards,
+    mediaList,
+    groundingSources,
+    blueprintDrawingNumber,
+    blueprintArchetype,
+    blueprintScale,
+    blueprintClass,
+    blueprintDatum,
+    blueprintCadFileUrl,
+    blueprintCadFileName,
+    blueprintDimensions,
+    blueprintBOM,
+    blueprintDrawings,
+    is3DCadActive,
+    price,
+    currency,
+    pricingType,
+    pricingGuidance,
+    incoterms,
+    leadTime,
+    warranty,
+    minOrderQty,
+    serviceScope,
+    coverage,
+    deliveryModel,
+    companyId,
+    initialOffering,
+    offeringOKFDoc,
+  ]);
   const [fieldConfirmations, setFieldConfirmations] = useState<Record<string, "AI_EXTRACTED" | "COMPANY_CONFIRMED">>(
     initialOffering?.fieldConfirmations || {}
   );
@@ -314,6 +429,566 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   const [sourceAttribution, setSourceAttribution] = useState<string>(
     initialOffering?.groundingSources?.[0]?.filename || ""
   );
+
+  // 3D Technical Blueprint / Schematics State
+  const initialTb = initialOffering?.technicalBlueprint;
+  const [blueprintModelArchetype, setBlueprintModelArchetype] = useState<BlueprintModelArchetype>(
+    initialTb?.modelArchetype || (
+      (initialOffering?.category?.toLowerCase().includes("propulsion") || initialOffering?.name?.toLowerCase().includes("thruster") || initialOffering?.name?.toLowerCase().includes("propeller")) ? "propulsion" :
+      (initialOffering?.category?.toLowerCase().includes("sensor") || initialOffering?.name?.toLowerCase().includes("sonar") || initialOffering?.name?.toLowerCase().includes("radar")) ? "sensor" :
+      (initialOffering?.category?.toLowerCase().includes("winch") || initialOffering?.name?.toLowerCase().includes("crane") || initialOffering?.name?.toLowerCase().includes("deck")) ? "deck" :
+      (initialOffering?.category?.toLowerCase().includes("power") || initialOffering?.name?.toLowerCase().includes("generator") || initialOffering?.name?.toLowerCase().includes("battery")) ? "power" :
+      "vessel"
+    )
+  );
+
+  const [blueprintDrawingNumber, setBlueprintDrawingNumber] = useState<string>(
+    initialTb?.drawingNumber || `DWG-${(initialOffering?.code || initialOffering?.id || "NAVAL").slice(0, 8).toUpperCase()}-3D-GA`
+  );
+
+  const [blueprintApprovalClass, setBlueprintApprovalClass] = useState<string>(
+    initialTb?.approvalClass || (initialOffering?.certifications?.[0] || "DNV +1A1 / IMO Tier III")
+  );
+
+  const [blueprintScale, setBlueprintScale] = useState<string>(
+    initialTb?.scale || "1:100 Metric"
+  );
+
+  const [blueprintDatum, setBlueprintDatum] = useState<string>(
+    initialTb?.datum || "Baseline (BL) // AP"
+  );
+
+  const [blueprintDimensions, setBlueprintDimensions] = useState<BlueprintDimensions>(
+    initialTb?.customDimensions || {
+      length: "",
+      beam: "",
+      height: "",
+      draft: "",
+      depth: "",
+      diameter: "",
+      power: "",
+      weight: "",
+      speed: "",
+      deadweight: "",
+    }
+  );
+
+  const [blueprintCadFile, setBlueprintCadFile] = useState<{
+    url?: string;
+    name?: string;
+    type?: string;
+    size?: string;
+  } | null>(
+    initialTb?.cadFileUrl
+      ? {
+          url: initialTb.cadFileUrl,
+          name: initialTb.cadFileName || "CAD_Schematic_Drawing",
+          type: initialTb.cadFileType || "DWG",
+          size: initialTb.cadFileSize || "1.2 MB",
+        }
+      : null
+  );
+
+  const [blueprintNotes, setBlueprintNotes] = useState<string>(initialTb?.notes || "");
+  const [blueprintAnnotations, setBlueprintAnnotations] = useState<string[]>(initialTb?.annotations || []);
+  const [newAnnotationInput, setNewAnnotationInput] = useState<string>("");
+  const [blueprintActivePreviewMode, setBlueprintActivePreviewMode] = useState<"cutawayGA" | "isometric" | "outboardProfile" | "deckPlan" | "uploadedDrawing">(
+    (initialTb?.defaultViewMode as any) || (initialTb?.cadFileUrl ? "uploadedDrawing" : "isometric")
+  );
+  const [blueprintDrawings, setBlueprintDrawings] = useState<TechnicalDrawingItem[]>(() => {
+    if (initialTb?.drawings && initialTb.drawings.length > 0) {
+      return initialTb.drawings;
+    }
+    if (initialTb?.cadFileUrl) {
+      return [
+        {
+          id: `dwg-legacy-${Date.now()}`,
+          type: "general_arrangement",
+          label: "General Arrangement",
+          fileUrl: initialTb.cadFileUrl,
+          fileName: initialTb.cadFileName || "CAD_Technical_Drawing.pdf",
+          fileFormat: initialTb.cadFileType || "CAD",
+          fileSize: initialTb.cadFileSize || "1.2 MB",
+          pageCount: 1,
+          scale: initialTb.scale || "1:100 Metric",
+        },
+      ];
+    }
+    return [];
+  });
+  const [blueprintSubStep, setBlueprintSubStep] = useState<"archetype_dims" | "technical_views" | "preview">("archetype_dims");
+  const [selectedDrawingTypeToUpload, setSelectedDrawingTypeToUpload] = useState<DrawingTypeCode>("general_arrangement");
+  const [customDrawingPageCount, setCustomDrawingPageCount] = useState<number>(2);
+  const [isUploadingCadFile, setIsUploadingCadFile] = useState(false);
+  const [cadFileDragActive, setCadFileDragActive] = useState(false);
+  const [cadUrlInput, setCadUrlInput] = useState("");
+  const [cadUploadTab, setCadUploadTab] = useState<"DESKTOP" | "URL">("DESKTOP");
+  const cadFileInputRef = useRef<HTMLInputElement>(null);
+
+  const [blueprintEnabled, setBlueprintEnabled] = useState<boolean>(() => {
+    if (initialTb?.enabled !== undefined) {
+      return initialTb.enabled;
+    }
+    return Boolean(
+      (initialTb?.drawings && initialTb.drawings.some((d) => Boolean(d.fileUrl))) ||
+      initialTb?.cadFileUrl
+    );
+  });
+
+  const STANDARD_DRAWING_DEFAULTS: Record<
+    DrawingTypeCode,
+    {
+      label: string;
+      defaultPages: number;
+      category: string;
+      defaultScale: string;
+      defaultFormat: string;
+      defaultFileName: string;
+      desc: string;
+    }
+  > = {
+    general_arrangement: {
+      label: "General Arrangement",
+      defaultPages: 2,
+      category: "NAVAL ARCHITECTURE // GENERAL ARRANGEMENT (GA)",
+      defaultScale: "1:100 Metric",
+      defaultFormat: "PDF",
+      defaultFileName: "General_Arrangement.pdf",
+      desc: "Complete general arrangement plan showing all deck levels and interior spaces.",
+    },
+    layout_plan: {
+      label: "Layout Plan",
+      defaultPages: 1,
+      category: "INTERIOR DECK // CABIN & SALOON ARRANGEMENT",
+      defaultScale: "1:50 Metric",
+      defaultFormat: "PDF",
+      defaultFileName: "Layout_Plan_Decks.pdf",
+      desc: "Interior space allocation, cabins, galley, and operational station layout.",
+    },
+    section_view: {
+      label: "Section View",
+      defaultPages: 1,
+      category: "STRUCTURAL SECTION // TRANSVERSE FRAMES & BULKHEADS",
+      defaultScale: "1:50 Metric",
+      defaultFormat: "PDF",
+      defaultFileName: "Section_View_Midship.pdf",
+      desc: "Midship and frame cross-sections showing structural integrity and machinery spaces.",
+    },
+    side_view: {
+      label: "Side View",
+      defaultPages: 1,
+      category: "EXTERIOR PROFILE // OUTBOARD ELEVATION",
+      defaultScale: "1:100 Metric",
+      defaultFormat: "PNG",
+      defaultFileName: "Side_View_Profile.png",
+      desc: "Sheerline, waterline, superstructure profile, and external features.",
+    },
+    top_view: {
+      label: "Top View",
+      defaultPages: 1,
+      category: "DECK MACHINERY // MAIN & UPPER DECK PLAN",
+      defaultScale: "1:100 Metric",
+      defaultFormat: "PDF",
+      defaultFileName: "Top_View_Deck_Plan.pdf",
+      desc: "Top-down birds-eye projection showing deck hardware, hatches, and anchoring.",
+    },
+    isometric_view: {
+      label: "Isometric View (3D Model)",
+      defaultPages: 1,
+      category: "3D CAD MODEL // FULL ISOMETRIC PROJECTION",
+      defaultScale: "1:75 Isometric",
+      defaultFormat: "PNG",
+      defaultFileName: "3D_Isometric_Model.png",
+      desc: "3D rendered visual or axonometric perspective of the entire system/vessel.",
+    },
+    detail_drawing: {
+      label: "Detail Drawing",
+      defaultPages: 3,
+      category: "MECHANICAL ASSEMBLY // PROPULSION & SHAFTING DETAILS",
+      defaultScale: "1:20 Metric",
+      defaultFormat: "PDF",
+      defaultFileName: "Detail_Drawing_Assembly.pdf",
+      desc: "High-precision mechanical tolerances, flange connections, and assembly views.",
+    },
+    other: {
+      label: "Other Technical Spec",
+      defaultPages: 1,
+      category: "CLASSIFICATION & STABILITY // CERTIFICATE & HYDROSTATICS",
+      defaultScale: "Reference Scale",
+      defaultFormat: "PDF",
+      defaultFileName: "Technical_Specification.pdf",
+      desc: "Class society compliance sheets, hydrostatic curves, and auxiliary schematics.",
+    },
+  };
+
+  const DRAWING_TYPE_OPTIONS: { id: DrawingTypeCode; label: string; defaultPages: number; desc: string }[] = [
+    { id: "general_arrangement", label: "General Arrangement", defaultPages: 2, desc: "GA multi-deck arrangement" },
+    { id: "layout_plan", label: "Layout Plan", defaultPages: 1, desc: "Cabins & interior arrangement" },
+    { id: "section_view", label: "Section View", defaultPages: 1, desc: "Transverse & midship cross-sections" },
+    { id: "side_view", label: "Side View", defaultPages: 1, desc: "Outboard profile elevation" },
+    { id: "top_view", label: "Top View", defaultPages: 1, desc: "Upper deck equipment plan" },
+    { id: "isometric_view", label: "Isometric View (3D Model)", defaultPages: 1, desc: "3D render visual / CAD axonometric" },
+    { id: "detail_drawing", label: "Detail Drawing", defaultPages: 3, desc: "Propulsion & structural connection details" },
+    { id: "other", label: "Other Specification", defaultPages: 1, desc: "Certificates & auxiliary drawings" },
+  ];
+
+  const currentActiveDrawing = useMemo<TechnicalDrawingItem>(() => {
+    const existing = blueprintDrawings.find((d) => d.type === selectedDrawingTypeToUpload);
+    const def = STANDARD_DRAWING_DEFAULTS[selectedDrawingTypeToUpload];
+    if (existing) {
+      return {
+        ...existing,
+        label: existing.label || def.label,
+        category: existing.category || def.category,
+        scale: existing.scale || blueprintScale || def.defaultScale,
+        pageCount: existing.pageCount || def.defaultPages,
+        fileFormat: existing.fileFormat || def.defaultFormat,
+        fileName: existing.fileName || def.defaultFileName,
+        description: existing.description || def.desc,
+      };
+    }
+    return {
+      id: `dwg-${selectedDrawingTypeToUpload}`,
+      type: selectedDrawingTypeToUpload,
+      label: def.label,
+      category: def.category,
+      scale: blueprintScale || def.defaultScale,
+      pageCount: def.defaultPages,
+      fileFormat: def.defaultFormat,
+      fileName: def.defaultFileName,
+      fileSize: "Not uploaded",
+      fileUrl: "",
+      previewImages: [],
+      description: def.desc,
+    };
+  }, [blueprintDrawings, selectedDrawingTypeToUpload, blueprintScale]);
+
+  const handleUpdateCurrentDrawingField = (field: keyof TechnicalDrawingItem, val: any) => {
+    setBlueprintDrawings((prev) => {
+      const idx = prev.findIndex((d) => d.type === selectedDrawingTypeToUpload);
+      const def = STANDARD_DRAWING_DEFAULTS[selectedDrawingTypeToUpload];
+      const base: TechnicalDrawingItem = idx >= 0 ? prev[idx] : {
+        id: `dwg-${selectedDrawingTypeToUpload}-${Date.now()}`,
+        type: selectedDrawingTypeToUpload,
+        label: def.label,
+        category: def.category,
+        scale: blueprintScale || def.defaultScale,
+        pageCount: def.defaultPages,
+        fileFormat: def.defaultFormat,
+        fileName: def.defaultFileName,
+        fileSize: "Not uploaded",
+        fileUrl: "",
+        previewImages: [],
+        description: def.desc,
+      };
+      const updated: TechnicalDrawingItem = {
+        ...base,
+        [field]: val,
+      };
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      }
+      return [...prev, updated];
+    });
+  };
+
+  const handleCadFileUpload = async (files: FileList | File[]) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setIsUploadingCadFile(true);
+    try {
+      let finalUrl = "";
+      try {
+        const res = await uploadFileToStorage(file, {
+          companyId,
+          categoryFolder: "offerings",
+          subFolder: (initialOffering?.id || name || "offering").toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+          fileRole: "drawing",
+        });
+        finalUrl = res.url;
+      } catch (err) {
+        console.warn("Storage upload note, using object URL:", err);
+        finalUrl = URL.createObjectURL(file);
+      }
+
+      const ext = file.name.split(".").pop()?.toUpperCase() || "CAD";
+      const sizeStr = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
+      const isImg = ["PNG", "JPG", "JPEG", "WEBP", "SVG"].includes(ext);
+
+      setBlueprintCadFile({
+        url: finalUrl,
+        name: file.name,
+        type: ext,
+        size: sizeStr,
+      });
+      setBlueprintActivePreviewMode("uploadedDrawing");
+
+      const opt = DRAWING_TYPE_OPTIONS.find((o) => o.id === selectedDrawingTypeToUpload);
+      const def = STANDARD_DRAWING_DEFAULTS[selectedDrawingTypeToUpload];
+
+      setBlueprintDrawings((prev) => {
+        const idx = prev.findIndex((d) => d.type === selectedDrawingTypeToUpload);
+        const base: TechnicalDrawingItem = idx >= 0 ? prev[idx] : {
+          id: `dwg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: selectedDrawingTypeToUpload,
+          label: opt?.label || def.label,
+          category: def.category,
+          scale: blueprintScale || def.defaultScale,
+          pageCount: customDrawingPageCount || def.defaultPages || 1,
+          fileFormat: ext,
+          fileName: file.name,
+          fileSize: sizeStr,
+          fileUrl: finalUrl,
+          previewImages: isImg ? [finalUrl] : [],
+          description: def.desc,
+        };
+        const updated: TechnicalDrawingItem = {
+          ...base,
+          fileUrl: finalUrl,
+          fileName: file.name,
+          fileFormat: ext,
+          fileSize: sizeStr,
+          previewImages: isImg ? [finalUrl] : base.previewImages,
+        };
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = updated;
+          return next;
+        }
+        return [...prev, updated];
+      });
+
+      setMediaList((prev) => {
+        if (prev.some((m) => m.url === finalUrl)) return prev;
+        return [
+          ...prev,
+          {
+            id: `m-cad-${Date.now()}`,
+            url: finalUrl,
+            title: `${name.trim() || "Marine Hardware"} — ${opt?.label || "Drawing"} [${file.name}]`,
+            type: "drawing",
+            origin: "COMPUTER",
+            isDownloadable: true,
+          },
+        ];
+      });
+    } catch (err) {
+      console.error("Failed uploading CAD drawing:", err);
+    } finally {
+      setIsUploadingCadFile(false);
+    }
+  };
+
+  const handleAddCadUrl = () => {
+    if (!cadUrlInput.trim()) return;
+    const url = cadUrlInput.trim();
+    const fileName = url.split("/").pop()?.split("?")[0] || "Remote_CAD_Drawing.dwg";
+    const ext = fileName.split(".").pop()?.toUpperCase() || "CAD";
+    const isImg = ["PNG", "JPG", "JPEG", "WEBP", "SVG"].includes(ext);
+
+    setBlueprintCadFile({
+      url,
+      name: fileName,
+      type: ext,
+      size: "Remote URL",
+    });
+    setBlueprintActivePreviewMode("uploadedDrawing");
+
+    const opt = DRAWING_TYPE_OPTIONS.find((o) => o.id === selectedDrawingTypeToUpload);
+    const def = STANDARD_DRAWING_DEFAULTS[selectedDrawingTypeToUpload];
+
+    setBlueprintDrawings((prev) => {
+      const idx = prev.findIndex((d) => d.type === selectedDrawingTypeToUpload);
+      const base: TechnicalDrawingItem = idx >= 0 ? prev[idx] : {
+        id: `dwg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: selectedDrawingTypeToUpload,
+        label: opt?.label || def.label,
+        category: def.category,
+        scale: blueprintScale || def.defaultScale,
+        pageCount: customDrawingPageCount || def.defaultPages || 1,
+        fileFormat: ext,
+        fileName: fileName,
+        fileSize: "Remote URL",
+        fileUrl: url,
+        previewImages: isImg ? [url] : [],
+        description: def.desc,
+      };
+      const updated: TechnicalDrawingItem = {
+        ...base,
+        fileUrl: url,
+        fileName: fileName,
+        fileFormat: ext,
+        fileSize: "Remote URL",
+        previewImages: isImg ? [url] : base.previewImages,
+      };
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      }
+      return [...prev, updated];
+    });
+
+    setCadUrlInput("");
+
+    setMediaList((prev) => {
+      if (prev.some((m) => m.url === url)) return prev;
+      return [
+        ...prev,
+        {
+          id: `m-cad-${Date.now()}`,
+          url,
+          title: `${name.trim() || "Marine Hardware"} — ${opt?.label || "Drawing"}`,
+          type: "drawing",
+          origin: "URL",
+          isDownloadable: true,
+        },
+      ];
+    });
+  };
+
+  const handleRemoveVisualFromSelectedDrawing = () => {
+    setBlueprintDrawings((prev) => {
+      const removedDrawing = prev.find((d) => d.type === selectedDrawingTypeToUpload);
+      const removedUrl = removedDrawing?.fileUrl;
+
+      // Filter out this drawing completely from blueprintDrawings
+      const nextDrawings = prev.filter((d) => d.type !== selectedDrawingTypeToUpload);
+
+      // If blueprintCadFile held this URL, clear it or point to remaining drawing
+      if (removedUrl && blueprintCadFile?.url === removedUrl) {
+        const remainingWithUrl = nextDrawings.find((d) => d.fileUrl);
+        if (remainingWithUrl && remainingWithUrl.fileUrl) {
+          setBlueprintCadFile({
+            url: remainingWithUrl.fileUrl,
+            name: remainingWithUrl.fileName,
+            type: remainingWithUrl.fileFormat,
+            size: remainingWithUrl.fileSize,
+          });
+        } else {
+          setBlueprintCadFile(null);
+        }
+      }
+
+      // Purge from mediaList as well
+      if (removedUrl) {
+        setMediaList((mPrev) => mPrev.filter((m) => m.url !== removedUrl));
+      }
+
+      return nextDrawings;
+    });
+  };
+
+  const handleRemoveDrawing = (id: string) => {
+    setBlueprintDrawings((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  // Sync dimensions from specifications if empty
+  useEffect(() => {
+    if (specifications.length > 0) {
+      setBlueprintDimensions((prev) => {
+        const next = { ...prev };
+        let modified = false;
+        specifications.forEach((s) => {
+          const k = s.key.toLowerCase();
+          if (!next.length && (k.includes("length") || k.includes("loa") || k.includes("uzunluk"))) {
+            next.length = s.value;
+            modified = true;
+          }
+          if (!next.beam && (k.includes("beam") || k.includes("width") || k.includes("genişlik"))) {
+            next.beam = s.value;
+            modified = true;
+          }
+          if (!next.height && (k.includes("height") || k.includes("depth") || k.includes("derinlik"))) {
+            next.height = s.value;
+            modified = true;
+          }
+          if (!next.draft && (k.includes("draft") || k.includes("su çekimi"))) {
+            next.draft = s.value;
+            modified = true;
+          }
+          if (!next.diameter && (k.includes("diameter") || k.includes("çap"))) {
+            next.diameter = s.value;
+            modified = true;
+          }
+          if (!next.power && (k.includes("power") || k.includes("thrust") || k.includes("güç"))) {
+            next.power = s.value;
+            modified = true;
+          }
+          if (!next.weight && (k.includes("weight") || k.includes("ağırlık") || k.includes("dwt"))) {
+            next.weight = s.value;
+            modified = true;
+          }
+          if (!next.speed && (k.includes("speed") || k.includes("hız") || k.includes("rpm"))) {
+            next.speed = s.value;
+            modified = true;
+          }
+        });
+        return modified ? next : prev;
+      });
+    }
+  }, [specifications]);
+
+  // Construct dynamic live preview offering for 3D Blueprint Viewer
+  const previewOfferingForBlueprint: CompanyOffering = useMemo(() => {
+    const specsRecord: Record<string, string> = {};
+    specifications.forEach((s) => {
+      if (s.key && s.value) specsRecord[s.key] = s.value;
+    });
+
+    return {
+      id: initialOffering?.id || "preview-blueprint-id",
+      companyId,
+      companySlug: "preview",
+      name: name.trim() || "Marine Equipment System",
+      type: offeringType,
+      category,
+      shortDescription: shortDescription || "3D Technical Schematic & Certified Blueprint",
+      specifications: specsRecord,
+      certifications,
+      mediaReferences: mediaList,
+      media: mediaList,
+      technicalBlueprint: {
+        enabled: blueprintEnabled,
+        drawingNumber: blueprintDrawingNumber.trim() || "DWG-PREVIEW-3D-GA",
+        modelArchetype: blueprintModelArchetype,
+        defaultViewMode: blueprintActivePreviewMode,
+        scale: blueprintScale.trim() || "1:100 Metric",
+        approvalClass: blueprintApprovalClass.trim() || "DNV +1A1 / IMO Tier III",
+        datum: blueprintDatum.trim() || "Baseline (BL) // AP",
+        customDimensions: blueprintDimensions,
+        cadFileUrl: blueprintCadFile?.url,
+        cadFileName: blueprintCadFile?.name,
+        cadFileType: blueprintCadFile?.type,
+        cadFileSize: blueprintCadFile?.size,
+        drawings: blueprintDrawings,
+        verifiedDrawings: blueprintDrawings.length > 0 || !!blueprintCadFile?.url,
+        annotations: blueprintAnnotations,
+        notes: blueprintNotes,
+      },
+    };
+  }, [
+    name,
+    offeringType,
+    category,
+    shortDescription,
+    specifications,
+    certifications,
+    mediaList,
+    blueprintDrawingNumber,
+    blueprintModelArchetype,
+    blueprintActivePreviewMode,
+    blueprintScale,
+    blueprintApprovalClass,
+    blueprintDatum,
+    blueprintDimensions,
+    blueprintCadFile,
+    blueprintDrawings,
+    blueprintAnnotations,
+    blueprintNotes,
+  ]);
 
   // Advisor Config
   const [advisorRoles, setAdvisorRoles] = useState<AdvisorRole[]>(
@@ -570,7 +1245,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   return {
                     ...s,
                     base64Data: b64 || (s as any).base64Data,
-                    content: textContent || s.content,
+                    content: textContent || (s as any).content,
                   };
                 }
                 return s;
@@ -594,13 +1269,14 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
             // Create and persist OKF Document to Firestore
             const okfDoc = buildOKFDocument({
               title: doc.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " "),
-              companyId: effectiveCompanyId,
+              companyId: companyId || (initialOffering as any)?.companyId || "common",
               offeringId: initialOffering?.id,
               entityType: offeringType === "service" ? "SERVICE" : "PRODUCT",
               specifications: [],
               certifications: [],
               operationalBoundaries: [],
-              rawText: textContent || `${doc.name} Technical Document`,
+              summaryText: textContent ? textContent.slice(0, 500) : `${doc.name} Technical Document`,
+              rawContent: textContent || `${doc.name} Technical Document`,
               sourceOrigin: "GOOGLE_DRIVE",
             });
 
@@ -1148,6 +1824,85 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       }
     });
 
+    // Synchronize 3D blueprint parametric dimensions into specifications if not present
+    if (blueprintDimensions.length?.trim() && !specsRecord["Length (LOA)"]) {
+      specsRecord["Length (LOA)"] = blueprintDimensions.length.trim();
+    }
+    if (blueprintDimensions.beam?.trim() && !specsRecord["Beam / Width"]) {
+      specsRecord["Beam / Width"] = blueprintDimensions.beam.trim();
+    }
+    if (blueprintDimensions.height?.trim() && !specsRecord["Height / Depth"]) {
+      specsRecord["Height / Depth"] = blueprintDimensions.height.trim();
+    }
+    if (blueprintDimensions.draft?.trim() && !specsRecord["Design Draft"]) {
+      specsRecord["Design Draft"] = blueprintDimensions.draft.trim();
+    }
+    if (blueprintDimensions.diameter?.trim() && !specsRecord["Diameter"]) {
+      specsRecord["Diameter"] = blueprintDimensions.diameter.trim();
+    }
+    if (blueprintDimensions.power?.trim() && !specsRecord["Power Rating"]) {
+      specsRecord["Power Rating"] = blueprintDimensions.power.trim();
+    }
+    if (blueprintDimensions.weight?.trim() && !specsRecord["Operating Weight"]) {
+      specsRecord["Operating Weight"] = blueprintDimensions.weight.trim();
+    }
+    if (blueprintDimensions.speed?.trim() && !specsRecord["Service Speed / RPM"]) {
+      specsRecord["Service Speed / RPM"] = blueprintDimensions.speed.trim();
+    }
+
+    // Ensure CAD files and drawings are included in mediaReferences
+    const effectiveMediaList: OfferingMediaItem[] = [...mediaList];
+    if (blueprintCadFile?.url && !effectiveMediaList.some((m) => m.url === blueprintCadFile.url)) {
+      effectiveMediaList.push({
+        id: `cad-dwg-${Date.now()}`,
+        url: blueprintCadFile.url,
+        title: blueprintCadFile.name || `${name || "Offering"} 3D CAD Schematic`,
+        type: "drawing",
+        order: effectiveMediaList.length + 1,
+      });
+    }
+    blueprintDrawings.forEach((d, idx) => {
+      if (d.fileUrl && !effectiveMediaList.some((m) => m.url === d.fileUrl)) {
+        effectiveMediaList.push({
+          id: `dwg-media-${d.id || idx}`,
+          url: d.fileUrl,
+          title: `${name || "Offering"} — ${d.label} [${d.fileName}]`,
+          type: "drawing",
+          order: effectiveMediaList.length + 1,
+        });
+      }
+    });
+
+    const technicalBlueprint: OfferingTechnicalBlueprint = {
+      enabled: blueprintEnabled,
+      drawingNumber: blueprintDrawingNumber.trim() || `DWG-${(code.trim() || name.trim() || "NAVAL").slice(0, 8).toUpperCase()}-3D-GA`,
+      modelArchetype: blueprintModelArchetype,
+      defaultViewMode: blueprintActivePreviewMode,
+      scale: blueprintScale.trim() || "1:100 Metric",
+      approvalClass: blueprintApprovalClass.trim() || (certifications[0] || "DNV +1A1 / IMO Tier III"),
+      datum: blueprintDatum.trim() || "Baseline (BL) // AP",
+      customDimensions: {
+        length: blueprintDimensions.length?.trim() || undefined,
+        beam: blueprintDimensions.beam?.trim() || undefined,
+        height: blueprintDimensions.height?.trim() || undefined,
+        draft: blueprintDimensions.draft?.trim() || undefined,
+        depth: blueprintDimensions.depth?.trim() || undefined,
+        diameter: blueprintDimensions.diameter?.trim() || undefined,
+        power: blueprintDimensions.power?.trim() || undefined,
+        weight: blueprintDimensions.weight?.trim() || undefined,
+        speed: blueprintDimensions.speed?.trim() || undefined,
+        deadweight: blueprintDimensions.deadweight?.trim() || undefined,
+      },
+      cadFileUrl: blueprintCadFile?.url,
+      cadFileName: blueprintCadFile?.name,
+      cadFileType: blueprintCadFile?.type,
+      cadFileSize: blueprintCadFile?.size,
+      drawings: blueprintDrawings,
+      verifiedDrawings: blueprintDrawings.length > 0 || !!blueprintCadFile?.url,
+      annotations: blueprintAnnotations.filter(Boolean),
+      notes: blueprintNotes.trim() || undefined,
+    };
+
     const groundingStatus = computeOfferingGroundingStatus({
       shortDescription,
       specifications: specsRecord,
@@ -1172,11 +1927,12 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       detailedDescription: detailedDescription.trim() || shortDescription.trim(),
       status: publishStatus,
       specifications: specsRecord,
+      technicalBlueprint,
       applications: applications.filter(Boolean),
       certifications: certifications.filter(Boolean),
       standards: standards.filter(Boolean),
-      mediaReferences: mediaList,
-      media: mediaList,
+      mediaReferences: effectiveMediaList,
+      media: effectiveMediaList,
       price: offeringType === "product" ? (price.trim() || undefined) : undefined,
       currency: offeringType === "product" ? (currency.trim() || "USD") : undefined,
       commercialInformation: {
@@ -1216,21 +1972,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       createdAt: initialOffering?.createdAt || new Date().toISOString(),
     };
 
-    let updatedOKF: OKFDocument | undefined = undefined;
-    if (offeringOKFDoc) {
-      updatedOKF = {
-        ...offeringOKFDoc,
-        title: finalOffering.name,
-        offeringId: finalOffering.id,
-        offeringSlug: finalOffering.slug,
-        entityType: finalOffering.type === "service" ? "SERVICE" : "PRODUCT",
-        companyId,
-      };
-      saveOKFDocumentToFirestore(updatedOKF).catch((err) => {
-        console.warn("[OfferingCreationWizardModal] Error saving OKF document:", err);
-      });
-      finalOffering.okfDocument = updatedOKF;
-    }
+    finalOffering.okfDocument = currentLiveOKFDoc;
+    saveOKFDocumentToFirestore(currentLiveOKFDoc).catch((err) => {
+      console.warn("[OfferingCreationWizardModal] Error saving OKF document:", err);
+    });
 
     // Cache base64 data for all grounding files by offering ID and names
     groundingSources.forEach((src) => {
@@ -1257,10 +2002,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       <div className="absolute inset-0 bg-slate-950/70 backdrop-blur-md transition-opacity" onClick={onClose} />
 
       {/* Main Container */}
-      <div className="relative w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl border border-line shadow-2xl flex flex-col overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative w-full max-w-6xl xl:max-w-7xl h-[94vh] max-h-[96vh] bg-white rounded-2xl border border-line shadow-2xl flex flex-col overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-200">
         
         {/* Header Bar */}
-        <div className="px-6 py-4 border-b border-line flex items-center justify-between gap-4 bg-white shrink-0">
+        <div className="px-5 sm:px-6 py-3.5 border-b border-line flex items-center justify-between gap-4 bg-white shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-royal/10 border border-royal/20 flex items-center justify-center text-royal shrink-0 shadow-2xs">
               <Cpu className="w-5 h-5" />
@@ -1275,24 +2020,40 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   {offeringType === "product" ? "COMMERCIAL PRODUCT" : "OPERATIONAL SERVICE"}
                 </span>
               </div>
-              <h2 className="text-base sm:text-lg font-extrabold text-graphite tracking-tight uppercase">
+              <h2 className="text-base sm:text-lg font-extrabold text-graphite tracking-tight uppercase truncate max-w-md">
                 {isEditing ? `Edit Offering — ${name || initialOffering?.name}` : "Create AI-Grounded Offering"}
               </h2>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Step breadcrumbs */}
-            <div className="hidden md:flex items-center gap-1.5 font-mono text-[10px] text-stone">
-              <span className={currentStep === "METHOD_CHOICE" ? "text-royal font-bold" : ""}>1. Choose</span>
-              <span>→</span>
-              <span className={currentStep === "DOCUMENT_INGEST" || currentStep === "PARSING" ? "text-royal font-bold" : ""}>2. Ingest</span>
-              <span>→</span>
-              <span className={currentStep === "REVIEW_DRAFT" ? "text-royal font-bold" : ""}>3. Review Draft</span>
-              <span>→</span>
-              <span className={currentStep === "MEDIA" ? "text-royal font-bold" : ""}>4. Media</span>
-              <span>→</span>
-              <span className={currentStep === "ADVISOR_CONFIG" ? "text-royal font-bold" : ""}>5. AI Advisor</span>
+            {/* Step navigation buttons */}
+            <div className="hidden lg:flex items-center gap-1 font-mono text-[10.5px]">
+              {[
+                { key: "METHOD_CHOICE", label: "1. Ingest" },
+                { key: "REVIEW_DRAFT", label: "2. Draft Specs" },
+                { key: "MEDIA", label: "3. Media" },
+                { key: "BLUEPRINT_3D", label: "4. 3D Blueprint" },
+                { key: "ADVISOR_CONFIG", label: "5. AI Advisor" },
+              ].map((s) => {
+                const isActive =
+                  currentStep === s.key ||
+                  (s.key === "METHOD_CHOICE" && (currentStep === "DOCUMENT_INGEST" || currentStep === "PARSING"));
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => setCurrentStep(s.key as any)}
+                    className={`px-2.5 py-1 rounded-lg transition font-bold cursor-pointer ${
+                      isActive
+                        ? "bg-royal text-white shadow-2xs"
+                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
             </div>
 
             <button
@@ -3157,12 +3918,1051 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
 
                 <button
                   type="button"
-                  onClick={() => setCurrentStep("ADVISOR_CONFIG")}
+                  onClick={() => setCurrentStep("BLUEPRINT_3D")}
                   className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-royal text-white text-xs font-bold shadow-md hover:bg-royal/90 transition uppercase tracking-wider cursor-pointer"
                 >
-                  <span>Configure Offering AI Advisor</span>
+                  <span>Continue to 3D Blueprint</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================================= */}
+          {/* ========================================================================= */}
+          {/* STEP 5: BLUEPRINT_3D (3D TECHNICAL BLUEPRINT & CAD SCHEMATICS)            */}
+          {/* ========================================================================= */}
+          {currentStep === "BLUEPRINT_3D" && (
+            <div className="space-y-5 py-2 animate-in fade-in duration-200">
+              {/* Header Title */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 font-mono text-[10px] font-bold text-royal uppercase">
+                    <Layers className="w-3.5 h-3.5 text-royal" />
+                    <span>3D CAD & TECHNICAL SCHEMATICS STUDIO</span>
+                  </div>
+                  <h3 className="text-lg font-extrabold text-graphite tracking-tight uppercase">
+                    Technical Blueprint & 3D Model Configuration
+                  </h3>
+                  <p className="text-xs text-stone max-w-3xl">
+                    Configure your product's 3D model, parametric naval dimensions, and upload certified 3D visuals & drawings for each of the 8 technical views. All files are permanently saved to Firebase Storage.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl border border-line bg-white shadow-2xs">
+                    <span className="text-xs font-bold text-graphite font-mono">
+                      {blueprintEnabled ? "3D CAD: ACTIVE" : "3D CAD: PASSIVE"}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={blueprintEnabled}
+                      onClick={() => setBlueprintEnabled(!blueprintEnabled)}
+                      className={`relative inline-flex h-5 w-10 items-center rounded-full transition-colors cursor-pointer focus:outline-hidden ${
+                        blueprintEnabled ? "bg-emerald-600" : "bg-slate-300"
+                      }`}
+                      title={blueprintEnabled ? "Click to set 3D Blueprint to Passive" : "Click to set 3D Blueprint to Active"}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          blueprintEnabled ? "translate-x-5.5" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-xs font-bold">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>CERTIFIED SCHEMATIC ENGINE</span>
+                  </span>
+                </div>
+              </div>
+
+              {!blueprintEnabled && (
+                <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/80 text-amber-900 flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>3D Blueprint bölümü şu anda pasif.</strong> Bu ürünün detay sayfasında ve şirket vitrininde 3D CAD/Blueprint alanı gösterilmeyecektir.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBlueprintEnabled(true)}
+                    className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 cursor-pointer transition"
+                  >
+                    Aktif Yap
+                  </button>
+                </div>
+              )}
+
+              {/* Sub-Step Navigation Pills */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-slate-100 rounded-2xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setBlueprintSubStep("archetype_dims")}
+                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+                    blueprintSubStep === "archetype_dims"
+                      ? "bg-white text-royal shadow-xs border border-slate-200/80"
+                      : "text-stone hover:text-graphite hover:bg-white/60"
+                  }`}
+                >
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${
+                    blueprintSubStep === "archetype_dims" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
+                  }`}>
+                    1
+                  </span>
+                  <span>5.1 Archetype & Dimensions</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBlueprintSubStep("technical_views")}
+                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+                    blueprintSubStep === "technical_views"
+                      ? "bg-white text-royal shadow-xs border border-slate-200/80"
+                      : "text-stone hover:text-graphite hover:bg-white/60"
+                  }`}
+                >
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${
+                    blueprintSubStep === "technical_views" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
+                  }`}>
+                    2
+                  </span>
+                  <span>5.2 8 Technical Views & Visuals ({blueprintDrawings.filter((d) => d.fileUrl).length}/8)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBlueprintSubStep("preview")}
+                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+                    blueprintSubStep === "preview"
+                      ? "bg-white text-royal shadow-xs border border-slate-200/80"
+                      : "text-stone hover:text-graphite hover:bg-white/60"
+                  }`}
+                >
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${
+                    blueprintSubStep === "preview" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
+                  }`}>
+                    3
+                  </span>
+                  <span>5.3 Live Customer Preview</span>
+                </button>
+              </div>
+
+              {/* ------------------------------------------------------------ */}
+              {/* SUB-STEP 5.1: ARCHETYPE & PARAMETRIC ENGINEERING DIMENSIONS  */}
+              {/* ------------------------------------------------------------ */}
+              {blueprintSubStep === "archetype_dims" && (
+                <div className="space-y-5 animate-in fade-in duration-150">
+                  {/* 1. ARCHETYPE MODEL SELECTOR */}
+                  <div className="rounded-2xl border border-line bg-white p-5 shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-mono text-xs font-bold text-graphite uppercase">
+                        <Box className="w-4 h-4 text-royal" />
+                        <span>1. Select 3D Model Archetype</span>
+                      </div>
+                      <span className="font-mono text-[10px] font-bold text-royal bg-royal/10 px-2 py-0.5 rounded border border-royal/20 uppercase">
+                        {blueprintModelArchetype.toUpperCase()}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                      {[
+                        {
+                          id: "vessel",
+                          name: "Full Vessel",
+                          desc: "Naval GA, Cutaway, 3D ISO, Profile & Deck Plan",
+                          icon: Ship,
+                        },
+                        {
+                          id: "propulsion",
+                          name: "Propulsion Pod",
+                          desc: "Azimuth Thruster, CPP Propeller & Kort Nozzle",
+                          icon: RotateCw,
+                        },
+                        {
+                          id: "sensor",
+                          name: "Subsea Sensor",
+                          desc: "Sonar Transducer, Pressure Vessel & Acoustic Array",
+                          icon: Compass,
+                        },
+                        {
+                          id: "deck",
+                          name: "Deck Machinery",
+                          desc: "Heavy Mooring Winch, Drum & Planetary Drive",
+                          icon: Anchor,
+                        },
+                        {
+                          id: "power",
+                          name: "Marine Power",
+                          desc: "Dual-Fuel Genset, Turbocharger & Skid",
+                          icon: Zap,
+                        },
+                        {
+                          id: "general",
+                          name: "General CAD",
+                          desc: "Parametric Assembly Schematic & Chassis",
+                          icon: FileCode,
+                        },
+                      ].map((arch) => {
+                        const isSelected = blueprintModelArchetype === arch.id;
+                        const ArchIcon = arch.icon;
+                        return (
+                          <button
+                            key={arch.id}
+                            type="button"
+                            onClick={() => {
+                              setBlueprintModelArchetype(arch.id as BlueprintModelArchetype);
+                              if (arch.id === "vessel" && blueprintActivePreviewMode === "isometric") {
+                                setBlueprintActivePreviewMode("cutawayGA");
+                              }
+                            }}
+                            className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                              isSelected
+                                ? "bg-royal/5 border-royal ring-2 ring-royal/20 shadow-xs"
+                                : "bg-canvas border-line hover:border-royal/50 hover:bg-white"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <div
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                                  isSelected ? "bg-royal text-white" : "bg-white border border-line text-stone"
+                                }`}
+                              >
+                                <ArchIcon className="w-4 h-4" />
+                              </div>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-royal" />}
+                            </div>
+                            <div>
+                              <span className="block font-mono text-[11px] font-bold text-graphite uppercase leading-tight">
+                                {arch.name}
+                              </span>
+                              <span className="block text-[10px] text-stone line-clamp-2 mt-0.5 leading-snug">
+                                {arch.desc}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. BLUEPRINT METADATA & APPROVAL */}
+                  <div className="rounded-2xl border border-line bg-white p-5 shadow-2xs space-y-3">
+                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-graphite uppercase">
+                      <FileBadge className="w-4 h-4 text-royal" />
+                      <span>2. Drawing Sheet Metadata & Certification</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs">
+                      <div>
+                        <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                          Drawing Number
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDrawingNumber}
+                          onChange={(e) => setBlueprintDrawingNumber(e.target.value)}
+                          placeholder="DWG-2026-NAVAL-GA-01"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono font-bold text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                          Approval / Class Society
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintApprovalClass}
+                          onChange={(e) => setBlueprintApprovalClass(e.target.value)}
+                          placeholder="DNV +1A1 / ABS / IMO Tier III"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono font-bold text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                          Drafting Scale
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintScale}
+                          onChange={(e) => setBlueprintScale(e.target.value)}
+                          placeholder="1:100 Metric"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                          Datum Coordinate Origin
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDatum}
+                          onChange={(e) => setBlueprintDatum(e.target.value)}
+                          placeholder="Baseline (BL) // AP"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. PARAMETRIC ENGINEERING DIMENSIONS */}
+                  <div className="rounded-2xl border border-line bg-white p-5 shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-mono text-xs font-bold text-graphite uppercase">
+                        <Ruler className="w-4 h-4 text-royal" />
+                        <span>3. Parametric Blueprint Dimensions</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        LIVE CAD BINDING (Müşteri ekranının alt şeridinde görüntülenir)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 font-mono text-xs">
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Length (LOA)
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.length || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, length: e.target.value }))
+                          }
+                          placeholder="18.88 m"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Length BP (LBP)
+                        </label>
+                        <input
+                          type="text"
+                          value={specifications.find((s) => s.key.toLowerCase().includes("lbp"))?.value || ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSpecifications((prev) => {
+                              const existing = prev.find((s) => s.key.toLowerCase().includes("lbp"));
+                              if (existing) {
+                                return prev.map((s) => (s.id === existing.id ? { ...s, value: val } : s));
+                              }
+                              return [...prev, { id: `spec-${Date.now()}`, key: "LBP", value: val }];
+                            });
+                          }}
+                          placeholder="139.20 m"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Beam / Width (B)
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.beam || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, beam: e.target.value }))
+                          }
+                          placeholder="4.95 m"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Height / Depth (D)
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.height || blueprintDimensions.depth || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({
+                              ...prev,
+                              height: e.target.value,
+                              depth: e.target.value,
+                            }))
+                          }
+                          placeholder="11.80 m"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Draft / Su Çekimi (T)
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.draft || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, draft: e.target.value }))
+                          }
+                          placeholder="1.37 m"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Deadweight (DWT)
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.deadweight || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, deadweight: e.target.value }))
+                          }
+                          placeholder="14,500 DNT"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Engine Power / Thrust
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.power || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, power: e.target.value }))
+                          }
+                          placeholder="2 x MAN R6 (800 hp each)"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Operating Weight / Mass
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.weight || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, weight: e.target.value }))
+                          }
+                          placeholder="18,500 kg"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Speed / Max RPM
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.speed || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, speed: e.target.value }))
+                          }
+                          placeholder="32.0 Knots"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone uppercase mb-1">
+                          Diameter (Ø)
+                        </label>
+                        <input
+                          type="text"
+                          value={blueprintDimensions.diameter || ""}
+                          onChange={(e) =>
+                            setBlueprintDimensions((prev) => ({ ...prev, diameter: e.target.value }))
+                          }
+                          placeholder="2,400 mm"
+                          className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4. ENGINEERING NOTES & ANNOTATIONS */}
+                  <div className="rounded-2xl border border-line bg-white p-5 shadow-2xs space-y-3">
+                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-graphite uppercase">
+                      <Sliders className="w-4 h-4 text-royal" />
+                      <span>4. Engineering Notes & Annotations</span>
+                    </div>
+
+                    <div>
+                      <textarea
+                        rows={2}
+                        value={blueprintNotes}
+                        onChange={(e) => setBlueprintNotes(e.target.value)}
+                        placeholder="Additional technical notes, material specifications, tolerances, or assembly instructions..."
+                        className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs text-graphite placeholder:text-stone/60 focus:bg-white focus:outline-none focus:border-royal"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newAnnotationInput}
+                          onChange={(e) => setNewAnnotationInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (newAnnotationInput.trim()) {
+                                setBlueprintAnnotations((prev) => [...prev, newAnnotationInput.trim()]);
+                                setNewAnnotationInput("");
+                              }
+                            }
+                          }}
+                          placeholder="Add annotation tag (e.g. CE Category A, IMO Tier III, DNV Silent-E)..."
+                          className="flex-1 px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (newAnnotationInput.trim()) {
+                              setBlueprintAnnotations((prev) => [...prev, newAnnotationInput.trim()]);
+                              setNewAnnotationInput("");
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-line text-xs font-mono font-bold text-graphite transition cursor-pointer shrink-0"
+                        >
+                          Add Tag
+                        </button>
+                      </div>
+
+                      {blueprintAnnotations.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {blueprintAnnotations.map((ann, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono text-slate-700"
+                            >
+                              <span>{ann}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBlueprintAnnotations((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="text-slate-400 hover:text-rose-600 transition cursor-pointer font-bold"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Sub-step 5.1 Proceed Button */}
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setBlueprintSubStep("technical_views")}
+                      className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-royal text-white font-mono text-xs font-bold shadow-md hover:bg-royal/90 transition cursor-pointer"
+                    >
+                      <span>Proceed to 8 Technical Views (5.2)</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ------------------------------------------------------------ */}
+              {/* SUB-STEP 5.2: 8 TECHNICAL DRAWING VIEWS & 3D VISUALS MANAGER */}
+              {/* ------------------------------------------------------------ */}
+              {blueprintSubStep === "technical_views" && (
+                <div className="space-y-5 animate-in fade-in duration-150">
+                  {/* Top 8 Views Selection Bar */}
+                  <div className="rounded-2xl border border-line bg-white p-4 shadow-2xs space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-bold text-graphite uppercase">
+                        Select Technical View to Edit & Upload Visual
+                      </span>
+                      <span className="font-mono text-[10.5px] text-stone">
+                        Click any view below to upload its 3D image/file and enter its sheet details
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                      {DRAWING_TYPE_OPTIONS.map((opt) => {
+                        const isSelected = selectedDrawingTypeToUpload === opt.id;
+                        const uploaded = blueprintDrawings.find((d) => d.type === opt.id);
+                        const hasVisual = Boolean(uploaded?.fileUrl || uploaded?.previewImages?.length);
+
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSelectedDrawingTypeToUpload(opt.id)}
+                            className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 relative ${
+                              isSelected
+                                ? "bg-royal/10 border-royal ring-2 ring-royal/20 shadow-xs"
+                                : "bg-slate-50/70 border-line hover:border-royal/50 hover:bg-white"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={`text-[11px] font-mono font-bold truncate ${
+                                  isSelected ? "text-royal" : "text-graphite"
+                                }`}
+                              >
+                                {opt.label}
+                              </span>
+                              {hasVisual ? (
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-100 shrink-0"
+                                  title="3D Visual / File uploaded"
+                                />
+                              ) : (
+                                <span
+                                  className="w-2 h-2 rounded-full bg-slate-300 shrink-0"
+                                  title="Default schematic"
+                                />
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between text-[9.5px] font-mono">
+                              <span className={hasVisual ? "text-emerald-700 font-bold" : "text-stone"}>
+                                {hasVisual ? "✓ Visual Ready" : "Schematic Default"}
+                              </span>
+                              <span className="text-slate-400">
+                                {uploaded?.pageCount || opt.defaultPages}p
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Active Selected View Detailed Editor */}
+                  <div className="rounded-2xl border border-line bg-white p-5 shadow-2xs space-y-5">
+                    {/* View Editor Header */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-line">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-royal/10 border border-royal/20 flex items-center justify-center text-royal shrink-0">
+                          <Layers className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[10px] font-bold text-royal uppercase tracking-wider">
+                              EDITING VIEW
+                            </span>
+                            <span className="text-slate-300">•</span>
+                            <span className="font-mono text-[10px] font-bold text-emerald-700 uppercase">
+                              {currentActiveDrawing.fileUrl ? "CUSTOM VISUAL ATTACHED" : "USING SYSTEM CAD SCHEMATIC"}
+                            </span>
+                          </div>
+                          <h4 className="text-base font-extrabold text-graphite tracking-tight">
+                            {currentActiveDrawing.label}
+                          </h4>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {currentActiveDrawing.fileUrl && (
+                          <button
+                            type="button"
+                            onClick={handleRemoveVisualFromSelectedDrawing}
+                            className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-mono font-bold transition cursor-pointer flex items-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Visual</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setBlueprintSubStep("preview")}
+                          className="px-3 py-1.5 rounded-lg border border-royal/30 bg-royal/5 text-royal hover:bg-royal/10 text-xs font-mono font-bold transition cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Preview on Canvas</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Two-Column Editor: Left Visual Uploader, Right Individual Fields */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                      {/* Left: 3D Visual / File Upload Box */}
+                      <div className="lg:col-span-5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="font-mono text-xs font-bold text-graphite uppercase flex items-center gap-1.5">
+                            <UploadCloud className="w-4 h-4 text-royal" />
+                            <span>1. 3D Visual / Drawing File</span>
+                          </label>
+                          <div className="flex items-center gap-1 text-[10px] font-mono">
+                            <button
+                              type="button"
+                              onClick={() => setCadUploadTab("DESKTOP")}
+                              className={`px-2 py-0.5 rounded cursor-pointer transition ${
+                                cadUploadTab === "DESKTOP"
+                                  ? "bg-royal text-white font-bold"
+                                  : "bg-slate-100 text-stone hover:text-graphite"
+                              }`}
+                            >
+                              Desktop File
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCadUploadTab("URL")}
+                              className={`px-2 py-0.5 rounded cursor-pointer transition ${
+                                cadUploadTab === "URL"
+                                  ? "bg-royal text-white font-bold"
+                                  : "bg-slate-100 text-stone hover:text-graphite"
+                              }`}
+                            >
+                              Remote URL
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Current Visual Preview Card if uploaded */}
+                        {currentActiveDrawing.fileUrl ? (
+                          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">
+                            <div className="relative rounded-lg border border-slate-200 bg-white overflow-hidden flex items-center justify-center min-h-[180px] max-h-[220px]">
+                              {currentActiveDrawing.fileUrl.match(/\.(png|jpe?g|webp|svg)($|\?)/i) ||
+                              currentActiveDrawing.fileFormat?.match(/(PNG|JPG|JPEG|WEBP|SVG)/i) ? (
+                                <img
+                                  src={currentActiveDrawing.fileUrl}
+                                  alt={currentActiveDrawing.label}
+                                  className="max-h-[200px] w-auto object-contain drop-shadow-sm p-2"
+                                />
+                              ) : (
+                                <div className="text-center p-4 space-y-1">
+                                  <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center mx-auto font-mono text-sm font-extrabold">
+                                    {currentActiveDrawing.fileFormat || "CAD"}
+                                  </div>
+                                  <p className="font-mono text-xs font-bold text-graphite truncate max-w-xs">
+                                    {currentActiveDrawing.fileName}
+                                  </p>
+                                  <p className="text-[11px] font-mono text-stone">
+                                    {currentActiveDrawing.fileSize || "Certified CAD File"}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between text-xs font-mono">
+                              <span className="text-emerald-700 font-bold flex items-center gap-1 truncate max-w-[220px]">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span className="truncate">{currentActiveDrawing.fileName || "Uploaded to Firebase"}</span>
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <a
+                                  href={currentActiveDrawing.fileUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-royal hover:underline flex items-center gap-0.5"
+                                >
+                                  <span>View Original</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </div>
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {/* Upload Dropzone */}
+                        {cadUploadTab === "DESKTOP" ? (
+                          <div
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setCadFileDragActive(true);
+                            }}
+                            onDragLeave={() => setCadFileDragActive(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setCadFileDragActive(false);
+                              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                                handleCadFileUpload(e.dataTransfer.files);
+                              }
+                            }}
+                            className={`p-6 rounded-xl border-2 border-dashed transition text-center space-y-2 cursor-pointer ${
+                              cadFileDragActive
+                                ? "border-royal bg-royal/5"
+                                : "border-slate-300 hover:border-royal/60 bg-slate-50/70"
+                            }`}
+                            onClick={() => cadFileInputRef.current?.click()}
+                          >
+                            <input
+                              ref={cadFileInputRef}
+                              type="file"
+                              accept=".step,.stp,.dwg,.dxf,.stl,.obj,.pdf,.svg,.png,.jpg,.jpeg,.webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                if (e.target.files && e.target.files.length > 0) {
+                                  handleCadFileUpload(e.target.files);
+                                }
+                              }}
+                            />
+                            <div className="w-10 h-10 mx-auto rounded-full bg-blue-100 text-blue-700 flex items-center justify-center">
+                              {isUploadingCadFile ? (
+                                <RefreshCw className="w-5 h-5 animate-spin" />
+                              ) : (
+                                <UploadCloud className="w-5 h-5" />
+                              )}
+                            </div>
+                            <div>
+                              <p className="font-mono text-xs font-bold text-graphite uppercase">
+                                {isUploadingCadFile
+                                  ? "Uploading to Firebase Storage..."
+                                  : currentActiveDrawing.fileUrl
+                                  ? "Drop New File to Replace Visual"
+                                  : `Drop 3D Visual for ${currentActiveDrawing.label} Here`}
+                              </p>
+                              <p className="text-[10.5px] text-stone mt-0.5 font-mono">
+                                3D Renders (PNG, JPG, WebP), Vector PDF, AutoCAD (.dwg, .dxf), 3D Models (.step, .stl, .obj)
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex gap-2">
+                            <input
+                              type="url"
+                              value={cadUrlInput}
+                              onChange={(e) => setCadUrlInput(e.target.value)}
+                              placeholder="https://.../3d-render-or-drawing.png"
+                              className="flex-1 px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite placeholder:text-stone/60 focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleAddCadUrl}
+                              className="px-4 py-2 rounded-xl bg-royal text-white font-mono text-xs font-bold hover:bg-royal/90 transition cursor-pointer shrink-0"
+                            >
+                              Attach URL
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Right: Individual Data Fields for this View */}
+                      <div className="lg:col-span-7 space-y-4">
+                        <div className="flex items-center gap-2 font-mono text-xs font-bold text-graphite uppercase">
+                          <Sliders className="w-4 h-4 text-royal" />
+                          <span>2. Technical Specifications & Sheet Metadata</span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
+                          {/* View Title */}
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              View Title / Drawing Name
+                            </label>
+                            <input
+                              type="text"
+                              value={currentActiveDrawing.label}
+                              onChange={(e) => handleUpdateCurrentDrawingField("label", e.target.value)}
+                              placeholder="e.g. General Arrangement Plan — Main & Flybridge Decks"
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono font-bold text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+
+                          {/* Category Breadcrumb */}
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              Naval Architecture Breadcrumb / Category
+                            </label>
+                            <input
+                              type="text"
+                              value={currentActiveDrawing.category || ""}
+                              onChange={(e) => handleUpdateCurrentDrawingField("category", e.target.value)}
+                              placeholder="e.g. NAVAL ARCHITECTURE // GENERAL ARRANGEMENT (GA)"
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+
+                          {/* Drafting Scale */}
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              Drafting Scale
+                            </label>
+                            <input
+                              type="text"
+                              value={currentActiveDrawing.scale || ""}
+                              onChange={(e) => handleUpdateCurrentDrawingField("scale", e.target.value)}
+                              placeholder="e.g. 1:100 Metric"
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+
+                          {/* Page Count */}
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              Page Count (Sayfa Sayısı)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={currentActiveDrawing.pageCount || 1}
+                              onChange={(e) =>
+                                handleUpdateCurrentDrawingField(
+                                  "pageCount",
+                                  Math.max(1, parseInt(e.target.value) || 1)
+                                )
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono font-bold text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+
+                          {/* File Format */}
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              File Format
+                            </label>
+                            <input
+                              type="text"
+                              value={currentActiveDrawing.fileFormat || "PDF"}
+                              onChange={(e) => handleUpdateCurrentDrawingField("fileFormat", e.target.value)}
+                              placeholder="e.g. PDF, PNG, DWG, STEP"
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+
+                          {/* File Size */}
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              File Size
+                            </label>
+                            <input
+                              type="text"
+                              value={currentActiveDrawing.fileSize || "1.2 MB"}
+                              onChange={(e) => handleUpdateCurrentDrawingField("fileSize", e.target.value)}
+                              placeholder="e.g. 2.4 MB"
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+
+                          {/* Technical Description / Notes */}
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
+                              Technical Description / Engineering Scope
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={currentActiveDrawing.description || ""}
+                              onChange={(e) => handleUpdateCurrentDrawingField("description", e.target.value)}
+                              placeholder="Specific notes, frame station coverage, deck equipment tie-ins, or tolerances..."
+                              className="w-full px-3 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite focus:bg-white focus:outline-none focus:border-royal"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs font-mono">
+                          <span className="text-slate-600">
+                            ✓ All fields save automatically to your offering configuration.
+                          </span>
+                          <span className="font-bold text-emerald-700">
+                            Live Synced
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Sub-step 5.2 Navigation Buttons */}
+                  <div className="flex items-center justify-between pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setBlueprintSubStep("archetype_dims")}
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl border border-line bg-white font-mono text-xs font-bold text-stone hover:text-graphite shadow-2xs cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back to Archetype & Dimensions (5.1)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBlueprintSubStep("preview")}
+                      className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-royal text-white font-mono text-xs font-bold shadow-md hover:bg-royal/90 transition cursor-pointer"
+                    >
+                      <span>Proceed to Customer Live Preview (5.3)</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ------------------------------------------------------------ */}
+              {/* SUB-STEP 5.3: LIVE INTERACTIVE 3D CAD BLUEPRINT PREVIEW       */}
+              {/* ------------------------------------------------------------ */}
+              {blueprintSubStep === "preview" && (
+                <div className="space-y-4 animate-in fade-in duration-150">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <span className="font-mono text-xs font-bold text-graphite uppercase tracking-wider">
+                        Live 3D Blueprint Canvas — Customer Experience Viewport
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                        Certified Navy Engineering Grid
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setBlueprintSubStep("technical_views")}
+                        className="font-mono text-[10.5px] font-bold text-royal hover:underline cursor-pointer"
+                      >
+                        Edit Technical Views
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Render the full Technical Blueprint 3D Viewer in generous, full width */}
+                  <div className="rounded-2xl border border-slate-300 shadow-lg overflow-hidden bg-slate-50 min-h-[580px] flex flex-col">
+                    <TechnicalBlueprint3DViewer
+                      offering={previewOfferingForBlueprint}
+                      className="min-h-[580px]"
+                    />
+                  </div>
+
+                  {/* Sub-step 5.3 Navigation Buttons */}
+                  <div className="flex items-center justify-between pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setBlueprintSubStep("technical_views")}
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl border border-line bg-white font-mono text-xs font-bold text-stone hover:text-graphite shadow-2xs cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back to 8 Technical Views (5.2)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep("ADVISOR_CONFIG")}
+                      className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-royal text-white font-mono text-xs font-bold shadow-md hover:bg-royal/90 transition cursor-pointer"
+                    >
+                      <span>Continue to AI Advisor (Step 6)</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Wizard Navigation Footer */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep("MEDIA")}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl border border-line bg-white text-xs font-bold text-stone hover:text-graphite shadow-2xs w-full sm:w-auto cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Media Gallery</span>
+                </button>
+
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleFinalSave("DRAFT")}
+                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-line bg-white hover:bg-slate-100 text-graphite text-xs font-bold shadow-2xs transition cursor-pointer"
+                  >
+                    Save as Draft
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep("ADVISOR_CONFIG")}
+                    className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-royal text-white text-xs font-bold shadow-md hover:bg-royal/90 transition uppercase tracking-wider cursor-pointer"
+                  >
+                    <span>Continue to AI Advisor</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -3382,24 +5182,22 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-line">
                 <button
                   type="button"
-                  onClick={() => setCurrentStep("MEDIA")}
+                  onClick={() => setCurrentStep("BLUEPRINT_3D")}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl border border-line bg-white text-xs font-bold text-stone hover:text-graphite shadow-2xs w-full sm:w-auto"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to Media</span>
+                  <span>Back to 3D Blueprint</span>
                 </button>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
-                  {offeringOKFDoc && (
-                    <button
-                      type="button"
-                      onClick={() => setIsOKFViewerOpen(true)}
-                      className="px-3.5 py-2 rounded-xl bg-slate-900 text-cyan-400 hover:bg-slate-800 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 border border-cyan-500/30"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Inspect OKF (.okf.md)</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsOKFViewerOpen(true)}
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 text-cyan-400 hover:bg-slate-800 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 border border-cyan-500/30 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Inspect OKF (.okf.md)</span>
+                  </button>
 
                   <button
                     type="button"
@@ -3426,11 +5224,11 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
         </div>
       </div>
 
-      {isOKFViewerOpen && offeringOKFDoc && (
+      {isOKFViewerOpen && (
         <OKFDocumentViewerModal
           isOpen={isOKFViewerOpen}
           onClose={() => setIsOKFViewerOpen(false)}
-          okfDoc={offeringOKFDoc}
+          okfDoc={currentLiveOKFDoc}
         />
       )}
 

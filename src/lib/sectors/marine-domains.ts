@@ -7,10 +7,10 @@ import type { IndustryDomainEntity } from "@/lib/types";
  * 01 - Industrial Products, Equipment & Manufacturing
  * 02 - Maritime Services, Ports, Marinas & Operations
  * 03 - Yachting, Charter & Maritime Lifestyle
- * 04 - Offshore, Energy & Subsea
- * 05 - Real Estate & Hospitality
- * 06 - Maritime Technology & AI Systems
- * 07 - Legal, Finance & Compliance
+ * 04 - Legal, Finance & Compliance
+ * 05 - Maritime Technology & AI Systems
+ * 06 - Offshore, Energy & Subsea
+ * 07 - Real Estate & Hospitality
  * 08 - Industry Governance, Associations & Clusters
  */
 export const marineDomains: IndustryDomainEntity[] = [
@@ -48,26 +48,15 @@ export const marineDomains: IndustryDomainEntity[] = [
     sortOrder: 3,
   },
   {
-    id: "offshore-subsea",
-    slug: "offshore-subsea",
-    name: "Offshore, Energy & Subsea",
+    id: "finance-legal",
+    slug: "finance-legal",
+    name: "Legal, Finance & Compliance",
     description:
-      "Offshore energy, offshore wind, ocean energy, subsea services, underwater technology and marine infrastructure.",
-    icon: "rig",
+      "Marine finance, insurance, maritime law, classification and regulatory compliance.",
+    icon: "chart",
     status: "LIVE",
     featured: true,
     sortOrder: 4,
-  },
-  {
-    id: "real-estate-hospitality",
-    slug: "real-estate-hospitality",
-    name: "Real Estate & Hospitality",
-    description:
-      "Waterfront real estate, marina developments, residences, hotels, resorts and marine-connected hospitality.",
-    icon: "building",
-    status: "LIVE",
-    featured: true,
-    sortOrder: 5,
   },
   {
     id: "marine-technology",
@@ -78,15 +67,26 @@ export const marineDomains: IndustryDomainEntity[] = [
     icon: "chip",
     status: "LIVE",
     featured: true,
+    sortOrder: 5,
+  },
+  {
+    id: "offshore-subsea",
+    slug: "offshore-subsea",
+    name: "Offshore, Energy & Subsea",
+    description:
+      "Offshore energy, offshore wind, ocean energy, subsea services, underwater technology and marine infrastructure.",
+    icon: "rig",
+    status: "LIVE",
+    featured: true,
     sortOrder: 6,
   },
   {
-    id: "finance-legal",
-    slug: "finance-legal",
-    name: "Legal, Finance & Compliance",
+    id: "real-estate-hospitality",
+    slug: "real-estate-hospitality",
+    name: "Real Estate & Hospitality",
     description:
-      "Marine finance, insurance, maritime law, classification and regulatory compliance.",
-    icon: "chart",
+      "Waterfront real estate, marina developments, residences, hotels, resorts and marine-connected hospitality.",
+    icon: "building",
     status: "LIVE",
     featured: true,
     sortOrder: 7,

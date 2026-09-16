@@ -6,11 +6,14 @@ import { SectorHero } from "@/components/sector/SectorHero";
 import { SectorArchitecture } from "@/components/sector/SectorArchitecture";
 import { SectorIntelligence } from "@/components/sector/SectorIntelligence";
 import { SectorExplorer } from "@/components/sector/SectorExplorer";
-import { SectorNetwork } from "@/components/sector/SectorNetwork";
+import { SectorCommerce } from "@/components/sector/SectorCommerce";
+import { SectorEcosystem } from "@/components/sector/SectorEcosystem";
+import { SectorOrganizationEcosystem } from "@/components/sector/SectorOrganizationEcosystem";
 import { SectorAI } from "@/components/sector/SectorAI";
 import { SectorRegions } from "@/components/sector/SectorRegions";
 import { SectorWorkflow } from "@/components/sector/SectorWorkflow";
 import { SectorGovernance } from "@/components/sector/SectorGovernance";
+import { SectorNetworkAccess } from "@/components/sector/SectorNetworkAccess";
 import { SectorClosing } from "@/components/sector/SectorClosing";
 import { ChevronUp, ChevronDown } from "lucide-react";
 
@@ -55,11 +58,14 @@ export function LandingPage({
             <SectorArchitecture config={config} />
             <SectorIntelligence config={config} />
             <SectorExplorer config={config} />
-            <SectorNetwork config={config} />
+            <SectorCommerce config={config} />
+            <SectorEcosystem config={config} />
             <SectorAI config={config} />
+            <SectorOrganizationEcosystem config={config} />
             <SectorRegions config={config} />
             <SectorWorkflow config={config} />
             <SectorGovernance config={config} />
+            <SectorNetworkAccess config={config} />
             <SectorClosing config={config} />
           </>
         )}

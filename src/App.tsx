@@ -10,7 +10,6 @@ import { SectorCityDirectoryPage } from "@/pages/SectorCityDirectoryPage";
 import { SectorCityEntrancePage } from "@/pages/SectorCityEntrancePage";
 import { SectorCityDetailsPage } from "@/pages/SectorCityDetailsPage";
 import { CompanyPage } from "@/pages/CompanyPage";
-import { CityEntrancePage } from "@/pages/CityEntrancePage";
 import { CompanyOnboardingPage } from "@/pages/CompanyOnboardingPage";
 import { CompanyStudioShell } from "@/components/studio/CompanyStudioShell";
 import { LoginPage } from "@/pages/LoginPage";
@@ -578,11 +577,12 @@ export default function App() {
       );
     }
 
-    // 5. /enter/:citySlug -> Portal Registration / Entrance Form
+    // 5. /enter/:citySlug -> Redirect to canonical sector city
     if (path.startsWith("/enter/")) {
       const parts = path.split("/").filter(Boolean);
-      const cityId = parts[1] || "shipyard";
-      return <CityEntrancePage config={config} cityId={cityId} />;
+      const citySlug = parts[1] || "shipyard";
+      window.history.replaceState({}, "", `/cities/${citySlug}`);
+      return <SectorCityEntrancePage config={config} citySlug={citySlug} />;
     }
 
     // Default root route -> MarineWorld Master Landing Page

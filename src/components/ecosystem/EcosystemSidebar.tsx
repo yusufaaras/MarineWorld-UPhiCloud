@@ -8,7 +8,6 @@ import {
   Handshake,
   FileText,
   Settings,
-  Building2,
   CheckCircle2,
   LogOut,
   ChevronUp,
@@ -35,7 +34,6 @@ interface EcosystemSidebarProps {
   activeTab: EcosystemNavTab;
   onTabChange: (tab: EcosystemNavTab) => void;
   organization: EcosystemOrganizationSummary;
-  onSwitchContext?: () => void;
   onSignOut?: () => void;
   onNavigate?: (path: string) => void;
 }
@@ -56,7 +54,6 @@ export function EcosystemSidebar({
   activeTab,
   onTabChange,
   organization,
-  onSwitchContext,
   onSignOut,
   onNavigate,
 }: EcosystemSidebarProps) {
@@ -160,19 +157,6 @@ export function EcosystemSidebar({
               <span>View Public Profile</span>
               <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
             </button>
-
-            {onSwitchContext && (
-              <button
-                onClick={() => {
-                  setAccountMenuOpen(false);
-                  onSwitchContext();
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-xl transition-colors text-left cursor-pointer"
-              >
-                <span>Switch Organization Context</span>
-                <Building2 className="w-3.5 h-3.5 text-slate-400" />
-              </button>
-            )}
 
             <div className="my-1 border-t border-slate-100" />
 

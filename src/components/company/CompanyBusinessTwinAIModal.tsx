@@ -116,7 +116,7 @@ export function CompanyBusinessTwinAIModal({
   const country = company.country || company.registrationCountry || "Netherlands";
   const foundedYear = company.foundedYear || "1875";
   const primarySector = company.primarySectorCategory || company.industry || "Marine Engineering & Shipbuilding";
-  
+
   // Resolve digital ID
   const digitalIdInfo = resolveMarineWorldCompanyDigitalId({
     companyIdOrSlug: company.id,
@@ -331,23 +331,21 @@ export function CompanyBusinessTwinAIModal({
       sender: "twin",
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       mode,
-      text: `*Switched to **${
-        mode === "technical"
+      text: `*Switched to **${mode === "technical"
           ? "Technical Specifications"
           : mode === "commercial"
-          ? "Commercial & Pricing"
-          : mode === "negotiation"
-          ? "Custom Contracts & SLA"
-          : "Facilities & Operations"
-      }** focus.*\n\nI can help with ${
-        mode === "technical"
+            ? "Commercial & Pricing"
+            : mode === "negotiation"
+              ? "Custom Contracts & SLA"
+              : "Facilities & Operations"
+        }** focus.*\n\nI can help with ${mode === "technical"
           ? "engineering specifications, classification standards, propulsion profiles, and schematics"
           : mode === "commercial"
-          ? "pricing guidelines, payment milestones, lead times, and RFQ terms"
-          : mode === "negotiation"
-          ? "custom contract terms, project scope tailoring, and SLA guarantees"
-          : "drydock dimensions, yard availability, supply chain logistics, and global service hubs"
-      }. What specific questions do you have?`,
+            ? "pricing guidelines, payment milestones, lead times, and RFQ terms"
+            : mode === "negotiation"
+              ? "custom contract terms, project scope tailoring, and SLA guarantees"
+              : "drydock dimensions, yard availability, supply chain logistics, and global service hubs"
+        }. What specific questions do you have?`,
       groundedSources: [`${displayName} Official Documentation`],
     };
     setMessages((prev) => [...prev, modeSwitchNote]);
@@ -426,7 +424,7 @@ export function CompanyBusinessTwinAIModal({
         digitalIdInfo.mwCompanyDigitalId,
         formattedSectorCity
       );
-      
+
       const twinMsg: MessageItem = {
         id: `msg-twin-${Date.now()}`,
         sender: "twin",
@@ -477,12 +475,12 @@ export function CompanyBusinessTwinAIModal({
 
       {/* Main Modal Container */}
       <div className="relative w-full max-w-6xl h-[92vh] max-h-[860px] bg-white rounded-card-lg border border-line shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 font-sans z-10">
-        
+
         {/* ========================================================================= */}
         {/* 01. TOP IDENTITY BAR                                                      */}
         {/* ========================================================================= */}
         <div className="px-6 sm:px-8 py-5 border-b border-line bg-white flex items-center justify-between gap-4 shrink-0 font-sans">
-          
+
           {/* Left: Eyebrow + Crest + Canonical Title */}
           <div className="flex items-center gap-4 min-w-0">
             {/* Monogram Box */}
@@ -494,7 +492,7 @@ export function CompanyBusinessTwinAIModal({
               <div className="flex items-center gap-2 font-sans text-[11px] font-bold uppercase tracking-[0.14em] text-royal">
                 <span>COMPANY AI</span>
               </div>
-              
+
               <div className="flex items-center gap-3 min-w-0">
                 <h2 id="twin-modal-title" className="text-[20px] sm:text-[22px] font-bold text-graphite tracking-tight truncate">
                   {displayName}
@@ -583,13 +581,6 @@ export function CompanyBusinessTwinAIModal({
                 <span>{formattedSectorCity}</span>
               </span>
             </div>
-
-            <div className="hidden md:flex items-center gap-1.5">
-              <span className="text-[10px] uppercase tracking-[0.1em] text-mute font-bold">Standards:</span>
-              <span className="font-medium text-stone text-[11px]">
-                DNV • Lloyd's Register • ABS
-              </span>
-            </div>
           </div>
 
           {/* Fix 1: Powered by UPhi™ attribution line */}
@@ -604,12 +595,12 @@ export function CompanyBusinessTwinAIModal({
         {/* Right: Conversation Stream & Input                                        */}
         {/* ========================================================================= */}
         <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
-          
+
           {/* ----------------------------------------------------------------------- */}
           {/* LEFT PANE: KEY CORPORATE DATA & FOCUS AREAS                             */}
           {/* ----------------------------------------------------------------------- */}
           <div className="hidden lg:flex lg:w-[35%] xl:w-[33%] flex-col border-r border-line bg-canvas/60 overflow-y-auto p-6 space-y-6 font-sans">
-            
+
             {/* Identity Summary Box */}
             <div className="rounded-card-lg border border-line bg-white p-5 space-y-4 shadow-xs">
               <div className="flex items-center justify-between pb-3 border-b border-line">
@@ -700,11 +691,10 @@ export function CompanyBusinessTwinAIModal({
                       type="button"
                       id={`btn-perspective-${item.id}`}
                       onClick={() => handleModeSelect(item.id)}
-                      className={`text-left p-3.5 rounded-card-md border transition-all cursor-pointer ${
-                        isSelected
+                      className={`text-left p-3.5 rounded-card-md border transition-all cursor-pointer ${isSelected
                           ? "bg-white border-royal shadow-xs ring-1 ring-royal/30"
                           : "bg-white/80 border-line hover:border-slate-300 hover:bg-white"
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between mb-1">
                         <span className={`font-sans text-[12px] font-bold ${isSelected ? "text-royal" : "text-graphite"}`}>
@@ -777,7 +767,7 @@ export function CompanyBusinessTwinAIModal({
           {/* RIGHT PANE: CONVERSATION STREAM & INPUT BAR                             */}
           {/* ----------------------------------------------------------------------- */}
           <div className="flex-1 flex flex-col bg-white overflow-hidden font-sans">
-            
+
             {/* Mobile Focus Area Selector (Visible on small screens) */}
             <div className="lg:hidden px-4 py-2.5 bg-canvas border-b border-line flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
               {(["technical", "commercial", "negotiation", "operations"] as const).map((m) => (
@@ -785,11 +775,10 @@ export function CompanyBusinessTwinAIModal({
                   key={m}
                   type="button"
                   onClick={() => handleModeSelect(m)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider shrink-0 transition-colors font-sans ${
-                    selectedMode === m
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider shrink-0 transition-colors font-sans ${selectedMode === m
                       ? "bg-royal text-white"
                       : "bg-white border border-line text-stone"
-                  }`}
+                    }`}
                 >
                   {m === "technical" ? "Technical" : m === "commercial" ? "Commercial" : m === "negotiation" ? "Contracts" : "Operations"}
                 </button>
@@ -822,15 +811,13 @@ export function CompanyBusinessTwinAIModal({
 
                   {/* Message Bubble Card */}
                   <div
-                    className={`max-w-[92%] sm:max-w-[85%] rounded-card-lg p-5 sm:p-6 text-xs sm:text-sm leading-relaxed ${
-                      msg.sender === "user"
+                    className={`max-w-[92%] sm:max-w-[85%] rounded-card-lg p-5 sm:p-6 text-xs sm:text-sm leading-relaxed ${msg.sender === "user"
                         ? "bg-graphite text-white font-medium rounded-tr-xs shadow-xs"
                         : "bg-white border border-line text-slate-800 rounded-tl-xs shadow-xs space-y-4"
-                    }`}
+                      }`}
                   >
-                    <div className={`whitespace-pre-wrap font-sans break-words leading-relaxed ${
-                      msg.sender === "user" ? "text-white" : "text-slate-800"
-                    }`}>
+                    <div className={`whitespace-pre-wrap font-sans break-words leading-relaxed ${msg.sender === "user" ? "text-white" : "text-slate-800"
+                      }`}>
                       {renderFormattedText(msg.text, msg.sender === "user")}
                     </div>
 
@@ -984,11 +971,10 @@ export function CompanyBusinessTwinAIModal({
                   type="button"
                   id="btn-twin-mic"
                   onClick={toggleRecording}
-                  className={`p-2.5 rounded-card-sm transition-colors cursor-pointer ${
-                    isRecording
+                  className={`p-2.5 rounded-card-sm transition-colors cursor-pointer ${isRecording
                       ? "bg-red-500 text-white animate-pulse"
                       : "text-slate-400 hover:text-graphite hover:bg-mist"
-                  }`}
+                    }`}
                   title={isRecording ? "Stop voice dictation" : "Voice dictation"}
                 >
                   {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -1175,12 +1161,12 @@ function generateComprehensiveTwinResponse(
   if (q.includes("product") || q.includes("offering") || q.includes("build") || q.includes("equipment") || q.includes("catalog") || q.includes("ürün") || q.includes("katalog") || q.includes("hizmet") || q.includes("service")) {
     const list = offerings.length > 0
       ? offerings.slice(0, 6).map((o) => {
-          const price = o.price || o.commercialInformation?.price;
-          const currency = o.currency || o.commercialInformation?.currency || "USD";
-          const symbol = currency === "EUR" ? "€" : currency === "TRY" ? "₺" : currency === "GBP" ? "£" : "$";
-          const priceBadge = price ? ` — Price: **${price.includes("$") || price.includes("€") || price.includes("₺") ? price : `${symbol}${price} ${currency}`}**` : "";
-          return `• **${o.name}** (${o.type === "service" ? "Service" : "Product"} / ${o.category || "Commercial Offering"})${priceBadge}\n  ${o.shortDescription || "Full institutional specification available."}`;
-        }).join("\n\n")
+        const price = o.price || o.commercialInformation?.price;
+        const currency = o.currency || o.commercialInformation?.currency || "USD";
+        const symbol = currency === "EUR" ? "€" : currency === "TRY" ? "₺" : currency === "GBP" ? "£" : "$";
+        const priceBadge = price ? ` — Price: **${price.includes("$") || price.includes("€") || price.includes("₺") ? price : `${symbol}${price} ${currency}`}**` : "";
+        return `• **${o.name}** (${o.type === "service" ? "Service" : "Product"} / ${o.category || "Commercial Offering"})${priceBadge}\n  ${o.shortDescription || "Full institutional specification available."}`;
+      }).join("\n\n")
       : `• **Verified Marine Engineering Services** — Flagship specialized maritime solutions.`;
 
     return {

@@ -9,6 +9,7 @@
  * new registry entry — never a new component, route or duplicated JSX.
  * The UI renders the registry.
  */
+import type { OKFDocument } from "./types/okf";
 
 export type IconName =
   | "search"
@@ -150,6 +151,89 @@ export interface OfferingMediaItem {
   order?: number;
 }
 
+export type BlueprintModelArchetype =
+  | "vessel"
+  | "propulsion"
+  | "sensor"
+  | "deck"
+  | "power"
+  | "fluid"
+  | "general";
+
+export type BlueprintViewMode =
+  | "cutawayGA"
+  | "isometric"
+  | "outboardProfile"
+  | "deckPlan"
+  | "uploadedDrawing";
+
+export interface BlueprintDimensions {
+  length?: string;
+  beam?: string;
+  height?: string;
+  draft?: string;
+  depth?: string;
+  diameter?: string;
+  power?: string;
+  weight?: string;
+  speed?: string;
+  deadweight?: string;
+}
+
+export type DrawingTypeCode =
+  | "general_arrangement"
+  | "layout_plan"
+  | "section_view"
+  | "side_view"
+  | "top_view"
+  | "isometric_view"
+  | "detail_drawing"
+  | "other";
+
+export interface TechnicalDrawingItem {
+  id: string;
+  type: DrawingTypeCode | string;
+  label: string;
+  fileUrl: string;
+  fileName?: string;
+  fileFormat?: string;
+  fileSize?: string;
+  pageCount?: number;
+  category?: string;
+  scale?: string;
+  previewImages?: string[];
+  description?: string;
+}
+
+export interface OfferingTechnicalBlueprint {
+  enabled?: boolean;
+  drawingNumber?: string;
+  modelArchetype?: BlueprintModelArchetype;
+  defaultViewMode?: BlueprintViewMode;
+  scale?: string;
+  approvalClass?: string;
+  datum?: string;
+  customDimensions?: BlueprintDimensions;
+  cadFileUrl?: string;
+  cadFileName?: string;
+  cadFileType?: string;
+  cadFileSize?: string;
+  annotations?: string[];
+  billOfMaterials?: Array<{ item: string; partNumber?: string; qty?: string; material?: string }>;
+  notes?: string;
+  drawings?: TechnicalDrawingItem[];
+  verifiedDrawings?: boolean;
+}
+
+export function hasActiveBlueprint(offering?: { technicalBlueprint?: OfferingTechnicalBlueprint } | null): boolean {
+  if (!offering || !offering.technicalBlueprint) return false;
+  const tb = offering.technicalBlueprint;
+  if (tb.enabled === false) return false;
+  const hasDrawings = Array.isArray(tb.drawings) && tb.drawings.some((d) => Boolean(d && d.fileUrl && d.fileUrl.trim()));
+  const hasCad = Boolean(tb.cadFileUrl && tb.cadFileUrl.trim());
+  return hasDrawings || hasCad;
+}
+
 export interface OfferingGroundingSource {
   id: string;
   title: string;
@@ -275,6 +359,8 @@ export interface CompanyOffering {
   aiAdvisorConfig?: OfferingAIAdvisorConfig;
   fieldConfirmations?: Record<string, "AI_EXTRACTED" | "COMPANY_CONFIRMED">;
   sourceAttributions?: Record<string, string>;
+  technicalBlueprint?: OfferingTechnicalBlueprint;
+  okfDocument?: OKFDocument;
   googleDriveSync?: GoogleDriveOfferingSync;
   pendingAiUpdate?: boolean;
   sectorCityReferences?: string[];
@@ -692,6 +778,7 @@ export interface ProductEntity {
   availability?: "AVAILABLE" | "ON REQUEST" | "LIMITED" | "UNAVAILABLE" | "UPON_REQUEST" | "DISCONTINUED";
   attributes?: ProductAttribute[];
   specifications?: Record<string, string>;
+  technicalBlueprint?: OfferingTechnicalBlueprint;
   canonicalUrl?: string;
   certifications?: ProductCertification[];
   documentRefs?: ProductDocumentRef[];

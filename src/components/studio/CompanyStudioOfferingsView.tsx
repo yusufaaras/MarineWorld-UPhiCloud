@@ -42,9 +42,10 @@ import {
 import { OfferingLimitUsageBar } from "./offerings/OfferingLimitUsageBar";
 import { OfferingCardItem } from "./offerings/OfferingCardItem";
 import { OfferingCreationWizardModal } from "./offerings/OfferingCreationWizardModal";
+import { AddProductBlueprintModal } from "./offerings/AddProductBlueprintModal";
 import { ProductExperienceModal } from "@/components/company/ProductExperienceModal";
 
-type OfferingTab = "PRODUCTS" | "SERVICES" | "CAPABILITIES" | "ALL" | "ARCHIVED";
+type OfferingTab = "ALL" | "PRODUCTS" | "SERVICES" | "CAPABILITIES" | "ARCHIVED";
 
 interface CompanyStudioOfferingsViewProps {
   companyId: string;
@@ -68,6 +69,9 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [wizardType, setWizardType] = useState<"product" | "service">("product");
   const [editingOffering, setEditingOffering] = useState<CompanyOffering | null>(null);
+
+  // Dedicated Blueprint Modal state
+  const [blueprintModalOffering, setBlueprintModalOffering] = useState<CompanyOffering | null>(null);
 
   // Live Public Preview state
   const [livePreviewOffering, setLivePreviewOffering] = useState<CompanyOffering | null>(null);
@@ -500,6 +504,7 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
                   offering={offering}
                   onEdit={handleEditOffering}
                   onViewLive={(off) => setLivePreviewOffering(off)}
+                  onManageBlueprint={(off) => setBlueprintModalOffering(off)}
                   onStatusChange={handleStatusChange}
                   onDelete={handleDeleteOffering}
                 />
@@ -552,6 +557,22 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
           initialOffering={editingOffering}
           activeOfferingsCount={activeCount}
           maxActiveLimit={maxActiveLimit}
+        />
+      )}
+
+      {/* Dedicated Add / Manage Product Blueprint Modal */}
+      {blueprintModalOffering && (
+        <AddProductBlueprintModal
+          isOpen={Boolean(blueprintModalOffering)}
+          offering={blueprintModalOffering}
+          onClose={() => setBlueprintModalOffering(null)}
+          onSaved={(updated) => {
+            setOfferings((prev) =>
+              prev.map((o) => (o.id === updated.id ? updated : o))
+            );
+            setSuccessMessage(`3D Blueprint & Schematics saved for "${updated.name}".`);
+            if (onSaved) onSaved();
+          }}
         />
       )}
 

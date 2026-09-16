@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Menu, X, ShieldCheck, Building2, LogOut, ExternalLink } from "lucide-react";
+import { Menu, X, ShieldCheck, LogOut, ExternalLink } from "lucide-react";
 import { LogoMark } from "@/components/digione/icons";
 import type { EcosystemOrganizationSummary } from "@/lib/services/ecosystemOrganizationService";
 import type { EcosystemNavTab } from "./EcosystemSidebar";
@@ -8,7 +8,6 @@ interface EcosystemHeaderMobileProps {
   activeTab: EcosystemNavTab;
   onTabChange: (tab: EcosystemNavTab) => void;
   organization: EcosystemOrganizationSummary;
-  onSwitchContext?: () => void;
   onSignOut?: () => void;
   onNavigate?: (path: string) => void;
 }
@@ -29,7 +28,6 @@ export function EcosystemHeaderMobile({
   activeTab,
   onTabChange,
   organization,
-  onSwitchContext,
   onSignOut,
   onNavigate,
 }: EcosystemHeaderMobileProps) {
@@ -119,19 +117,6 @@ export function EcosystemHeaderMobile({
                 <span>View Organization Public Profile</span>
                 <ExternalLink className="w-4 h-4 text-slate-400" />
               </button>
-
-              {onSwitchContext && (
-                <button
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    onSwitchContext();
-                  }}
-                  className="w-full min-h-[48px] flex items-center justify-between px-4 bg-slate-50 border border-slate-200/80 rounded-xl text-xs font-semibold text-slate-800"
-                >
-                  <span>Switch Organization Context</span>
-                  <Building2 className="w-4 h-4 text-slate-400" />
-                </button>
-              )}
 
               {onSignOut && (
                 <button

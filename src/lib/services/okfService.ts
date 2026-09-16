@@ -101,6 +101,8 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
     ...(doc.classifications.map((c) => `  - "${c}"`)),
     "certifications:",
     ...(doc.certifications.map((c) => `  - "${c}"`)),
+    doc.standards && doc.standards.length > 0 ? "standards:" : null,
+    ...(doc.standards || []).map((s) => `  - "${s}"`),
     doc.commercialParameters
       ? [
           "commercial:",
@@ -149,8 +151,34 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
       });
     }
 
+    if (doc.standards && doc.standards.length > 0) {
+      sections.push("\n## 4. Engineering Standards & Regulatory Directives\n");
+      doc.standards.forEach((std) => {
+        sections.push(`- **Standard**: ${std}`);
+      });
+    }
+
+    if (doc.sourceDocuments && doc.sourceDocuments.length > 0) {
+      sections.push("\n## 5. Ingested PDF Technical Datasheets & Source Records\n");
+      doc.sourceDocuments.forEach((src, idx) => {
+        sections.push(`### 5.${idx + 1} ${src.title || src.filename || "Technical Document"}`);
+        if (src.filename) sections.push(`- **File**: \`${src.filename}\` (${src.size || "PDF"})`);
+        if (src.summary) sections.push(`- **Summary**: ${src.summary}`);
+        if (src.extractedText) {
+          sections.push(`\n\`\`\`text\n${src.extractedText.slice(0, 1000)}${src.extractedText.length > 1000 ? "\n...[truncated]" : ""}\n\`\`\``);
+        }
+      });
+    }
+
+    if (doc.mediaReferences && doc.mediaReferences.length > 0) {
+      sections.push("\n## 6. Visual Media & Verified Figures\n");
+      doc.mediaReferences.forEach((m) => {
+        sections.push(`- ![${m.label || "Schematic"}](${m.url})`);
+      });
+    }
+
     if (doc.commercialParameters) {
-      sections.push("\n## 4. Commercial Framework & Delivery Terms\n");
+      sections.push("\n## 7. Commercial Framework & Delivery Terms\n");
       if (doc.commercialParameters.price) {
         sections.push(
           `- **Base Price**: ${doc.commercialParameters.price} ${doc.commercialParameters.currency || "USD"}`
@@ -165,13 +193,13 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
     }
 
     if (doc.operationalBoundaries && doc.operationalBoundaries.length > 0) {
-      sections.push("\n## 5. Operational Boundaries & Application Scope\n");
+      sections.push("\n## 8. Operational Boundaries & Application Scope\n");
       doc.operationalBoundaries.forEach((boundary) => {
         sections.push(`- ${boundary}`);
       });
     }
 
-    sections.push("\n## 6. Google Knowledge Catalog Lineage & Trust Verification\n");
+    sections.push("\n## 9. Google Knowledge Catalog Lineage & Trust Verification\n");
     sections.push(`- **Seal ID**: \`${doc.knowledgeCatalogSeal.sealId}\``);
     sections.push(`- **Digest**: \`${doc.knowledgeCatalogSeal.hashSha256}\``);
     sections.push(`- **Source Origin**: \`${doc.lineage.sourceOrigin}\` (${doc.lineage.originalFileName || doc.lineage.sourceUri || "Direct Input"})`);
@@ -204,9 +232,17 @@ export function buildOKFDocument(params: {
   rawContent?: string;
   specifications?: OKFSpecification[];
   certifications?: string[];
+  standards?: string[];
   commercialParameters?: OKFCommercialParam;
   operationalBoundaries?: string[];
   classifications?: string[];
+  mediaReferences?: Array<{ url: string; label?: string; type?: string; isCover?: boolean; previewUrl?: string; caption?: string }>;
+  sourceDocuments?: Array<{ id?: string; title: string; filename?: string; fileType?: string; size?: string; url?: string; uploadedAt?: string; extractedText?: string; summary?: string; confidence?: number; base64Data?: string; origin?: string; description?: string }>;
+  technicalBlueprint?: any;
+  customAttributes?: OKFSpecification[];
+  serviceScope?: string[];
+  coverage?: string[];
+  deliveryModel?: string;
   confidenceScore?: number;
 }): OKFDocument {
   const now = new Date().toISOString();
@@ -246,9 +282,17 @@ export function buildOKFDocument(params: {
     classifications: params.classifications || ["TECHNICAL"],
     specifications: params.specifications || [],
     certifications: params.certifications || [],
+    standards: params.standards || [],
     commercialParameters: params.commercialParameters,
     operationalBoundaries: params.operationalBoundaries || [],
     tags: ["OKF", "Google-Knowledge-Catalog", ...(params.classifications || [])],
+    mediaReferences: params.mediaReferences || [],
+    sourceDocuments: params.sourceDocuments || [],
+    technicalBlueprint: params.technicalBlueprint,
+    customAttributes: params.customAttributes || [],
+    serviceScope: params.serviceScope || [],
+    coverage: params.coverage || [],
+    deliveryModel: params.deliveryModel,
     summaryText: params.summaryText,
     rawMarkdownBody: params.rawContent || "",
     fullOkfMarkdown: "",
@@ -265,6 +309,287 @@ export function buildOKFDocument(params: {
 
   doc.fullOkfMarkdown = serializeToOKFMarkdown(doc);
   return doc;
+}
+
+/**
+ * Universal helper: Extracts all specifications cleanly from an offering
+ * regardless of whether stored as Record<string, string>, Array of objects,
+ * keySpecifications, customDimensions, etc.
+ */
+export function extractSpecificationsFromOffering(offering: any): OKFSpecification[] {
+  if (!offering) return [];
+  const specsMap = new Map<string, OKFSpecification>();
+
+  const addSpec = (
+    key: string,
+    value: any,
+    unit?: string,
+    category?: any,
+    label?: string,
+    confidence = 0.98
+  ) => {
+    if (value === undefined || value === null || value === "") return;
+    const cleanKey = String(key || "").trim();
+    if (!cleanKey) return;
+    const cleanVal = typeof value === "object" ? JSON.stringify(value) : String(value).trim();
+    if (!cleanVal) return;
+
+    specsMap.set(cleanKey.toLowerCase(), {
+      key: cleanKey,
+      label: label || cleanKey,
+      value: cleanVal,
+      unit: unit || "",
+      category: category || "GENERAL",
+      confidence,
+    });
+  };
+
+  // 1. Array or Object in offering.specifications
+  if (offering.specifications) {
+    if (Array.isArray(offering.specifications)) {
+      offering.specifications.forEach((s: any) => {
+        if (s && typeof s === "object") {
+          addSpec(
+            s.key || s.name || s.label,
+            s.value || s.val,
+            s.unit,
+            s.category,
+            s.label || s.name || s.key,
+            s.confidence || 0.99
+          );
+        }
+      });
+    } else if (typeof offering.specifications === "object") {
+      Object.entries(offering.specifications).forEach(([k, v]) => {
+        addSpec(k, v);
+      });
+    }
+  }
+
+  // 2. Key Specifications
+  if (offering.keySpecifications) {
+    if (Array.isArray(offering.keySpecifications)) {
+      offering.keySpecifications.forEach((s: any) => {
+        if (s && typeof s === "object") {
+          addSpec(s.key || s.label, s.value, s.unit, "PERFORMANCE", s.label || s.key);
+        }
+      });
+    } else if (typeof offering.keySpecifications === "object") {
+      Object.entries(offering.keySpecifications).forEach(([k, v]) => {
+        addSpec(k, v, undefined, "PERFORMANCE");
+      });
+    }
+  }
+
+  // 3. Blueprint Custom Dimensions
+  if (offering.technicalBlueprint?.customDimensions) {
+    Object.entries(offering.technicalBlueprint.customDimensions).forEach(([k, v]) => {
+      if (v) addSpec(k, v, undefined, "PHYSICAL", `Dimension: ${k}`);
+    });
+  }
+
+  // 4. OKF Document specifications if present
+  if (offering.okfDocument?.specifications && Array.isArray(offering.okfDocument.specifications)) {
+    offering.okfDocument.specifications.forEach((s: any) => {
+      if (s) addSpec(s.key, s.value, s.unit, s.category, s.label, s.confidence);
+    });
+  }
+
+  // 5. Ingest and parse any key-value pairs from extractedText, rawMarkdownBody, or detailedDescription
+  const textSources: string[] = [
+    offering.rawContent,
+    offering.okfDocument?.rawMarkdownBody,
+    offering.detailedDescription,
+    ...(Array.isArray(offering.groundingSources) ? offering.groundingSources.map((g: any) => g.extractedText || g.content || g.summary) : []),
+    ...(Array.isArray(offering.sourceDocuments) ? offering.sourceDocuments.map((s: any) => s.extractedText || s.content || s.summary) : []),
+  ].filter(Boolean);
+
+  textSources.forEach((text) => {
+    if (!text || typeof text !== "string") return;
+    const lines = text.split(/\r?\n/);
+    lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("---") || trimmed.startsWith("|")) return;
+
+      // Match patterns like:
+      // "• Year of Build: 2023"
+      // "- Length Overall (L.O.A.): 22.30 m"
+      // "Beam: 5.60 m"
+      // "* Engine Hours: 25 H"
+      const match = trimmed.match(/^[-*•]?\s*([A-Za-z0-9\s/()._-]{2,40})\s*[:=]\s*(.+)$/);
+      if (match) {
+        const rawKey = match[1].trim();
+        const rawVal = match[2].trim();
+
+        // Ignore generic labels or URLs or full sentences
+        if (
+          rawVal &&
+          rawVal.length < 150 &&
+          !rawVal.startsWith("http") &&
+          !["summary", "overview", "note", "notes", "description", "title", "document", "source"].includes(rawKey.toLowerCase())
+        ) {
+          if (!specsMap.has(rawKey.toLowerCase())) {
+            addSpec(rawKey, rawVal, undefined, "GENERAL", rawKey, 0.99);
+          }
+        }
+      }
+    });
+  });
+
+  return Array.from(specsMap.values());
+}
+
+/**
+ * Universal helper: Builds a complete, rich OKF document merging all data
+ * from offering, uploaded PDF grounding sources, scanned images, schematics, and company metadata
+ */
+export function buildCompleteOKFDocumentFromOffering(
+  offering: any,
+  company: any,
+  firestoreDoc?: OKFDocument | null
+): OKFDocument {
+  const specs = extractSpecificationsFromOffering(offering);
+
+  // Collect source documents / PDFs
+  const docSourcesMap = new Map<string, any>();
+
+  const addSource = (s: any) => {
+    if (!s) return;
+    const title = s.title || s.filename || s.name || "Technical Datasheet";
+    const key = (s.id || title).toLowerCase();
+    const existing = docSourcesMap.get(key) || {};
+    docSourcesMap.set(key, {
+      ...existing,
+      id: s.id || existing.id || `doc-${Date.now()}`,
+      title,
+      filename: s.filename || s.title || existing.filename,
+      fileType: s.fileType || (s.filename?.endsWith(".pdf") ? "application/pdf" : "PDF"),
+      size: s.size || existing.size || "1.2 MB",
+      url: s.url || existing.url,
+      uploadedAt: s.uploadedAt || existing.uploadedAt || new Date().toISOString(),
+      extractedText: s.extractedText || s.content || existing.extractedText || "",
+      summary: s.summary || s.contentExcerpt || s.description || existing.summary || `${title} engineering specification.`,
+      confidence: s.sourceConfidence || s.confidence || existing.confidence || 0.99,
+      base64Data: s.base64Data || existing.base64Data,
+      origin: s.origin || (s.drivePath ? "GOOGLE_DRIVE" : "LOCAL_UPLOAD"),
+      description: s.description || existing.description,
+    });
+  };
+
+  (offering.groundingSources || []).forEach(addSource);
+  (offering.sourceDocuments || []).forEach(addSource);
+  if (offering.okfDocument?.sourceDocuments) {
+    offering.okfDocument.sourceDocuments.forEach(addSource);
+  }
+  if (firestoreDoc?.sourceDocuments) {
+    firestoreDoc.sourceDocuments.forEach(addSource);
+  }
+
+  // Collect media references / images
+  const mediaMap = new Map<string, any>();
+  const addMedia = (m: any) => {
+    if (!m) return;
+    const url = typeof m === "string" ? m : m.url || m.previewUrl;
+    if (!url || typeof url !== "string" || !url.trim()) return;
+    const key = url.trim();
+    if (!mediaMap.has(key)) {
+      mediaMap.set(key, {
+        url: key,
+        label: (typeof m === "object" && m.label) ? m.label : offering.name,
+        type: (typeof m === "object" && m.type) ? m.type : "IMAGE",
+        isCover: (typeof m === "object" && Boolean(m.isCover)),
+        previewUrl: (typeof m === "object" && m.previewUrl) ? m.previewUrl : key,
+        caption: (typeof m === "object" && m.caption) ? m.caption : undefined,
+      });
+    }
+  };
+
+  (offering.mediaReferences || []).forEach(addMedia);
+  (offering.media || []).forEach(addMedia);
+  if (offering.technicalBlueprint?.drawings) {
+    offering.technicalBlueprint.drawings.forEach((d: any) => {
+      if (d.fileUrl) addMedia({ url: d.fileUrl, label: d.label || "Technical Drawing", type: "DRAWING" });
+      if (Array.isArray(d.previewImages)) {
+        d.previewImages.forEach((imgUrl: string) => addMedia({ url: imgUrl, label: `${d.label || "Drawing"} Preview`, type: "DRAWING" }));
+      }
+    });
+  }
+  if (offering.okfDocument?.mediaReferences) {
+    offering.okfDocument.mediaReferences.forEach(addMedia);
+  }
+
+  const allSourceDocs = Array.from(docSourcesMap.values());
+  const allMedia = Array.from(mediaMap.values());
+
+  const fullExtracted = allSourceDocs
+    .map((d) => d.extractedText || d.summary || "")
+    .filter(Boolean)
+    .join("\n\n");
+
+  const certStrings = [
+    ...(offering.certifications || []),
+    ...(offering.okfDocument?.certifications || []),
+    ...(firestoreDoc?.certifications || []),
+  ].map((c) => (typeof c === "string" ? c : c?.name || String(c))).filter(Boolean);
+  const uniqueCerts = Array.from(new Set(certStrings));
+
+  const stdStrings = [
+    ...(offering.standards || []),
+    ...(offering.okfDocument?.standards || []),
+    ...(firestoreDoc?.standards || []),
+  ].map((s) => String(s)).filter(Boolean);
+  const uniqueStds = Array.from(new Set(stdStrings));
+
+  const apps = [
+    ...(offering.applications || []),
+    ...(offering.operationalBoundaries || []),
+    ...(offering.okfDocument?.operationalBoundaries || []),
+    ...(firestoreDoc?.operationalBoundaries || []),
+  ].filter(Boolean);
+  const uniqueApps = Array.from(new Set(apps));
+
+  return buildOKFDocument({
+    documentId: firestoreDoc?.documentId || offering.okfDocument?.documentId || `okf-offering-${offering.id}`,
+    title: offering.name,
+    entityType: offering.type === "service" ? "SERVICE" : "PRODUCT",
+    companyId: company?.id || offering.companyId || "COMPANY",
+    companySlug: company?.slug || offering.companySlug || "",
+    offeringId: offering.id,
+    offeringSlug: offering.slug,
+    sourceOrigin: (offering.groundingSources?.[0]?.origin === "GOOGLE_DRIVE" || offering.groundingSources?.[0]?.drivePath)
+      ? "GOOGLE_DRIVE"
+      : "LOCAL_UPLOAD",
+    originalFileName: offering.groundingSources?.[0]?.filename || `${offering.name}_Technical_Datasheet.pdf`,
+    summaryText:
+      offering.shortDescription ||
+      offering.detailedDescription ||
+      `${offering.name} verified engineering specification.`,
+    rawContent:
+      fullExtracted ||
+      `${offering.name}\n${offering.shortDescription || ""}\n${offering.detailedDescription || ""}`,
+    specifications: specs,
+    certifications: uniqueCerts,
+    standards: uniqueStds,
+    mediaReferences: allMedia,
+    sourceDocuments: allSourceDocs,
+    technicalBlueprint: offering.technicalBlueprint,
+    serviceScope: offering.serviceScope,
+    coverage: offering.coverage,
+    deliveryModel: offering.deliveryModel,
+    commercialParameters: {
+      price: offering.price || offering.commercialInformation?.price,
+      currency: offering.currency || offering.commercialInformation?.currency || "USD",
+      pricingModel: offering.commercialInformation?.pricingType || "Fixed",
+      leadTimeDays: offering.commercialInformation?.leadTime
+        ? parseInt(String(offering.commercialInformation.leadTime)) || undefined
+        : undefined,
+      warrantyPeriod: offering.commercialInformation?.warranty,
+      paymentTerms: offering.commercialInformation?.incoterms,
+      minimumOrderQuantity: offering.commercialInformation?.minOrderQty,
+    },
+    operationalBoundaries: uniqueApps,
+    confidenceScore: 0.99,
+  });
 }
 
 /**
@@ -311,6 +636,10 @@ export async function saveOKFDocumentToFirestore(okfDoc: OKFDocument): Promise<b
         lineage: okfDoc.lineage,
         specifications: okfDoc.specifications,
         certifications: okfDoc.certifications,
+        standards: okfDoc.standards || [],
+        mediaReferences: okfDoc.mediaReferences || [],
+        sourceDocuments: okfDoc.sourceDocuments || [],
+        technicalBlueprint: okfDoc.technicalBlueprint || null,
         commercialParameters: okfDoc.commercialParameters,
         operationalBoundaries: okfDoc.operationalBoundaries,
         fullOkfMarkdown: okfDoc.fullOkfMarkdown,
@@ -358,6 +687,10 @@ export async function getCompanyOKFDocuments(companyId: string): Promise<OKFDocu
           classifications: ["TECHNICAL"],
           specifications: data.metadata.specifications || [],
           certifications: data.metadata.certifications || [],
+          standards: data.metadata.standards || [],
+          mediaReferences: data.metadata.mediaReferences || [],
+          sourceDocuments: data.metadata.sourceDocuments || [],
+          technicalBlueprint: data.metadata.technicalBlueprint,
           commercialParameters: data.metadata.commercialParameters,
           operationalBoundaries: data.metadata.operationalBoundaries || [],
           tags: ["OKF", "Google-Knowledge-Catalog"],

@@ -13,7 +13,7 @@ export function SectorRegions({ config }: { config: SectorConfig }) {
         <Reveal>
           <DigiSectionHeader
             id="regions-title"
-            index="06 / GEOGRAPHY"
+            index="08 / GEOGRAPHY"
             eyebrow={regions.eyebrow}
             title={regions.headline}
             lead={regions.lead}

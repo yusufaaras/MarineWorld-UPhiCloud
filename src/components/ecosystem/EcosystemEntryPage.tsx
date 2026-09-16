@@ -23,7 +23,6 @@ import {
   signInToOrganizationHub,
   signInToOrganizationHubAsync,
   getEcosystemOrganizations,
-  switchOrganizationContext,
   type EcosystemOrganizationSummary,
 } from "@/lib/services/ecosystemOrganizationService";
 import type { OrganizationEntityType } from "@/lib/types";

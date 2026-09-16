@@ -18,6 +18,7 @@ import {
   Check,
   Globe,
   AlertTriangle,
+  Box,
 } from "lucide-react";
 import type { CompanyOffering } from "@/lib/types";
 import { computeOfferingGroundingStatus } from "@/lib/services/offeringAIService";
@@ -32,6 +33,7 @@ interface OfferingCardItemProps {
   onViewLive: (offering: CompanyOffering) => void;
   onStatusChange: (offeringId: string, newStatus: "ACTIVE" | "DRAFT" | "ARCHIVED") => void;
   onDelete: (offeringId: string) => void;
+  onManageBlueprint?: (offering: CompanyOffering) => void;
 }
 
 export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
@@ -40,6 +42,7 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
   onViewLive,
   onStatusChange,
   onDelete,
+  onManageBlueprint,
 }) => {
   const [copied, setCopied] = useState(false);
   const [activeConflict, setActiveConflict] = useState<DocumentConflictResolution | null>(null);
@@ -346,6 +349,24 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
             <Eye className="w-3.5 h-3.5" />
             <span>VIEW LIVE</span>
           </button>
+
+          {onManageBlueprint && (
+            <button
+              type="button"
+              id={`btn-blueprint-offering-${offering.id}`}
+              onClick={() => onManageBlueprint(offering)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all shadow-2xs cursor-pointer"
+              title="Add or Manage Technical 3D Blueprint & Schematics"
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>BLUEPRINT</span>
+              {offering.technicalBlueprint?.drawings && offering.technicalBlueprint.drawings.length > 0 && (
+                <span className="w-4 h-4 rounded-full bg-blue-600 group-hover:bg-white text-white text-[9px] font-mono font-bold flex items-center justify-center">
+                  {offering.technicalBlueprint.drawings.length}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1">

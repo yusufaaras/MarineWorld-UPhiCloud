@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import type { SectorConfig, OfferingGroundingSource, OfferingMediaItem } from "@/lib/types";
+import { hasActiveBlueprint } from "@/lib/types";
 import {
   resolveCanonicalOffering,
   resolveCanonicalOfferingAsync,
@@ -158,6 +159,50 @@ export function OfferingStandalonePage({
       injectJsonLd(schema);
     }
   }, [resolved]);
+
+  const allOfferingMedia: OfferingMediaItem[] = useMemo(() => {
+    if (!resolved?.offering) return [];
+    const off = resolved.offering;
+    const list: OfferingMediaItem[] = [];
+    const customMedia =
+      off.mediaReferences && off.mediaReferences.length > 0
+        ? off.mediaReferences
+        : off.media && off.media.length > 0
+        ? off.media
+        : [];
+
+    customMedia.forEach((m) => {
+      if (m && m.url && !list.some((item) => item.url === m.url)) {
+        list.push(m);
+      }
+    });
+
+    if (hasActiveBlueprint(off) && off.technicalBlueprint?.drawings && off.technicalBlueprint.drawings.length > 0) {
+      off.technicalBlueprint.drawings.forEach((d) => {
+        const dwgUrl = d.previewImages && d.previewImages.length > 0 ? d.previewImages[0] : d.fileUrl;
+        if (dwgUrl && !list.some((item) => item.url === dwgUrl)) {
+          list.push({
+            id: d.id,
+            url: dwgUrl,
+            title: d.label || `${off.name} — Technical Drawing`,
+            type: "drawing",
+          });
+        }
+      });
+    }
+
+    const primaryImg = (off as any).coverImage || (off as any).primaryImage;
+    if (primaryImg && !list.some((item) => item.url === primaryImg)) {
+      list.unshift({
+        id: "primary-cover-img",
+        url: primaryImg,
+        title: `${off.name} — Cover Visual`,
+        type: "cover",
+      });
+    }
+
+    return list;
+  }, [resolved?.offering]);
 
   // Loading State
   if (isLoading) {
@@ -390,6 +435,7 @@ export function OfferingStandalonePage({
         isOpen={!!activeLightboxMedia}
         onClose={() => setActiveLightboxMedia(null)}
         activeMedia={activeLightboxMedia}
+        mediaList={allOfferingMedia}
         offeringName={offering.name}
       />
 

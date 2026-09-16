@@ -33,7 +33,7 @@ export function SectorAI({ config }: { config: SectorConfig }) {
         <Reveal>
           <DigiSectionHeader
             id="ai-title"
-            index="05 / AI LAYER"
+            index="06 / AI LAYER"
             eyebrow={ai.eyebrow}
             title={ai.headline}
             lead={ai.lead}
