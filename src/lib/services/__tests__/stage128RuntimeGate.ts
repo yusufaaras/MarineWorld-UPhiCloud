@@ -20,7 +20,7 @@ export interface Stage128Report {
   results: Stage128TestResult[];
 }
 
-export function runStage128RuntimeGate(): Stage128Report {
+export async function runStage128RuntimeGate(): Promise<Stage128Report> {
   const results: Stage128TestResult[] = [];
   const initialAuth = getCurrentAuthSession();
 
@@ -169,7 +169,7 @@ export function runStage128RuntimeGate(): Stage128Report {
     });
 
     // 12 Payment deferred state handled correctly
-    const failPayment = processPayment(intent!.id, false);
+    const failPayment = await processPayment(intent!.id, false);
     const compPending = getCompanyById(companyId);
     const p12Passed = !failPayment.success && compPending?.lifecycleStatus === "PENDING_PAYMENT" && compPending?.businessId === businessId;
     results.push({
@@ -201,7 +201,7 @@ export function runStage128RuntimeGate(): Stage128Report {
     });
 
     // 15 Active company enters Studio
-    const successPayment = processPayment(intent!.id, true, "SIM-PAY-REF-9922");
+    const successPayment = await processPayment(intent!.id, true, "SIM-PAY-REF-9922");
     const activationResult = activateCompany(companyId, testUser);
     const studioAccess = resolveCompanyStudioAccess(testUser, companyId);
     const p15Passed = successPayment.success && activationResult.success && studioAccess.isAllowed;

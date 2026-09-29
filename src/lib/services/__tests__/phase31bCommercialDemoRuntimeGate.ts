@@ -163,7 +163,7 @@ export async function runPhase31bCommercialDemoRuntimeGate(): Promise<Phase31bDe
   );
 
   // Test 13: Demo processPayment(intent.id, true) transitions status to SUCCEEDED
-  const stripePayResult = processPayment(intent1.id, true, "ref-demo-stripe-001");
+  const stripePayResult = await processPayment(intent1.id, true, "ref-demo-stripe-001");
   recordTest(
     13,
     "processPayment success transitions intent status to SUCCEEDED",
@@ -202,7 +202,7 @@ export async function runPhase31bCommercialDemoRuntimeGate(): Promise<Phase31bDe
   // Test 18: Simulating payment failure keeps status FAILED
   const failIntent = createSubscriptionIntent("argento-marine-fail", "STARTER");
   updateSubscriptionIntentCommercialRoute(failIntent.id, "STRIPE");
-  const failResult = processPayment(failIntent.id, false);
+  const failResult = await processPayment(failIntent.id, false);
   recordTest(
     18,
     "Simulating payment failure sets intent status to FAILED",
@@ -218,7 +218,7 @@ export async function runPhase31bCommercialDemoRuntimeGate(): Promise<Phase31bDe
   );
 
   // Test 20: Reprocessing failed intent transitions back to SUCCEEDED
-  const retryResult = processPayment(failIntent.id, true, "ref-retry-002");
+  const retryResult = await processPayment(failIntent.id, true, "ref-retry-002");
   recordTest(
     20,
     "Re-processing failed intent succeeds and transitions to SUCCEEDED",
@@ -240,7 +240,7 @@ export async function runPhase31bCommercialDemoRuntimeGate(): Promise<Phase31bDe
   );
 
   // Test 22: Processing GCP demo payment with billing account succeeds
-  const gcpResult = processPayment(gcpIntent.id, true, "gcp-billing-01AB-23CD-45EF");
+  const gcpResult = await processPayment(gcpIntent.id, true, "gcp-billing-01AB-23CD-45EF");
   recordTest(
     22,
     "GCP demo authorization transitions intent to SUCCEEDED",
@@ -265,7 +265,7 @@ export async function runPhase31bCommercialDemoRuntimeGate(): Promise<Phase31bDe
   // Test 25: Simulating GCP decline keeps intent FAILED
   const gcpDeclineIntent = createSubscriptionIntent("gcp-decline-co", "GROWTH");
   updateSubscriptionIntentCommercialRoute(gcpDeclineIntent.id, "GOOGLE_CLOUD_MARKETPLACE");
-  const gcpDeclineRes = processPayment(gcpDeclineIntent.id, false);
+  const gcpDeclineRes = await processPayment(gcpDeclineIntent.id, false);
   recordTest(
     25,
     "GCP decline keeps intent status FAILED",
@@ -301,7 +301,7 @@ export async function runPhase31bCommercialDemoRuntimeGate(): Promise<Phase31bDe
   );
 
   // Test 29: Private offer can be activated later via processPayment
-  const poApproved = processPayment(poIntent.id, true, "po-approval-terms-2026");
+  const poApproved = await processPayment(poIntent.id, true, "po-approval-terms-2026");
   recordTest(
     29,
     "Private offer activated upon agreement approval transitions intent to SUCCEEDED",

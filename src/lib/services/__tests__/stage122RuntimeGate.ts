@@ -29,7 +29,7 @@ import type { CreateCompanyOnboardingRequest } from "@/lib/types";
  * Stage 12.2 — Company Onboarding, Subscription & Entitlement Runtime Gate Test Matrix
  * Executes and validates all 25 required architectural constraints deterministically.
  */
-export function runStage122RuntimeGate() {
+export async function runStage122RuntimeGate() {
   const results: Array<{ test: string; passed: boolean; details: string }> = [];
 
   const originalAuth = getCurrentAuthSession();
@@ -164,7 +164,7 @@ export function runStage122RuntimeGate() {
     });
 
     // Test 12: Payment success transition
-    const pay12 = processPayment(intent11!.id, true, "ref-stripe-sim-123");
+    const pay12 = await processPayment(intent11!.id, true, "ref-stripe-sim-123");
     const pass12 =
       pay12.success === true &&
       pay12.intent.status === "SUCCEEDED" &&
@@ -185,7 +185,7 @@ export function runStage122RuntimeGate() {
     };
     const res13 = startCompanyOnboarding(req13);
     const intent13 = res13.result?.subscriptionIntent;
-    const pay13 = processPayment(intent13!.id, false);
+    const pay13 = await processPayment(intent13!.id, false);
     const comp13After = getCompanyById("comp-failure-dynamics");
     const pass13 =
       pay13.success === false &&
@@ -210,7 +210,7 @@ export function runStage122RuntimeGate() {
     });
 
     // Re-enable subscription for subsequent tests
-    processPayment(intent11!.id, true, "ref-restored-456");
+    await processPayment(intent11!.id, true, "ref-restored-456");
 
     // Test 15: Entitlement calculation
     const ents15 = getCompanyEntitlements("comp-oceanic-dynamics");

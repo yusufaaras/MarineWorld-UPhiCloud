@@ -106,7 +106,7 @@ async function runPhase3FinalGate() {
 
   // 7. Payment Processing
   const intentId = createRes.result?.subscriptionIntent.id;
-  const payRes = intentId ? processPayment(intentId, true, "ref-e2e-pay-01") : { success: false };
+  const payRes = intentId ? await processPayment(intentId, true, "ref-e2e-pay-01") : { success: false };
   record(7, "Payment Processing", payRes.success === true);
 
   // 8. Subscription
@@ -154,7 +154,7 @@ async function runPhase3FinalGate() {
   }, ownerAuth);
   const failIntentId = failOnboarding.result?.subscriptionIntent.id;
   if (failIntentId) {
-    processPayment(failIntentId, false); // Failed payment
+    await processPayment(failIntentId, false); // Failed payment
   }
   const failCompId = failOnboarding.result?.companyId;
   const failActRes = failCompId ? activateCompany(failCompId, ownerAuth) : { success: true };

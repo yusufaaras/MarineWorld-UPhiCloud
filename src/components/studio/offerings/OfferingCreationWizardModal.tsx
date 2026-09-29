@@ -3983,7 +3983,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   <div className="flex items-center gap-2">
                     <Info className="w-4 h-4 text-amber-600 shrink-0" />
                     <span>
-                      <strong>3D Blueprint bölümü şu anda pasif.</strong> Bu ürünün detay sayfasında ve şirket vitrininde 3D CAD/Blueprint alanı gösterilmeyecektir.
+                      <strong>3D Blueprint section is currently disabled.</strong> The 3D CAD/Blueprint viewer will not be displayed on this product's detail page or company showroom.
                     </span>
                   </div>
                   <button
@@ -3991,7 +3991,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     onClick={() => setBlueprintEnabled(true)}
                     className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 cursor-pointer transition"
                   >
-                    Aktif Yap
+                    Enable
                   </button>
                 </div>
               )}

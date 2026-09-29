@@ -172,7 +172,7 @@ export async function runStage2CompanyOnboardingJourneyRuntimeGate(): Promise<St
   });
 
   // 12 Development subscription transition & Business ID immutable after subscription change
-  const payRes = processPayment(intent.id, true, "sim-ref-stage2");
+  const payRes = await processPayment(intent.id, true, "sim-ref-stage2");
   const compAfterPayment = getCompanyById(canonicalCompId);
   results.push({
     stepNumber: 12,

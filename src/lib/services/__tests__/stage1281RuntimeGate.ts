@@ -20,7 +20,7 @@ export interface Stage1281Report {
   results: Stage1281TestResult[];
 }
 
-export function runStage1281RuntimeGate(): Stage1281Report {
+export async function runStage1281RuntimeGate(): Promise<Stage1281Report> {
   const results: Stage1281TestResult[] = [];
   const initialAuth = getCurrentAuthSession();
 
@@ -194,7 +194,7 @@ export function runStage1281RuntimeGate(): Stage1281Report {
 
     // TEST 17: Verify payment remains truthful/deferred
     const intent = startRes.result?.subscriptionIntent;
-    const failPay = processPayment(intent!.id, false);
+    const failPay = await processPayment(intent!.id, false);
     const compPending = getCompanyById(companyId);
     const t17Passed = !failPay.success && compPending?.lifecycleStatus === "PENDING_PAYMENT";
     results.push({

@@ -32,6 +32,7 @@ import {
   AVAILABLE_PLANS,
   registerSubscription,
   calculateEntitlements,
+  evaluateAndApplySubscriptionLifecycle,
 } from "@/lib/services/companyOnboardingService";
 import {
   getCompanyDocuments,
@@ -202,20 +203,40 @@ export function resolveCompanyStudioAccess(
     };
   }
 
-  // 7. Subscription check with auto-fallback
-  let sub = getCompanySubscription(targetCompanyId);
+  // 6b. Company Onboarding Completion check
+  const isFullyActiveCompany =
+    company.lifecycleStatus === "ACTIVE" ||
+    company.status === "ACTIVE" ||
+    company.onboardingCompleted === true ||
+    company.id === "argento-marine";
+
+  if (!isFullyActiveCompany) {
+    const resumeStep = company.onboardingStep || 1;
+    return {
+      status: "ONBOARDING_INCOMPLETE",
+      isAllowed: false,
+      companyId: company.id,
+      businessId: company.businessId,
+      companyName: nameVal,
+      onboardingStep: resumeStep,
+      denialReason: `Company onboarding is incomplete (Step ${resumeStep} of 7). Please complete registration to unlock Company Studio.`,
+    };
+  }
+
+  // 7. Subscription check — lazily apply expiry/downgrade first, then fall back to a real FREE
+  // subscription only (never fabricate a paid plan as ACTIVE without a real payment behind it).
+  let sub = evaluateAndApplySubscriptionLifecycle(targetCompanyId) || getCompanySubscription(targetCompanyId);
   if (!sub || (sub.status !== "ACTIVE" && sub.status !== "TRIAL" && sub.status !== "TRIALING")) {
-    const planCode = (company.requestedPlanCode as any) || "GROWTH";
-    const plan = AVAILABLE_PLANS[planCode as keyof typeof AVAILABLE_PLANS] || AVAILABLE_PLANS.GROWTH;
+    const plan = AVAILABLE_PLANS.FREE;
     sub = registerSubscription({
       id: `sub-${targetCompanyId}-${Date.now()}`,
       companyId: targetCompanyId,
       businessId: company.businessId,
       planId: plan.id,
-      planCode: planCode as any,
+      planCode: "FREE",
       status: "ACTIVE",
       currentPeriodStart: new Date().toISOString(),
-      currentPeriodEnd: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+      currentPeriodEnd: new Date(Date.now() + 365 * 86400 * 1000).toISOString(),
       cancelAtPeriodEnd: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

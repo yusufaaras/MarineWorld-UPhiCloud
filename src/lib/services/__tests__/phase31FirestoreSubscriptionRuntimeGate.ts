@@ -398,7 +398,7 @@ export async function runPhase31FirestoreSubscriptionRuntimeGate(): Promise<{
     // -------------------------------------------------------------
     // GATE-P31-20: Payment success
     // -------------------------------------------------------------
-    const paySuccessResult = processPayment(intent.id, true, "ref-test-succeeded-99");
+    const paySuccessResult = await processPayment(intent.id, true, "ref-test-succeeded-99");
     const updatedSuccessIntent = await findSubscriptionIntentById("comp-p31-test-01", intent.id);
     const isPaymentSuccessValid =
       paySuccessResult.success &&
@@ -417,7 +417,7 @@ export async function runPhase31FirestoreSubscriptionRuntimeGate(): Promise<{
     // GATE-P31-21: Payment failure
     // -------------------------------------------------------------
     const failIntent = createSubscriptionIntent("comp-p31-test-01", "GROWTH");
-    const payFailResult = processPayment(failIntent.id, false);
+    const payFailResult = await processPayment(failIntent.id, false);
     const updatedFailIntent = await findSubscriptionIntentById("comp-p31-test-01", failIntent.id);
     const isPaymentFailValid =
       !payFailResult.success &&

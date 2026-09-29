@@ -95,6 +95,22 @@ export function isGuestVisitor(context?: AccessContext): boolean {
 }
 
 /**
+ * Single source of truth for "is this a company account" — used to gate company users out of
+ * visitor-only routes (App.tsx). Kept here (rather than duplicated per call site) so route
+ * guards can't drift apart on what counts as a company account.
+ */
+export function isCompanyAccount(auth?: AuthContext): boolean {
+  const currentAuth = auth || getCurrentAuthSession();
+  if (!currentAuth.uid) return false;
+  const access = resolveAccessContext(currentAuth);
+  return (
+    access.contextType === "COMPANY" ||
+    access.activeOrganization?.organizationType === "COMPANY" ||
+    getUserMemberships(currentAuth.uid).some((m) => m.organizationType === "COMPANY")
+  );
+}
+
+/**
  * Explicitly puts a user in Personal Visitor mode (no active organization)
  */
 export function setPersonalVisitorMode(userId?: string): void {

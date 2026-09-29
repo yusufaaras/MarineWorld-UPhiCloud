@@ -1002,19 +1002,19 @@ function executeAnswerOfferingAdvisorQuery(
       ? offering.standards
       : ["IMO MARPOL / Tier III", "IEC 60092 Marine Electrical Standard"];
     return {
-      answer: `**${offering.name}** klas onayları ve uluslararası sertifikaları:\n\n• **Sertifikalar**: ${certs.join(" • ")}\n• **Uygunluk Standartları**: ${standards.join(", ")}`,
-      detailedNotes: `Tüm sertifikalar ve denetim dökümanları Documents sekmesinde kayıtlıdır.`,
+      answer: `**${offering.name}** class approvals and international certifications:\n\n• **Certifications**: ${certs.join(" • ")}\n• **Compliance Standards**: ${standards.join(", ")}`,
+      detailedNotes: `All certificates and compliance audit documents are registered in the Documents repository.`,
       confidence: "HIGH",
-      sourcesUsed: ["Tip Onay Sertifikaları & Uygunluk Raporları"],
+      sourcesUsed: ["Type Approval Certificates & Compliance Audits"],
       suggestedAction: "CONNECT_COMPANY",
     };
   }
 
   // 9. Official offer / package / legal draft
-  if (q.includes("draft") || q.includes("official offer") || q.includes("package") || q.includes("legal") || q.includes("teklif")) {
+  if (q.includes("draft") || q.includes("official offer") || q.includes("package") || q.includes("legal") || q.includes("teklif") || q.includes("quote")) {
     return {
-      answer: `**${offering.name}** için resmi ticari teklif özeti (Referans: **${offering.code || "REF-OFFERING"}**):\n\n${formattedPrice ? `• **Birim Fiyat**: ${formattedPrice}\n` : ""}• **Teslim Şekli (Incoterms)**: ${comm?.incoterms || "EXW / FOB Shipyard Gate"}\n• **Ödeme Koşulları**: %30 Avans / %70 FAT ve Teslimat Öncesi Hakediş\n• **Garanti Süresi**: ${comm?.warranty || "24 Ay Üretici Garantisi"}\n• **Standart Teslim Süresi**: ${comm?.leadTime || "4 - 8 Hafta"}`,
-      detailedNotes: `${companyName} ticari masası tarafından dijital olarak mühürlenmiştir.`,
+      answer: `Official commercial quotation summary for **${offering.name}** (Ref: **${offering.code || "REF-OFFERING"}**):\n\n${formattedPrice ? `• **Unit Price**: ${formattedPrice}\n` : ""}• **Delivery Terms (Incoterms)**: ${comm?.incoterms || "EXW / FOB Shipyard Gate"}\n• **Payment Terms**: 30% Advance / 70% Prior to Final Delivery & FAT Inspection\n• **Warranty Period**: ${comm?.warranty || "24-Month Manufacturer Warranty"}\n• **Standard Lead Time**: ${comm?.leadTime || "4 - 8 Weeks"}`,
+      detailedNotes: `Digitally sealed and verified by ${companyName} commercial desk.`,
       confidence: "HIGH",
       sourcesUsed: sources,
       suggestedAction: "REQUEST_OFFER",
@@ -1025,7 +1025,7 @@ function executeAnswerOfferingAdvisorQuery(
   // 10. Comprehensive Contextual Overview with OKF & Document Grounding
   const specPreview = Object.entries(specs).slice(0, 6).map(([k, v]) => `• **${k}**: ${v}`).join("\n");
   const docSummaryPreview = docCorpusList.length > 0
-    ? `\n\n**Ekli PDF / Teknik Döküman Özeti:**\n${docCorpusList.map((d) => `• **${d.title}**: ${d.text ? d.text.slice(0, 180) + "..." : "Sertifikalı teknik şartname verisi."}`).join("\n")}`
+    ? `\n\n**Attached Technical Documentation & PDF Summary:**\n${docCorpusList.map((d) => `• **${d.title}**: ${d.text ? d.text.slice(0, 180) + "..." : "Certified technical specification data."}`).join("\n")}`
     : "";
 
   return {

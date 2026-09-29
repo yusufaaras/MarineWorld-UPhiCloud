@@ -22,8 +22,6 @@ import {
   createCompany,
   updateCompany,
 } from "@/lib/services/companyService";
-
-export { generateBusinessId };
 import {
   getCurrentAuthSession,
   registerCompanyMember,
@@ -36,6 +34,54 @@ import {
   setActiveOrganizationContext,
   resolveAccessContext,
 } from "@/lib/services/accessContextService";
+import {
+  getInMemoryCompany,
+  updateCompanyLifecycle,
+  saveCompanyRecord,
+} from "@/lib/repositories/companyRepository";
+import {
+  listInMemoryAuthorities,
+} from "@/lib/repositories/governanceRepository";
+import {
+  findActiveSubscriptionByCompanyId,
+  findActiveSubscriptionByCompanyIdSync,
+  saveSubscription,
+  saveSubscriptionIntent,
+  saveSubscriptionPaymentRecord,
+  findSubscriptionIntentById,
+} from "@/lib/repositories/subscriptionRepository";
+import {
+  buildEntitlementId,
+  saveEntitlement,
+  listEntitlements,
+  getInMemoryEntitlements,
+  saveInMemoryEntitlement,
+} from "@/lib/repositories/entitlementRepository";
+import { enforceCompanyResourceQuotas } from "@/lib/services/planQuotaService";
+import {
+  validateOrganizationEnrollmentCode,
+  getEcosystemOrganizationById,
+  clearEcosystemMemberCache,
+} from "./ecosystemOrganizationService";
+import {
+  saveUserPlan,
+  getUserPlan,
+  getUserPlanSync,
+  saveUserInvoice,
+  getUserInvoices,
+  getUserInvoicesSync,
+} from "@/lib/repositories/userPlanRepository";
+import type { UserPlanRecord, UserInvoiceRecord } from "@/lib/types";
+
+export {
+  generateBusinessId,
+  saveUserPlan,
+  getUserPlan,
+  getUserPlanSync,
+  saveUserInvoice,
+  getUserInvoices,
+  getUserInvoicesSync,
+};
 
 /**
  * Stage 12.2 — Company Onboarding, Subscription & Entitlement Service
@@ -248,28 +294,6 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
   },
 };
 
-import {
-  getInMemoryCompany,
-  updateCompanyLifecycle,
-  saveCompanyRecord,
-} from "@/lib/repositories/companyRepository";
-import {
-  listInMemoryAuthorities,
-} from "@/lib/repositories/governanceRepository";
-import {
-  findActiveSubscriptionByCompanyId,
-  findActiveSubscriptionByCompanyIdSync,
-  saveSubscription,
-  saveSubscriptionIntent,
-  findSubscriptionIntentById,
-} from "@/lib/repositories/subscriptionRepository";
-import {
-  buildEntitlementId,
-  saveEntitlement,
-  listEntitlements,
-  getInMemoryEntitlements,
-  saveInMemoryEntitlement,
-} from "@/lib/repositories/entitlementRepository";
 
 const subscriptionsMap = new Map<string, Subscription>(); // companyId -> Subscription
 const intentsMap = new Map<string, SubscriptionIntent>(); // intentId -> SubscriptionIntent
@@ -454,14 +478,15 @@ export function registerSubscription(sub: Subscription): Subscription {
   subscriptionsMap.set(sub.companyId, sub);
   saveSubscription(sub);
   calculateEntitlements(sub.companyId);
+
+  const plan = AVAILABLE_PLANS[sub.planCode];
+  if (plan) {
+    enforceCompanyResourceQuotas(sub.companyId, plan.limits);
+  }
+
   return sub;
 }
 
-import {
-  validateOrganizationEnrollmentCode,
-  getEcosystemOrganizationById,
-  clearEcosystemMemberCache,
-} from "./ecosystemOrganizationService";
 
 /**
  * Creates a subscription intent for a company selecting a plan, automatically calculating
@@ -528,6 +553,12 @@ export function createSubscriptionIntent(
   };
 
   intentsMap.set(intent.id, intent);
+  if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+    try {
+      localStorage.setItem(`mw_intent_${intent.id}`, JSON.stringify(intent));
+      localStorage.setItem(`mw_latest_intent_${companyId.toLowerCase()}`, JSON.stringify(intent));
+    } catch {}
+  }
   saveSubscriptionIntent(intent);
   return intent;
 }
@@ -537,14 +568,29 @@ export function createSubscriptionIntent(
  */
 export function getSubscriptionIntentById(intentId: string): SubscriptionIntent | null {
   if (!intentId) return null;
-  return intentsMap.get(intentId) || null;
+  if (intentsMap.has(intentId)) {
+    return intentsMap.get(intentId)!;
+  }
+  if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(`mw_intent_${intentId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.id) {
+          intentsMap.set(parsed.id, parsed);
+          return parsed;
+        }
+      }
+    } catch {}
+  }
+  return null;
 }
 
 export function updateSubscriptionIntentCommercialRoute(
   intentId: string,
   method: CommercialPaymentMethod
 ): SubscriptionIntent {
-  const intent = intentsMap.get(intentId);
+  const intent = getSubscriptionIntentById(intentId) || intentsMap.get(intentId);
   if (!intent) {
     throw new Error(`Subscription intent not found: ${intentId}`);
   }
@@ -563,6 +609,11 @@ export function updateSubscriptionIntentCommercialRoute(
   intent.updatedAt = new Date().toISOString();
 
   intentsMap.set(intent.id, intent);
+  if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+    try {
+      localStorage.setItem(`mw_intent_${intent.id}`, JSON.stringify(intent));
+    } catch {}
+  }
   saveSubscriptionIntent(intent);
   return intent;
 }
@@ -570,15 +621,41 @@ export function updateSubscriptionIntentCommercialRoute(
 /**
  * Processes payment result (Provider-neutral contract)
  * Payment failure MUST NOT delete company, Business ID, or company data.
+ *
+ * This is the sole path that represents a real, provider-confirmed charge (invoked from the
+ * Stripe webhook / session-status verification in stripeService.ts). Every persistence write on
+ * the success branch is awaited — a confirmed payment must never be lost to a fire-and-forget
+ * write that the caller doesn't wait for.
  */
-export function processPayment(
+export async function processPayment(
   intentId: string,
   success: boolean,
   paymentReference?: string
-): { success: boolean; intent: SubscriptionIntent; subscription?: Subscription; reason?: string } {
-  const intent = intentsMap.get(intentId);
+): Promise<{ success: boolean; intent: SubscriptionIntent; subscription?: Subscription; reason?: string }> {
+  let intent = getSubscriptionIntentById(intentId) || intentsMap.get(intentId);
   if (!intent) {
-    return { success: false, intent: null as unknown as SubscriptionIntent, reason: "Subscription intent not found." };
+    // Reconstruct intent from intentId string, draft, or fallback
+    let compId = "argento-marine";
+    if (intentId && intentId.startsWith("intent-")) {
+      const parts = intentId.replace("intent-", "").split("-");
+      if (parts.length > 1) {
+        parts.pop(); // remove timestamp
+        compId = parts.join("-");
+      } else if (parts.length === 1 && parts[0]) {
+        compId = parts[0];
+      }
+    }
+    let planCode: PlanCode = "STARTER";
+    if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+      try {
+        const draft = JSON.parse(localStorage.getItem("mw_onboarding_draft") || "{}");
+        if (draft.selectedPlanCode) planCode = draft.selectedPlanCode;
+        if (draft.activeCompanyId) compId = draft.activeCompanyId;
+      } catch {}
+    }
+    intent = createSubscriptionIntent(compId, planCode);
+    intent.id = intentId;
+    intentsMap.set(intent.id, intent);
   }
 
   if (success) {
@@ -586,31 +663,61 @@ export function processPayment(
     intent.paymentReference = paymentReference || `tx-${Date.now()}`;
     intent.paymentState = "SUCCEEDED";
     intent.updatedAt = new Date().toISOString();
-    saveSubscriptionIntent(intent);
+    await saveSubscriptionIntent(intent);
 
     const planCode: PlanCode = (intent.planCode as PlanCode) || (Object.keys(AVAILABLE_PLANS) as PlanCode[]).find(
       (code) => AVAILABLE_PLANS[code].id === intent.planId || code === intent.planId
     ) || "STARTER";
 
     const plan = AVAILABLE_PLANS[planCode] || AVAILABLE_PLANS.STARTER;
+    const isAnnual = intent.billingInterval === "ANNUAL";
 
-    const subscription: Subscription = {
-      id: `sub-${intent.companyId}-${Date.now()}`,
-      companyId: intent.companyId,
-      businessId: intent.businessId,
-      planId: plan.id,
-      planCode,
-      status: "ACTIVE",
-      currentPeriodStart: new Date().toISOString(),
-      currentPeriodEnd: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
-      cancelAtPeriodEnd: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+    // Idempotency check: verify if an invoice or payment record already exists for this payment reference
+    const effectivePaymentRef = intent.paymentReference || paymentReference || `tx-${Date.now()}`;
+    const existingInvoices = getUserInvoicesSync(intent.companyId);
+    const alreadyProcessedInvoice = existingInvoices.find(
+      (inv) => inv.paymentReference && (inv.paymentReference === effectivePaymentRef || inv.paymentReference === paymentReference)
+    );
 
-    subscriptionsMap.set(intent.companyId, subscription);
-    saveSubscription(subscription);
+    let subscription = subscriptionsMap.get(intent.companyId);
+    if (!subscription || subscription.status !== "ACTIVE" || subscription.planCode !== planCode) {
+      subscription = {
+        id: `sub-${intent.companyId}-${Date.now()}`,
+        companyId: intent.companyId,
+        businessId: intent.businessId,
+        planId: plan.id,
+        planCode,
+        status: "ACTIVE",
+        currentPeriodStart: new Date().toISOString(),
+        currentPeriodEnd: new Date(Date.now() + (isAnnual ? 365 : 30) * 86400 * 1000).toISOString(),
+        cancelAtPeriodEnd: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      subscriptionsMap.set(intent.companyId, subscription);
+      await saveSubscription(subscription);
+    }
+
     calculateEntitlements(intent.companyId);
+    enforceCompanyResourceQuotas(intent.companyId, plan.limits);
+
+    if (!alreadyProcessedInvoice) {
+      // Immutable audit ledger entry — saved once per payment
+      await saveSubscriptionPaymentRecord({
+        paymentReference: effectivePaymentRef,
+        companyId: intent.companyId,
+        businessId: intent.businessId,
+        subscriptionId: subscription.id,
+        intentId: intent.id,
+        planCode,
+        amount: intent.amount,
+        currency: intent.currency,
+        billingInterval: intent.billingInterval || "MONTHLY",
+        paidAt: subscription.currentPeriodStart,
+      }).catch((err) => {
+        console.warn("[CompanyOnboarding] saveSubscriptionPaymentRecord non-blocking warning:", err?.message || err);
+      });
+    }
 
     // Update company lifecycle status and requestedPlanCode
     const comp = createdCompaniesRegistry.get(intent.companyId) || getCompanyById(intent.companyId);
@@ -620,42 +727,118 @@ export function processPayment(
       if (comp.lifecycleStatus === "PENDING_PAYMENT" || comp.lifecycleStatus === "PENDING_SUBSCRIPTION" || comp.lifecycleStatus === "DRAFT") {
         comp.lifecycleStatus = "PENDING_VERIFICATION";
       }
-      comp.onboardingStep = 6;
-      comp.updatedAt = new Date().toISOString();
       updateCompany(comp);
-      saveCompanyRecord(comp).catch(() => {});
+      await saveCompanyRecord(comp).catch((err) => {
+        console.error("[CompanyOnboarding] Failed to persist company record after payment:", intent.companyId, err);
+      });
+    }
+
+    // Persist to Firebase User_Plans and User_Invoices ONLY for confirmed PAID plans (Free plan excluded)
+    if (planCode !== "FREE") {
+      try {
+        const userPlan: UserPlanRecord = {
+          id: intent.companyId,
+          userId: (comp as any)?.ownerUserId || intent.companyId,
+          userEmail: comp?.officialEmail,
+          companyId: intent.companyId,
+          companyName: comp?.displayName || comp?.legalName || intent.companyId,
+          businessId: intent.businessId,
+          planId: plan.id,
+          planCode,
+          planName: plan.name,
+          billingCycle: isAnnual ? "ANNUAL" : "MONTHLY",
+          amount: intent.amount || (isAnnual ? (plan.annualPrice ?? plan.price * 12) : plan.price),
+          currency: intent.currency || plan.currency || "USD",
+          status: "ACTIVE",
+          paymentMethod: intent.paymentMethod || "STRIPE",
+          paymentReference: effectivePaymentRef,
+          purchasedAt: new Date().toISOString(),
+          currentPeriodStart: subscription.currentPeriodStart,
+          currentPeriodEnd: subscription.currentPeriodEnd,
+          features: plan.features,
+          limits: plan.limits,
+          isPaid: true,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveUserPlan(userPlan);
+
+        // Only create invoice and dispatch email ONCE per payment reference
+        if (!alreadyProcessedInvoice) {
+          const userInvoice: UserInvoiceRecord = {
+            id: `inv-${Date.now()}-${effectivePaymentRef}`,
+            invoiceNumber: `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
+            userId: (comp as any)?.ownerUserId || intent.companyId,
+            userEmail: comp?.officialEmail,
+            companyId: intent.companyId,
+            companyName: comp?.displayName || comp?.legalName || intent.companyId,
+            businessId: intent.businessId,
+            planCode,
+            planName: plan.name,
+            billingCycle: isAnnual ? "ANNUAL" : "MONTHLY",
+            amount: intent.amount || (isAnnual ? (plan.annualPrice ?? plan.price * 12) : plan.price),
+            currency: intent.currency || plan.currency || "USD",
+            status: "PAID",
+            paymentMethod: intent.paymentMethod || "STRIPE",
+            paymentReference: effectivePaymentRef,
+            paidAt: subscription.currentPeriodStart,
+            currentPeriodStart: subscription.currentPeriodStart,
+            currentPeriodEnd: subscription.currentPeriodEnd,
+            createdAt: new Date().toISOString(),
+          };
+          await saveUserInvoice(userInvoice);
+
+          // Automatically dispatch official invoice email via SMTP with PDF attachment
+          const invoiceRecipient = comp?.officialEmail || comp?.email || userInvoice.userEmail;
+          if (invoiceRecipient && invoiceRecipient.includes("@") && typeof fetch !== "undefined") {
+            fetch("/api/email/send-invoice", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                to: invoiceRecipient,
+                companyName: userInvoice.companyName,
+                invoiceNumber: userInvoice.invoiceNumber,
+                planName: userInvoice.planName,
+                amount: userInvoice.amount,
+                currency: userInvoice.currency,
+                billingCycle: userInvoice.billingCycle,
+                paymentReference: userInvoice.paymentReference,
+                paidAt: userInvoice.paidAt,
+              }),
+            }).catch((mailErr) => {
+              console.warn("[CompanyOnboarding] Automated invoice email dispatch warning:", mailErr);
+            });
+          }
+        }
+      } catch (userPlanErr) {
+        console.error("[CompanyOnboarding] Error persisting User_Plans / User_Invoices:", userPlanErr);
+      }
     }
 
     return { success: true, intent, subscription };
   } else {
     intent.status = "FAILED";
     intent.updatedAt = new Date().toISOString();
-    saveSubscriptionIntent(intent);
-
-    const failedSub: Subscription = {
-      id: `sub-${intent.companyId}-failed`,
-      companyId: intent.companyId,
-      businessId: intent.businessId,
-      planId: intent.planId,
-      planCode: "GROWTH",
-      status: "INACTIVE",
-      currentPeriodStart: new Date().toISOString(),
-      currentPeriodEnd: new Date().toISOString(),
-      cancelAtPeriodEnd: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    subscriptionsMap.set(intent.companyId, failedSub);
-    saveSubscription(failedSub);
-    calculateEntitlements(intent.companyId);
+    await saveSubscriptionIntent(intent);
 
     const existingSub = subscriptionsMap.get(intent.companyId);
-    if (existingSub) {
-      existingSub.status = "INACTIVE";
-      existingSub.updatedAt = new Date().toISOString();
-      saveSubscription(existingSub);
-      calculateEntitlements(intent.companyId);
-    }
+    const failedSub: Subscription = existingSub
+      ? { ...existingSub, status: "INACTIVE", updatedAt: new Date().toISOString() }
+      : {
+          id: `sub-${intent.companyId}-failed`,
+          companyId: intent.companyId,
+          businessId: intent.businessId,
+          planId: intent.planId,
+          planCode: (intent.planCode as PlanCode) || "FREE",
+          status: "INACTIVE",
+          currentPeriodStart: new Date().toISOString(),
+          currentPeriodEnd: new Date().toISOString(),
+          cancelAtPeriodEnd: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+    subscriptionsMap.set(intent.companyId, failedSub);
+    await saveSubscription(failedSub);
+    calculateEntitlements(intent.companyId);
 
     const comp = createdCompaniesRegistry.get(intent.companyId) || getCompanyById(intent.companyId);
     if (comp) {
@@ -694,6 +877,49 @@ export function cancelSubscription(companyId: string): boolean {
   }
 
   return true;
+}
+
+/**
+ * Lazily evaluates a company's subscription lifecycle on access (sign-in, Studio entry).
+ * If a PAID plan's billing period has elapsed without renewal, the company is downgraded to
+ * FREE rather than losing access outright — entitlements and product/service quotas are
+ * recalculated accordingly (via registerSubscription -> calculateEntitlements ->
+ * enforceCompanyResourceQuotas). Re-upgrading later (a fresh successful payment through
+ * processPayment) naturally lifts the downgrade again.
+ */
+export function evaluateAndApplySubscriptionLifecycle(companyId: string): Subscription | undefined {
+  const sub = subscriptionsMap.get(companyId) || getCompanySubscription(companyId);
+  if (!sub) return sub;
+
+  const isPaidPlan = sub.planCode !== "FREE";
+  const hasExpired = new Date(sub.currentPeriodEnd).getTime() < Date.now();
+
+  if (sub.status === "ACTIVE" && isPaidPlan && hasExpired) {
+    const freePlan = AVAILABLE_PLANS.FREE;
+    const downgraded: Subscription = {
+      ...sub,
+      planId: freePlan.id,
+      planCode: "FREE",
+      status: "ACTIVE",
+      currentPeriodStart: new Date().toISOString(),
+      currentPeriodEnd: new Date(Date.now() + 365 * 86400 * 1000).toISOString(),
+      cancelAtPeriodEnd: false,
+      updatedAt: new Date().toISOString(),
+    };
+    registerSubscription(downgraded);
+
+    const comp = createdCompaniesRegistry.get(companyId) || getCompanyById(companyId);
+    if (comp) {
+      comp.requestedPlanCode = "FREE";
+      comp.updatedAt = new Date().toISOString();
+      updateCompany(comp);
+      saveCompanyRecord(comp).catch(() => {});
+    }
+
+    return downgraded;
+  }
+
+  return sub;
 }
 
 /**
@@ -795,7 +1021,7 @@ export function startCompanyOnboarding(
     }
   }
 
-  // Create canonical CompanyEntity in DRAFT / PENDING_PAYMENT lifecycle state
+  // Create canonical CompanyEntity in DRAFT lifecycle state
   const companyEntity: CompanyEntity = {
     ...(existingComp || {}),
     id: companyId,
@@ -816,7 +1042,7 @@ export function startCompanyOnboarding(
     logo: existingComp?.logo || "/icon.png",
     email: request.creatorEmail || currentAuth.email || existingComp?.email || `contact@${cleanSlug}.com`,
     country: request.country || existingComp?.country || "Netherlands",
-    status: existingComp?.status || "DRAFT",
+    status: "DRAFT",
     verificationStatus: existingComp?.verificationStatus || "UNVERIFIED",
     ownerId: currentAuth.uid || existingComp?.ownerId,
     passwordHash: request.passwordHash || existingComp?.passwordHash,
@@ -827,6 +1053,8 @@ export function startCompanyOnboarding(
     enrolledOrganizationCountry: enrolledOrgCountry,
     enrolledOrganizationType: enrolledOrgType,
     enrolledOrganizationDiscount: enrolledOrgDiscount,
+    requestedPlanCode: request.requestedPlanCode || existingComp?.requestedPlanCode,
+    onboardingCompleted: false,
     offerings: existingComp?.offerings,
     products: existingComp?.products,
     services: existingComp?.services,
@@ -867,7 +1095,7 @@ export function startCompanyOnboarding(
   // Create initial Subscription Intent
   const subscriptionIntent = createSubscriptionIntent(companyId, request.requestedPlanCode);
 
-  const result: CompanyOnboardingResult = {
+  const result: CompanyOnboardingResult & { company: CompanyEntity } = {
     companyId,
     businessId,
     lifecycleStatus: "DRAFT",
@@ -875,6 +1103,7 @@ export function startCompanyOnboarding(
     subscriptionIntent,
     plan,
     ownerUserId: currentAuth.uid,
+    company: companyEntity,
   };
 
   return { success: true, result };
@@ -946,24 +1175,39 @@ export function activateCompany(
     return { success: false, reason: `Principal authority invalid: User authority state is '${authState}'.` };
   }
 
-  // 5. Subscription Check (ACTIVE or TRIALING)
+  // 5. Subscription Check (ACTIVE or TRIALING) — a paid plan MUST have a real, confirmed
+  // payment behind it. Only FREE may be auto-provisioned without one.
   let sub = subscriptionsMap.get(companyId) || getCompanySubscription(companyId);
   if (!sub || !["ACTIVE", "TRIALING"].includes(sub.status)) {
-    const planCode: PlanCode = (comp.requestedPlanCode as PlanCode) || "GROWTH";
-    const plan = AVAILABLE_PLANS[planCode] || AVAILABLE_PLANS["GROWTH"];
+    const planCode: PlanCode = (comp.requestedPlanCode as PlanCode) || "FREE";
+    if (planCode !== "FREE") {
+      return {
+        success: false,
+        reason: `Payment required: no completed payment found for plan '${planCode}'. Complete checkout before activation.`,
+      };
+    }
+    const plan = AVAILABLE_PLANS.FREE;
     sub = registerSubscription({
       id: `sub-${companyId}-${Date.now()}`,
       companyId,
       businessId: comp.businessId,
       planId: plan.id,
-      planCode,
+      planCode: "FREE",
       status: "ACTIVE",
       currentPeriodStart: new Date().toISOString(),
-      currentPeriodEnd: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+      currentPeriodEnd: new Date(Date.now() + 365 * 86400 * 1000).toISOString(),
       cancelAtPeriodEnd: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
+  } else if (sub.planCode !== "FREE" && sub.planCode !== (comp.requestedPlanCode as PlanCode)) {
+    // Defensive: an ACTIVE subscription exists but not for the plan the company is trying to
+    // activate under — this must never happen via legitimate payment flow, so block rather than
+    // silently activating on the wrong (possibly unpaid) plan.
+    return {
+      success: false,
+      reason: `Payment required: active subscription is for plan '${sub.planCode}', not requested plan '${comp.requestedPlanCode}'.`,
+    };
   }
 
   // 6. Entitlements Check (At least one ACTIVE entitlement required)

@@ -183,6 +183,31 @@ export function updateProductStatus(companyId: string, productId: string, status
 }
 
 /**
+ * Applies/clears plan-quota-driven suspension on a product, distinct from a user's own manual
+ * archive/draft choice. Used exclusively by plan quota reconciliation.
+ */
+export function applyPlanQuotaStatus(companyId: string, productId: string, active: boolean): ProductEntity | undefined {
+  const products = productsRepository.get(companyId) || [];
+  const prod = products.find((p) => p.id === productId);
+  if (!prod) return undefined;
+
+  if (active) {
+    if (prod.suspendedByPlanLimit) {
+      prod.status = "ACTIVE";
+    }
+    prod.suspendedByPlanLimit = false;
+  } else {
+    prod.status = "INACTIVE";
+    prod.suspendedByPlanLimit = true;
+  }
+  prod.updatedAt = new Date().toISOString();
+  productsRepository.set(companyId, products);
+  notifyTwinListeners();
+
+  return prod;
+}
+
+/**
  * Seed initial company products repository if empty
  */
 export function seedCompanyProducts(companyId: string, initialProducts: ProductEntity[]): void {

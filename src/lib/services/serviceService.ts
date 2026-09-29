@@ -185,6 +185,31 @@ export function updateServiceStatus(companyId: string, serviceId: string, status
 }
 
 /**
+ * Applies/clears plan-quota-driven suspension on a service, distinct from a user's own manual
+ * archive/draft choice. Used exclusively by plan quota reconciliation.
+ */
+export function applyPlanQuotaStatus(companyId: string, serviceId: string, active: boolean): ServiceEntity | undefined {
+  const services = servicesRepository.get(companyId) || [];
+  const serv = services.find((s) => s.id === serviceId);
+  if (!serv) return undefined;
+
+  if (active) {
+    if (serv.suspendedByPlanLimit) {
+      serv.status = "ACTIVE";
+    }
+    serv.suspendedByPlanLimit = false;
+  } else {
+    serv.status = "INACTIVE";
+    serv.suspendedByPlanLimit = true;
+  }
+  serv.updatedAt = new Date().toISOString();
+  servicesRepository.set(companyId, services);
+  notifyTwinListeners();
+
+  return serv;
+}
+
+/**
  * Seed initial company services repository if empty
  */
 export function seedCompanyServices(companyId: string, initialServices: ServiceEntity[]): void {

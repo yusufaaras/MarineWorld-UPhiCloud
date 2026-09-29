@@ -774,6 +774,8 @@ export interface ProductEntity {
   sectorId?: string;
   productCode?: string;
   status?: "ACTIVE" | "INACTIVE" | "DRAFT" | "ARCHIVED" | "DISCONTINUED" | "AVAILABLE" | EntityStatus;
+  /** True when this item was auto-deactivated by plan quota enforcement (not a manual user choice). */
+  suspendedByPlanLimit?: boolean;
   visibility?: "PUBLIC" | "AUTHENTICATED" | "COMPANY_ONLY" | "PRIVATE" | "RESTRICTED";
   availability?: "AVAILABLE" | "ON REQUEST" | "LIMITED" | "UNAVAILABLE" | "UPON_REQUEST" | "DISCONTINUED";
   attributes?: ProductAttribute[];
@@ -829,6 +831,8 @@ export interface ServiceEntity {
   industryDomainId?: string;
   sectorId?: string;
   status?: "ACTIVE" | "INACTIVE" | "DRAFT" | "ARCHIVED" | "DISCONTINUED" | EntityStatus;
+  /** True when this item was auto-deactivated by plan quota enforcement (not a manual user choice). */
+  suspendedByPlanLimit?: boolean;
   visibility?: "PUBLIC" | "AUTHENTICATED" | "COMPANY_ONLY" | "PRIVATE" | "RESTRICTED";
   availability?: "AVAILABLE" | "ON REQUEST" | "LIMITED" | "UNAVAILABLE" | "UPON_REQUEST" | "DISCONTINUED";
   serviceAreas?: string[];
@@ -2292,6 +2296,72 @@ export interface Entitlement {
   updatedAt?: string;
 }
 
+/**
+ * Immutable audit record of a confirmed subscription payment — written once per successful
+ * charge and never overwritten, independent of the mutable Subscription document.
+ */
+export interface SubscriptionPaymentRecord {
+  paymentReference: string;
+  companyId: string;
+  businessId: string;
+  subscriptionId: string;
+  intentId: string;
+  planCode: PlanCode;
+  amount: number;
+  currency: string;
+  billingInterval: "MONTHLY" | "ANNUAL";
+  paidAt: string;
+}
+
+export interface UserPlanRecord {
+  id: string; // companyId
+  userId?: string;
+  userEmail?: string;
+  companyId: string;
+  companyName: string;
+  businessId: string;
+  planId: string;
+  planCode: PlanCode;
+  planName: string;
+  billingCycle: "MONTHLY" | "ANNUAL";
+  amount: number;
+  currency: string;
+  status: "ACTIVE" | "INACTIVE" | "EXPIRED" | "CANCELLED";
+  paymentMethod: string;
+  paymentReference: string;
+  purchasedAt: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  features?: string[];
+  limits?: Record<string, any>;
+  isPaid: boolean;
+  updatedAt: string;
+}
+
+export interface UserInvoiceRecord {
+  id: string; // invoiceId
+  invoiceNumber: string;
+  userId?: string;
+  userEmail?: string;
+  companyId: string;
+  companyName: string;
+  businessId: string;
+  planCode: PlanCode;
+  planName: string;
+  billingCycle: "MONTHLY" | "ANNUAL";
+  amount: number;
+  currency: string;
+  status: "PAID" | "PENDING" | "REFUNDED" | "VOID";
+  paymentMethod: string;
+  paymentReference: string;
+  stripeSessionId?: string;
+  paidAt: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  receiptUrl?: string;
+  createdAt: string;
+}
+
 export interface CreateCompanyOnboardingRequest {
   displayName: string;
   legalName: string;
@@ -2338,6 +2408,7 @@ export type CompanyStudioAccessStatus =
   | "SUBSCRIPTION_REQUIRED"
   | "ENTITLEMENT_REQUIRED"
   | "ROLE_FORBIDDEN"
+  | "ONBOARDING_INCOMPLETE"
   | "ACTIVE"
   | "SUSPENDED"
   | "ERROR";
@@ -2423,6 +2494,7 @@ export interface CompanyStudioAccessResult {
   planCode?: PlanCode;
   verificationStatus?: string;
   denialReason?: string;
+  onboardingStep?: number;
 }
 
 /* ====================================================================

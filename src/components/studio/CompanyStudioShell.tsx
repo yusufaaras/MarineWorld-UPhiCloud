@@ -350,8 +350,79 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
     );
   }
 
-  // 3. AUTHENTICATED_NO_MEMBERSHIP / GATE DENIAL STATE
+  // 3. AUTHENTICATED_NO_MEMBERSHIP / GATE DENIAL / ONBOARDING_INCOMPLETE STATE
   if (!accessResult.isAllowed) {
+    if (accessResult.status === "ONBOARDING_INCOMPLETE") {
+      const step = accessResult.onboardingStep || 1;
+      const progressPercent = Math.round((step / 7) * 100);
+
+      return (
+        <div className="min-h-screen bg-canvas text-graphite flex items-center justify-center p-6 antialiased font-sans">
+          <div className="max-w-md w-full bg-white border border-line rounded-2xl p-8 shadow-sm text-center">
+            <div className="w-16 h-16 rounded-full bg-royal/10 border border-royal/20 text-royal flex items-center justify-center mx-auto mb-6">
+              <Building2 className="w-8 h-8" />
+            </div>
+
+            <h2 className="text-xl font-bold text-graphite mb-1.5 tracking-tight">
+              Complete Company Onboarding
+            </h2>
+
+            <p className="text-xs text-stone mb-4">
+              Your company setup is currently in progress. Complete onboarding to unlock Company Studio.
+            </p>
+
+            {/* Progress Step Bar */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-line text-left mb-6 space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="text-royal uppercase tracking-wider font-mono">Onboarding Step {step} of 7</span>
+                <span className="text-stone font-mono">{progressPercent}%</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                <div
+                  className="h-full bg-royal rounded-full transition-all duration-500"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+              <div className="text-[11px] text-graphite font-bold pt-1">
+                {accessResult.companyName || "Your Company"}
+                {accessResult.businessId && (
+                  <span className="text-stone font-mono font-normal block text-[10px]">
+                    {accessResult.businessId}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <a
+                href="/company/onboarding"
+                className="w-full h-11 bg-royal hover:bg-blue-600 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 shadow-sm"
+              >
+                <span>RESUME ONBOARDING (STEP {step} OF 7) →</span>
+              </a>
+
+              <a
+                href="/"
+                className="w-full h-11 bg-mist hover:bg-linesoft text-graphite text-xs font-bold rounded-xl border border-line transition flex items-center justify-center gap-2"
+              >
+                <ArrowLeft className="w-4 h-4 text-stone" />
+                <span>EXPLORE MARINEWORLD</span>
+              </a>
+
+              <button
+                id="btn-studio-denial-signout"
+                onClick={handleSignOut}
+                className="w-full h-11 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl border border-rose-200 transition flex items-center justify-center gap-2"
+              >
+                <LogOut className="w-4 h-4 text-rose-600" />
+                <span>SIGN OUT</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const isNoMembership =
       accessResult.status === "MEMBERSHIP_REQUIRED" ||
       accessResult.status === "ORGANIZATION_REQUIRED";

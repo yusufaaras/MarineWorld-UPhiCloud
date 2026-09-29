@@ -35,7 +35,7 @@ import {
 } from "@/lib/services/ecosystemOrganizationService";
 
 import { getCurrentAuthSession } from "@/lib/services/securityService";
-import { getActiveOrganizationContext, getUserMemberships, resolveAccessContext } from "@/lib/services/accessContextService";
+import { isCompanyAccount } from "@/lib/services/accessContextService";
 
 export default function App() {
   const [path, setPath] = useState(() => window.location.pathname);
@@ -98,15 +98,13 @@ export default function App() {
       path === "/account"
     ) {
       const currentAuth = getCurrentAuthSession();
-      if (currentAuth.uid) {
-        const memberships = getUserMemberships(currentAuth.uid);
-        const activeCtx = getActiveOrganizationContext(currentAuth.uid);
-        const companyId = activeCtx?.companyId || (memberships.length > 0 ? memberships[0]?.companyId : null);
-        if (companyId) {
-          window.history.replaceState({}, "", "/studio");
-          setPath("/studio");
-          return null;
-        }
+      // SECURITY & ROUTING POLICY: Company accounts must NEVER view visitor workspace routes —
+      // uses the shared isCompanyAccount() check so this criterion can never drift from the
+      // full gate below.
+      if (currentAuth.uid && isCompanyAccount(currentAuth)) {
+        window.history.replaceState({}, "", "/studio");
+        setPath("/studio");
+        return null;
       }
     }
     // CANONICAL STANDALONE PRODUCT & SERVICE ROUTES ({slug}.{sector}.marineworld.city / /products/:slug / /services/:slug):
@@ -288,13 +286,7 @@ export default function App() {
       // SECURITY & ROUTING POLICY: Company accounts must NEVER view visitor workspace, route to Studio
       const auth = getCurrentAuthSession();
       if (auth.uid) {
-        const access = resolveAccessContext(auth);
-        const isCompanyUser =
-          access.contextType === "COMPANY" ||
-          access.activeOrganization?.organizationType === "COMPANY" ||
-          getUserMemberships(auth.uid).some((m) => m.organizationType === "COMPANY");
-
-        if (isCompanyUser) {
+        if (isCompanyAccount(auth)) {
           window.history.replaceState({}, "", "/studio");
           return (
             <CompanyStudioShell

@@ -848,7 +848,7 @@ export async function runPhase34CompanyActivationRuntimeGate(): Promise<GateSumm
       creatorEmail: ownerAuth.email || "owner@phase34.com",
     }, ownerAuth);
     if (onboardingRes.result?.subscriptionIntent) {
-      const payFail = processPayment(onboardingRes.result.subscriptionIntent.id, false);
+      const payFail = await processPayment(onboardingRes.result.subscriptionIntent.id, false);
       const payFailComp = getCompanyById(onboardingRes.result.companyId);
       recordTest(
         "TEST_35",
@@ -861,7 +861,7 @@ export async function runPhase34CompanyActivationRuntimeGate(): Promise<GateSumm
 
     // TEST_36: Payment success lifecycle
     if (onboardingRes.result?.subscriptionIntent) {
-      const paySucc = processPayment(onboardingRes.result.subscriptionIntent.id, true, "ref-sim-success-01");
+      const paySucc = await processPayment(onboardingRes.result.subscriptionIntent.id, true, "ref-sim-success-01");
       const paySuccComp = getCompanyById(onboardingRes.result.companyId);
       recordTest(
         "TEST_36",

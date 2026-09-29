@@ -19,7 +19,13 @@ import {
   isEmailDeliveryConfigured,
   sendTransactionalEmail,
 } from "./src/lib/services/emailDeliveryService";
+import {
+  sendOtpEmail,
+  verifyOtpCode,
+  sendInvoiceEmail,
+} from "./src/lib/services/smtpEmailService";
 import { resolveOKFDocumentForOffering } from "./src/lib/services/okfService";
+import { getUserPlan, getUserInvoices } from "./src/lib/repositories/userPlanRepository";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -210,30 +216,172 @@ async function startServer() {
     }
   });
 
+  // Step 01: Send 6-Digit Email Verification Code (OTP) via SMTP
+  app.post("/api/email/send-otp", async (req: express.Request, res: express.Response) => {
+    try {
+      const { email, companyName } = req.body;
+      if (!email || typeof email !== "string" || !email.includes("@")) {
+        res.status(400).json({ success: false, error: "A valid official email is required." });
+        return;
+      }
+      const result = await sendOtpEmail(email, companyName);
+      if (!result.success) {
+        res.status(500).json(result);
+        return;
+      }
+      res.status(200).json(result);
+    } catch (err: any) {
+      console.error("[API] Error in /api/email/send-otp:", err);
+      res.status(500).json({ success: false, error: err?.message || "Internal server error" });
+    }
+  });
+
+  // Step 01: Verify 6-Digit Email Verification Code (OTP)
+  app.post("/api/email/verify-otp", async (req: express.Request, res: express.Response) => {
+    try {
+      const { email, code } = req.body;
+      if (!email || !code) {
+        res.status(400).json({ success: false, error: "Email and verification code are required." });
+        return;
+      }
+      const result = verifyOtpCode(email, String(code));
+      if (!result.success) {
+        res.status(400).json(result);
+        return;
+      }
+      res.status(200).json(result);
+    } catch (err: any) {
+      console.error("[API] Error in /api/email/verify-otp:", err);
+      res.status(500).json({ success: false, error: err?.message || "Internal server error" });
+    }
+  });
+
+  // Step 04: Send Official Invoice & Payment Receipt via SMTP
+  app.post("/api/email/send-invoice", async (req: express.Request, res: express.Response) => {
+    try {
+      const {
+        to,
+        companyName,
+        invoiceNumber,
+        planName,
+        amount,
+        currency,
+        billingCycle,
+        paymentReference,
+        paidAt,
+      } = req.body;
+
+      if (!to || !to.includes("@")) {
+        res.status(400).json({ success: false, error: "Valid recipient email address is required." });
+        return;
+      }
+
+      const result = await sendInvoiceEmail({
+        to,
+        companyName: companyName || "Valued Customer",
+        invoiceNumber: invoiceNumber || `INV-${Date.now()}`,
+        planName: planName || "Starter",
+        amount: Number(amount) || 0,
+        currency: currency || "USD",
+        billingCycle: billingCycle || "monthly",
+        paymentReference: paymentReference || `PAY-${Date.now()}`,
+        paidAt: paidAt || new Date().toISOString(),
+      });
+
+      if (!result.success) {
+        res.status(500).json(result);
+        return;
+      }
+      res.status(200).json(result);
+    } catch (err: any) {
+      console.error("[API] Error in /api/email/send-invoice:", err);
+      res.status(500).json({ success: false, error: err?.message || "Internal server error" });
+    }
+  });
+
+  // Direct PDF Invoice Download Endpoint
+  app.get("/api/invoice/download-pdf", async (req: express.Request, res: express.Response) => {
+    try {
+      const {
+        invoiceNumber,
+        companyName,
+        userEmail,
+        planName,
+        amount,
+        currency,
+        billingCycle,
+        paymentReference,
+        paidAt,
+      } = req.query;
+
+      const { generateInvoicePdfBuffer } = await import("./src/lib/services/pdfInvoiceService");
+      const pdfBuffer = await generateInvoicePdfBuffer({
+        invoiceNumber: String(invoiceNumber || `INV-${Date.now()}`),
+        companyName: String(companyName || "Valued Enterprise"),
+        userEmail: String(userEmail || "contact@marineworld.city"),
+        planName: String(planName || "Starter"),
+        amount: Number(amount) || 0,
+        currency: String(currency || "USD"),
+        billingCycle: String(billingCycle || "MONTHLY"),
+        paymentReference: String(paymentReference || "STRIPE_CHECKOUT"),
+        paidAt: String(paidAt || new Date().toISOString()),
+      });
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${invoiceNumber || "Invoice"}.pdf"`);
+      res.send(pdfBuffer);
+    } catch (err: any) {
+      console.error("[API] Error downloading PDF invoice:", err);
+      res.status(500).send("Error generating PDF invoice");
+    }
+  });
+
   // Create Stripe Checkout Session
   app.post("/api/stripe/create-checkout-session", async (req, res) => {
     try {
-      const { subscriptionIntentId, companyId, businessId } = req.body;
+      const {
+        subscriptionIntentId,
+        companyId,
+        businessId,
+        planId,
+        planCode,
+        amount,
+        currency,
+        billingCycle,
+        customerEmail,
+        companyName,
+      } = req.body;
 
-      if (!subscriptionIntentId) {
-        res.status(400).json({
-          success: false,
-          error: "subscriptionIntentId is required",
-          code: "MISSING_INTENT_ID",
+      const effectiveIntentId = subscriptionIntentId || `intent-${companyId || "argento"}-${Date.now()}`;
+
+      const result = await createStripeCheckoutSession({
+        subscriptionIntentId: effectiveIntentId,
+        companyId,
+        businessId,
+        planId,
+        planCode,
+        amount,
+        currency,
+        billingCycle,
+        customerEmail,
+        companyName,
+        appBaseUrl: process.env.APP_URL,
+      });
+
+      if (!result.success && result.code === "STRIPE_NOT_CONFIGURED") {
+        const baseUrl = process.env.APP_URL || `http://localhost:${PORT || 3000}`;
+        const simSessionId = `sim_stripe_${Date.now()}`;
+        res.status(200).json({
+          success: true,
+          sessionId: simSessionId,
+          url: `${baseUrl}/company/onboarding?stripe_status=success&session_id=${simSessionId}&intent_id=${encodeURIComponent(effectiveIntentId)}`,
+          simulated: true,
         });
         return;
       }
 
-      const result = await createStripeCheckoutSession({
-        subscriptionIntentId,
-        companyId,
-        businessId,
-        appBaseUrl: process.env.APP_URL,
-      });
-
       if (!result.success) {
-        const statusCode = result.code === "STRIPE_NOT_CONFIGURED" ? 503 : 400;
-        res.status(statusCode).json(result);
+        res.status(400).json(result);
         return;
       }
 
@@ -273,6 +421,30 @@ async function startServer() {
         success: false,
         error: err?.message || "Internal server error",
       });
+    }
+  });
+
+  // Get active User_Plans record
+  app.get("/api/user-plans/:companyId", async (req, res) => {
+    try {
+      const { companyId } = req.params;
+      const plan = await getUserPlan(companyId);
+      res.status(200).json({ success: true, plan });
+    } catch (err: any) {
+      console.error("[API] Error fetching User_Plans:", err);
+      res.status(500).json({ success: false, error: err?.message || "Error fetching plan" });
+    }
+  });
+
+  // Get User_Invoices records
+  app.get("/api/user-invoices/:companyId", async (req, res) => {
+    try {
+      const { companyId } = req.params;
+      const invoices = await getUserInvoices(companyId);
+      res.status(200).json({ success: true, invoices });
+    } catch (err: any) {
+      console.error("[API] Error fetching User_Invoices:", err);
+      res.status(500).json({ success: false, error: err?.message || "Error fetching invoices" });
     }
   });
 

@@ -111,7 +111,7 @@ export async function runE2EEnterpriseLifecycleGate(): Promise<E2ELifecycleRepor
 
     // 6. SUBSCRIPTION
     // Process payment to convert subscription intent to ACTIVE subscription
-    const paymentRes = processPayment(onboardingRes.result.subscriptionIntent.id, true, `PAY-REF-${timestamp}`);
+    const paymentRes = await processPayment(onboardingRes.result.subscriptionIntent.id, true, `PAY-REF-${timestamp}`);
     const subscription = getCompanySubscription(companyId);
     if (paymentRes.success && subscription && subscription.status === "ACTIVE") {
       const entitlements = getCompanyEntitlements(companyId);

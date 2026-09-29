@@ -78,6 +78,16 @@ export function GettingStartedPage({ config }: GettingStartedPageProps) {
   const currentPhase = tenantState.phases[activePhaseIndex] || tenantState.phases[0];
 
   const handleActionClick = (moduleKey: string) => {
+    if (
+      liveCompany &&
+      liveCompany.id !== "argento-marine" &&
+      liveCompany.lifecycleStatus !== "ACTIVE" &&
+      liveCompany.status !== "ACTIVE" &&
+      !liveCompany.onboardingCompleted
+    ) {
+      window.location.href = `/company/onboarding`;
+      return;
+    }
     window.location.href = `/studio?module=${moduleKey}`;
   };
 

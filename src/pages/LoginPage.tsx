@@ -32,6 +32,11 @@ import {
 } from "@/lib/services/accessContextService";
 import { resolveCompanyStudioAccess, resolveCompanyStudioAccessAsync } from "@/lib/services/studioService";
 import { findCompanyByEmailOrName, getCompanyRecord, findCompaniesByOwnerOrEmail } from "@/lib/repositories/companyRepository";
+import {
+  getCompanySubscription,
+  getPlanByCode,
+  evaluateAndApplySubscriptionLifecycle,
+} from "@/lib/services/companyOnboardingService";
 
 interface LoginPageProps {
   onNavigate?: (path: string) => void;
@@ -64,6 +69,14 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
     return () => unsubscribe();
   }, []);
 
+  // Lazily evaluate subscription lifecycle (expiry -> downgrade to FREE) whenever a company
+  // context is present, so a lapsed paid plan is always caught at sign-in.
+  useEffect(() => {
+    if (activeOrgId) {
+      evaluateAndApplySubscriptionLifecycle(activeOrgId);
+    }
+  }, [activeOrgId]);
+
   const navigateTo = (path: string) => {
     if (onNavigate) {
       onNavigate(path);
@@ -94,10 +107,14 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
             : null);
 
         if (comp) {
+          setActiveOrganizationContext(auth.uid, comp.id);
+          setActiveOrgId(comp.id);
+
           if (comp.lifecycleStatus === "ACTIVE" || comp.status === "ACTIVE" || comp.onboardingCompleted) {
+            // Catch a lapsed paid subscription right at sign-in — downgrades to FREE if the
+            // billing period has elapsed without renewal.
+            evaluateAndApplySubscriptionLifecycle(comp.id);
             // Already active company: immediately route to Studio
-            setActiveOrganizationContext(auth.uid, comp.id);
-            setActiveOrgId(comp.id);
             if (onLoginSuccess) {
               onLoginSuccess();
             }
@@ -105,6 +122,9 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
             return;
           } else {
             // Incomplete registration: redirect directly to onboarding page to complete registration
+            if (onLoginSuccess) {
+              onLoginSuccess();
+            }
             navigateTo("/company/onboarding");
             return;
           }
@@ -118,7 +138,9 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
         }
 
         const studioCheck = await resolveCompanyStudioAccessAsync(auth, activeCtx?.companyId || undefined);
-        if (studioCheck.isAllowed) {
+        if (studioCheck.status === "ONBOARDING_INCOMPLETE") {
+          navigateTo("/company/onboarding");
+        } else if (studioCheck.isAllowed) {
           navigateTo("/studio");
         }
       }
@@ -152,6 +174,20 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
   const memberships = currentAuth.uid ? getUserMemberships(currentAuth.uid) : [];
   const activeOrg = currentAuth.uid ? getActiveOrganizationContext(currentAuth.uid) : null;
   const studioAccess = resolveCompanyStudioAccess(currentAuth, activeOrgId || undefined);
+
+  // Real subscription/payment status for the active workspace — read from the same subscription
+  // record used to gate activation, so a company that paid always sees it and one that didn't
+  // never sees a false "paid" state.
+  const statusCompanyId = activeOrg?.companyId || activeOrgId || undefined;
+  const subscription = statusCompanyId ? getCompanySubscription(statusCompanyId) : undefined;
+  const subscriptionPlan = subscription ? getPlanByCode(subscription.planCode) : undefined;
+  const isPaidPlanActive = Boolean(subscription?.status === "ACTIVE" && subscription.planCode !== "FREE");
+  const isPaymentLapsed = Boolean(
+    subscription?.planCode !== "FREE" &&
+    subscription &&
+    subscription.status !== "ACTIVE" &&
+    subscription.status !== "TRIALING"
+  );
 
   return (
     <div
@@ -211,6 +247,43 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
                 <div className="text-xs text-stone">
                   Active Workspace: <strong className="text-graphite">{activeOrg?.organizationName || "Pacific Maritime Hub"}</strong> ({activeOrg?.role || "OWNER"})
                 </div>
+
+                {subscription && (
+                  <div
+                    className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs ${
+                      isPaymentLapsed
+                        ? "bg-rose-50 border-rose-200 text-rose-800"
+                        : isPaidPlanActive
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : "bg-slate-50 border-line text-stone"
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold">
+                        {isPaymentLapsed
+                          ? "PAYMENT REQUIRED"
+                          : isPaidPlanActive
+                          ? "PAID & ACTIVE"
+                          : "FREE PLAN"}
+                      </div>
+                      <div className="mt-0.5 opacity-80">
+                        {subscriptionPlan?.name || subscription.planCode}
+                        {isPaidPlanActive &&
+                          ` — renews ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`}
+                        {isPaymentLapsed && " — subscription lapsed, renew to restore full access"}
+                      </div>
+                    </div>
+                    {isPaymentLapsed && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo("/company/onboarding")}
+                        className="shrink-0 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Renew Plan
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <button
                   id="btn-enter-studio-authenticated"
