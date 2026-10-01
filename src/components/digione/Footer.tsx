@@ -54,7 +54,12 @@ export function Footer({ config }: { config: SectorConfig }) {
             </p>
 
             <div className="mt-6 rounded-card-sm border border-white/10 bg-white/5 p-4 text-[12px] font-sans text-white/80">
-              <p className="text-electric font-semibold uppercase tracking-wider text-[10px]">Infrastructure & AI Platform</p>
+              <div className="flex items-center justify-between">
+                <p className="text-electric font-semibold uppercase tracking-wider text-[10px]">Infrastructure & AI Platform</p>
+                <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-mono text-[9px] uppercase tracking-wider border border-blue-400/30">
+                  Google Cloud ISV
+                </span>
+              </div>
               <a
                 href="https://uphi.cloud"
                 target="_blank"
@@ -64,6 +69,17 @@ export function Footer({ config }: { config: SectorConfig }) {
                 <span>UPhi.Cloud</span>
                 <span className="text-white/60 font-normal text-[11.5px]">— AI-Native Industry & Enterprise Platform</span>
               </a>
+              <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-white/60">
+                <span>Certified Provider:</span>
+                <a
+                  href="https://cloud.google.com/find-a-partner/partner/digione-ip-holding-llc"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-sky-300 hover:text-white underline underline-offset-2 transition"
+                >
+                  DigiOne IP Holding LLC
+                </a>
+              </div>
             </div>
           </div>
 

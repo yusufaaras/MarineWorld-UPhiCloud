@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { SectorConfig } from "@/lib/types";
 import { Header } from "@/components/digione/Header";
 import { Footer } from "@/components/digione/Footer";
@@ -15,7 +15,8 @@ import { SectorWorkflow } from "@/components/sector/SectorWorkflow";
 import { SectorGovernance } from "@/components/sector/SectorGovernance";
 import { SectorNetworkAccess } from "@/components/sector/SectorNetworkAccess";
 import { SectorClosing } from "@/components/sector/SectorClosing";
-import { ChevronUp, ChevronDown } from "lucide-react";
+import { ChevronUp, ChevronDown, CheckCircle2, ArrowRight } from "lucide-react";
+import { parseGcpMarketplaceTokenFromUrl, resolveGcpMarketplaceToken, DIGIONE_GCP_PARTNER_INFO } from "@/lib/services/gcpMarketplaceService";
 
 export function LandingPage({
   config,
@@ -28,6 +29,18 @@ export function LandingPage({
   empty?: boolean;
   error?: string | null;
 }) {
+  const [gcpTokenData, setGcpTokenData] = useState<ReturnType<typeof resolveGcpMarketplaceToken> | null>(null);
+
+  useEffect(() => {
+    const rawToken = parseGcpMarketplaceTokenFromUrl();
+    if (rawToken) {
+      const resolved = resolveGcpMarketplaceToken(rawToken);
+      if (resolved.isValid) {
+        setGcpTokenData(resolved);
+      }
+    }
+  }, []);
+
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -38,6 +51,30 @@ export function LandingPage({
 
   return (
     <div className="min-h-screen bg-canvas font-sans text-graphite antialiased relative" id="page-01-landing">
+      {/* GOOGLE CLOUD MARKETPLACE INTEGRATION BANNER */}
+      {gcpTokenData && (
+        <div className="bg-slate-950 text-white px-4 py-3 border-b border-blue-500/30 text-xs font-sans">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0" />
+              <div>
+                <span className="font-bold text-sky-300">Google Cloud Marketplace Entitlement Detected:</span>{" "}
+                <span className="text-slate-300">
+                  Subscription order routed via <strong>{DIGIONE_GCP_PARTNER_INFO.legalName}</strong> (Approved ISV Partner).
+                </span>
+              </div>
+            </div>
+            <a
+              href={`/company/onboarding?gcp-token=${encodeURIComponent(gcpTokenData.rawToken)}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs uppercase tracking-wider transition shadow-sm shrink-0"
+            >
+              <span>Complete Company Setup</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      )}
+
       <Header sectorName={config.sectorName} sectorCode={config.sectorCode} publicOnly />
       <main id="main-content">
         <SectorHero config={config} />
