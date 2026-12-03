@@ -940,33 +940,28 @@ export function PersonalWorkspacePage({
       </header>
 
       <div className="bg-white border-b border-line">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-line text-slate-700 text-xs font-mono font-bold tracking-wide">
-                <Compass className="w-3.5 h-3.5 text-royal" />
-                <span>U-Commerce | EaaS</span>
-              </div>
-              <h1 id="workspace-header-title" className="text-2xl sm:text-3xl font-extrabold text-graphite tracking-tight uppercase">
-                MY MARINEWORLD
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4">
+          <div className="rounded-2xl border border-slate-200/90 bg-white px-5 sm:px-6 py-4 sm:py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-2xs">
+            <div className="space-y-1">
+              <h1 id="workspace-header-title" className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight leading-tight">
+                {displayName}
               </h1>
-              <div className="flex items-center gap-3 text-xs text-stone">
-                <span id="workspace-user-name" className="font-semibold text-graphite">
-                  {displayName}
-                </span>
-                <span>•</span>
-                <span id="workspace-user-email" className="font-mono text-slate-500">
-                  {userEmail}
-                </span>
-                <span>•</span>
-                <span className="inline-flex items-center gap-1 text-emerald-600 font-medium">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Verified Identity</span>
+              <div id="workspace-user-email" className="text-[13px] font-medium text-slate-500">
+                {userEmail}
+              </div>
+              <div className="pt-1.5">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-700/80 bg-white text-[12px] font-semibold text-slate-800">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span>Verified Interactive Showroom</span>
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col md:items-end justify-between gap-3 shrink-0">
+              <div className="text-[12.5px] font-medium text-slate-500 tracking-wide">
+                U-Commerce | EaaS
+              </div>
+
               <a
                 id="btn-workspace-create-company-cta"
                 href="/company/onboarding"
@@ -974,15 +969,15 @@ export function PersonalWorkspacePage({
                   e.preventDefault();
                   navigateTo("/company/onboarding");
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-royal hover:bg-royal-dark text-white font-bold text-xs uppercase tracking-wider shadow-sm transition"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-800 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-[13px] transition"
               >
-                <ArrowRight className="w-4 h-4 text-sky-200" />
-                <span>CREATE YOUR AI-NATIVE COMPANY</span>
+                <ArrowRight className="w-4 h-4 text-[#1d5bbf]" />
+                <span>Create your AI-native company</span>
               </a>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto pt-6 border-t border-line/60 mt-6 scrollbar-none">
+          <div className="flex items-center gap-2 overflow-x-auto pt-4 mt-2 scrollbar-none">
             {[
               { id: "overview", label: "Overview", icon: Compass, route: "/workspace" },
               { id: "companies", label: `My Companies (${savedCompanies.length})`, icon: Building2, route: "/saved/companies" },
