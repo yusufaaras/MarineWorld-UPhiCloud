@@ -141,100 +141,73 @@ export function OfferingEntityHeader({
       </div>
 
       {/* Main Entity Title & Actions Header */}
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
-        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 sm:gap-6">
-          {/* Left: Identity & Hierarchy */}
-          <div className="space-y-2 sm:space-y-3 flex-1 min-w-0">
-            {/* Badges row - Clean, compact and responsive */}
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md bg-canvas border border-line text-[10px] sm:text-[11px] font-sans font-bold text-stone uppercase tracking-wider">
-                <TypeIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-royal" />
-                <span className="hidden sm:inline">
-                  {isProduct ? "INTERACTIVE SHOWROOM" : (offering.type?.toUpperCase() || "OFFERING")}
-                </span>
-                <span className="sm:hidden">
-                  {isProduct ? "SHOWROOM" : (offering.type?.toUpperCase() || "OFFERING")}
-                </span>
-              </span>
-
-              {offering.category && (
-                <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md bg-canvas border border-line text-[10px] sm:text-[11px] font-sans font-bold uppercase tracking-wider text-stone truncate max-w-[180px] sm:max-w-none">
-                  {offering.category}
-                </span>
-              )}
-
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md text-[10px] sm:text-[11px] font-sans font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <Handshake className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6">
+          {/* Left: Clean 3-Row Identity & Hierarchy */}
+          <div className="space-y-1.5 flex-1 min-w-0">
+            {/* Row 1: Title + inline VERIFIED badge */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-[26px] lg:text-[28px] font-bold text-slate-900 tracking-tight leading-snug break-words">
+                {offering.name}
+              </h1>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-sans font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200/80 shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                 <span>VERIFIED</span>
               </span>
             </div>
 
-            {/* Title */}
-            <div>
-              <h1 className="text-xl sm:text-2xl lg:text-4xl font-extrabold text-graphite tracking-tight leading-tight break-words">
-                {offering.name}
-              </h1>
+            {/* Row 2: Authorized & Managed by */}
+            <div className="flex items-center gap-1.5 flex-wrap text-[13px] text-slate-500 font-sans">
+              <span>Authorized &amp; Managed by</span>
+              <a
+                href={`/companies/${companySlug}`}
+                className="font-semibold text-slate-900 hover:text-royal transition inline-flex items-center gap-1.5 group"
+              >
+                <Building className="w-3.5 h-3.5 text-slate-500 group-hover:text-royal shrink-0 transition" />
+                <span>{companyDisplayName}</span>
+              </a>
             </div>
 
-            {/* Parent company & verified credentials line */}
-            <div className="flex flex-wrap items-center gap-y-1.5 gap-x-3 text-[11px] sm:text-xs text-stone font-sans pt-0.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-stone">Authorized &amp; Managed by</span>
-                <a
-                  href={`/companies/${companySlug}`}
-                  className="font-bold text-graphite hover:text-royal transition inline-flex items-center gap-1 group"
-                >
-                  <Building className="w-3.5 h-3.5 text-royal shrink-0" />
-                  <span>{companyDisplayName}</span>
-                  <ExternalLink className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity hidden sm:inline" />
-                </a>
-              </div>
-
-              <span className="text-slate-300 hidden sm:inline">&bull;</span>
-
-              <div className="flex items-center gap-1 text-[11px] font-sans text-stone">
-                <span className="font-bold uppercase tracking-wider text-slate-400">
-                  {isPassive ? "DIGITAL ID URL:" : "CANONICAL:"}
-                </span>
-                <a
-                  href={productRoute}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-graphite hover:text-royal hover:underline transition hidden sm:inline truncate max-w-[260px]"
-                  title={isPassive ? "Open Digital ID passport URL in new tab" : "Open canonical offering URL in new tab"}
-                >
-                  <span>{displayCanonicalUrl}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-canvas text-stone hover:text-royal transition cursor-pointer border border-transparent hover:border-line"
-                  title="Copy shareable offering URL"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-600" />
-                      <span className="text-[10px] text-emerald-600 font-bold">COPIED</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" />
-                      <span className="text-[10px] sm:hidden font-medium">Link</span>
-                    </>
-                  )}
-                </button>
-              </div>
+            {/* Row 3: Dedicated Digital ID / Canonical URL line */}
+            <div className="flex items-center gap-2 text-[12.5px] font-sans text-slate-500 pt-0.5 flex-wrap">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {isPassive ? "DIGITAL ID URL:" : "CANONICAL:"}
+              </span>
+              <a
+                href={productRoute}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-slate-800 hover:text-royal hover:underline transition break-all sm:break-normal"
+                title={isPassive ? "Open Digital ID passport URL in new tab" : "Open canonical offering URL in new tab"}
+              >
+                <span>{displayCanonicalUrl}</span>
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-100 text-slate-400 hover:text-royal transition cursor-pointer"
+                title="Copy shareable offering URL"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-[11px] text-emerald-600 font-semibold">Copied</span>
+                  </>
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
           </div>
 
-          {/* Right: Institutional Commercial Action Triggers */}
-          <div className="w-full lg:w-auto pt-2 lg:pt-0">
-            {/* Mobile View: High-impact stacked action layout */}
+          {/* Right: Tidy 2-Row Utility & Commercial Actions */}
+          <div className="w-full lg:w-auto pt-1 lg:pt-0 shrink-0">
+            {/* Mobile View: Stacked action layout */}
             <div className="flex flex-col sm:hidden gap-2 w-full">
               <button
                 type="button"
                 onClick={onRequestOffer}
-                className="w-full py-2.5 px-4 rounded-xl bg-royal hover:bg-royal-dark text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                className="w-full py-2.5 px-4 rounded-lg bg-[#0f356c] hover:bg-[#0b2852] text-white text-[13px] font-semibold transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
               >
                 <span>Request Official Offer</span>
               </button>
@@ -243,7 +216,7 @@ export function OfferingEntityHeader({
                 <button
                   type="button"
                   onClick={onOpenRFQ}
-                  className="py-2 px-2 rounded-lg border border-line bg-white text-[11px] font-semibold text-graphite hover:bg-canvas transition flex items-center justify-center text-center cursor-pointer shadow-2xs truncate"
+                  className="py-2 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition flex items-center justify-center text-center cursor-pointer truncate"
                 >
                   <span>RFQ</span>
                 </button>
@@ -251,9 +224,9 @@ export function OfferingEntityHeader({
                 <button
                   type="button"
                   onClick={onOpenShare}
-                  className="py-2 px-2 rounded-lg border border-line bg-white text-[11px] font-semibold text-stone hover:text-graphite hover:bg-canvas transition flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
+                  className="py-2 px-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <Share2 className="w-3 h-3 text-stone" />
+                  <Share2 className="w-3.5 h-3.5 text-slate-500" />
                   <span>Share</span>
                 </button>
 
@@ -265,46 +238,57 @@ export function OfferingEntityHeader({
                     businessId={parentCompany.businessId}
                     variant="button"
                     size="sm"
+                    label="Save"
+                    savedLabel="Saved"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Desktop View: Sleek horizontal button row */}
-            <div className="hidden sm:flex flex-wrap items-center gap-2.5 shrink-0 self-start">
-              <SaveEntityButton
-                type={offering.type === "product" ? "product" : "service"}
-                id={offering.id}
-                companyId={parentCompany.id}
-                businessId={parentCompany.businessId}
-                variant="button"
-                size="md"
-              />
+            {/* Desktop View: Two clean stacked rows (Utility links on top, Primary CTAs below) */}
+            <div className="hidden sm:flex flex-col items-end gap-2.5 shrink-0">
+              {/* Row 1: Subtle Utility Links */}
+              <div className="flex items-center gap-4">
+                <SaveEntityButton
+                  type={offering.type === "product" ? "product" : "service"}
+                  id={offering.id}
+                  companyId={parentCompany.id}
+                  businessId={parentCompany.businessId}
+                  variant="button"
+                  size="sm"
+                  label={isProduct ? "Save Product" : "Save Service"}
+                  savedLabel="Saved"
+                  className="!border-0 !bg-transparent !shadow-none !px-1.5 !py-1 !text-[13px] !font-semibold !normal-case !tracking-normal !text-slate-700 hover:!text-slate-950 hover:!bg-slate-100/80 rounded-md"
+                />
 
-              <button
-                type="button"
-                onClick={onOpenShare}
-                className="px-3.5 py-2 rounded-lg border border-line bg-white text-xs font-semibold text-stone hover:text-graphite hover:bg-canvas transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              >
-                <Share2 className="w-3.5 h-3.5 text-stone" />
-                <span>Share</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={onOpenShare}
+                  className="inline-flex items-center gap-1.5 px-1.5 py-1 rounded-md text-[13px] font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100/80 transition cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Share</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={onOpenRFQ}
-                className="px-4 py-2 rounded-lg border border-line bg-white text-xs font-semibold text-graphite hover:bg-canvas transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              >
-                <span>Commercial RFQ</span>
-              </button>
+              {/* Row 2: Primary Commercial CTAs */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onOpenRFQ}
+                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-[13px] font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>Commercial RFQ</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={onRequestOffer}
-                className="px-5 py-2 rounded-lg bg-royal hover:bg-royal-dark text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-xs"
-              >
-                <span>Request Official Offer</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={onRequestOffer}
+                  className="px-5 py-2 rounded-lg bg-[#0f356c] hover:bg-[#0b2852] text-white text-[13px] font-semibold transition flex items-center gap-2 cursor-pointer shadow-xs"
+                >
+                  <span>Request Official Offer</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
