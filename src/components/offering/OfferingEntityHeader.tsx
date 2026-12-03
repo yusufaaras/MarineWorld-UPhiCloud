@@ -90,9 +90,9 @@ export function OfferingEntityHeader({
 
   return (
     <header className="bg-white border-b border-line font-sans">
-      {/* Top Protocol & Sovereignty Banner - Streamlined and Mobile-Optimized */}
-      <div className="border-b border-line/60 bg-canvas px-3 sm:px-6 lg:px-8 py-1.5 sm:py-2">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[10px] sm:text-[11px] font-sans text-stone whitespace-nowrap">
+      {/* Top Protocol & Sovereignty Banner - Aligned to exact max-w-7xl container grid */}
+      <div className="border-b border-line/60 bg-canvas py-1.5 sm:py-2">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[10px] sm:text-[11px] font-sans text-stone whitespace-nowrap">
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <span className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded bg-royal/10 text-royal font-bold border border-royal/20 uppercase tracking-wider text-[9px] sm:text-[10px]">
               U-Commerce | EaaS

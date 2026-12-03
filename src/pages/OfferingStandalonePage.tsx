@@ -297,7 +297,7 @@ export function OfferingStandalonePage({
     <div className="min-h-screen bg-canvas flex flex-col font-sans text-graphite antialiased">
       {/* Global Navigation & Breadcrumb Bar */}
       <nav className="bg-white border-b border-line sticky top-0 z-30 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
           {/* Mobile Back & Compact Context (Small screens only) */}
           <div className="flex sm:hidden items-center gap-2 min-w-0 flex-1">
             <a
