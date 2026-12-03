@@ -943,14 +943,14 @@ export function PersonalWorkspacePage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4">
           <div className="rounded-2xl border border-slate-200/90 bg-white px-5 sm:px-6 py-4 sm:py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-2xs">
             <div className="space-y-1">
-              <h1 id="workspace-header-title" className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight leading-tight">
+              <h1 id="workspace-header-title" className="text-2xl sm:text-[28px] font-extrabold text-slate-900 tracking-tight leading-tight">
                 {displayName}
               </h1>
-              <div id="workspace-user-email" className="text-[13px] font-medium text-slate-500">
+              <div id="workspace-user-email" className="text-[13px] font-semibold text-slate-500">
                 {userEmail}
               </div>
               <div className="pt-1.5">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-700/80 bg-white text-[12px] font-semibold text-slate-800">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-800 bg-white text-[12px] font-bold text-slate-900">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   <span>Verified Interactive Showroom</span>
                 </span>
@@ -958,7 +958,7 @@ export function PersonalWorkspacePage({
             </div>
 
             <div className="flex flex-col md:items-end justify-between gap-3 shrink-0">
-              <div className="text-[12.5px] font-medium text-slate-500 tracking-wide">
+              <div className="text-[12.5px] font-semibold text-slate-500 tracking-wide">
                 U-Commerce | EaaS
               </div>
 
@@ -969,7 +969,7 @@ export function PersonalWorkspacePage({
                   e.preventDefault();
                   navigateTo("/company/onboarding");
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-800 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-[13px] transition"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-900 bg-white hover:bg-slate-50 text-slate-950 font-bold text-[13px] transition"
               >
                 <ArrowRight className="w-4 h-4 text-[#1d5bbf]" />
                 <span>Create your AI-native company</span>
