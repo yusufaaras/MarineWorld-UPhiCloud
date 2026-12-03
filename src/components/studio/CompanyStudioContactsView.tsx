@@ -179,11 +179,28 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
     if (onSaved) onSaved();
   };
 
-  const handleDeleteStaff = async (id: string) => {
+  const handleDeleteStaff = async (id: string, index?: number) => {
     if (window.confirm("Remove this representative from contacts?")) {
       const updatedPackage: CompanyContactsPackage = {
         ...data,
-        teamMembers: data.teamMembers.filter((m) => m.id !== id),
+        teamMembers: data.teamMembers.filter((m, idx) => {
+          if (typeof index === "number" && idx === index) return false;
+          return m.id !== id;
+        }),
+      };
+      setData(updatedPackage);
+      await saveCompanyContacts(companyId, updatedPackage);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
+      if (onSaved) onSaved();
+    }
+  };
+
+  const handleClearAllStaff = async () => {
+    if (window.confirm("Remove all representatives from contacts?")) {
+      const updatedPackage: CompanyContactsPackage = {
+        ...data,
+        teamMembers: [],
       };
       setData(updatedPackage);
       await saveCompanyContacts(companyId, updatedPackage);
@@ -304,12 +321,33 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
     e.preventDefault();
     if (!editingSocial || !editingSocial.name.trim()) return;
 
-    const exists = data.socialChannels.some((s) => s.id === editingSocial.id);
+    const combined = `${editingSocial.name} ${editingSocial.url}`.toLowerCase();
+    let detectedColorType: CompanySocialChannel["colorType"] = editingSocial.colorType || "custom";
+    if (combined.includes("youtube") || combined.includes("youtu.be")) {
+      detectedColorType = "youtube";
+    } else if (combined.includes("instagram") || combined.includes("instagr.am")) {
+      detectedColorType = "instagram";
+    } else if (combined.includes("twitter") || combined.includes("x.com") || editingSocial.name.trim().toLowerCase() === "x") {
+      detectedColorType = "x";
+    } else if (combined.includes("facebook") || combined.includes("fb.com")) {
+      detectedColorType = "facebook";
+    } else if (combined.includes("whatsapp") || combined.includes("wa.me")) {
+      detectedColorType = "whatsapp";
+    } else if (combined.includes("linkedin")) {
+      detectedColorType = "linkedin";
+    }
+
+    const normalizedSocial: CompanySocialChannel = {
+      ...editingSocial,
+      colorType: detectedColorType,
+    };
+
+    const exists = data.socialChannels.some((s) => s.id === normalizedSocial.id);
     let updated: CompanySocialChannel[];
     if (exists) {
-      updated = data.socialChannels.map((s) => (s.id === editingSocial.id ? editingSocial : s));
+      updated = data.socialChannels.map((s) => (s.id === normalizedSocial.id ? normalizedSocial : s));
     } else {
-      updated = [...data.socialChannels, editingSocial];
+      updated = [...data.socialChannels, normalizedSocial];
     }
 
     const updatedPackage: CompanyContactsPackage = { ...data, socialChannels: updated };
@@ -479,14 +517,26 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
                     Direct representatives with digital business cards, email, direct phone &amp; WhatsApp.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleOpenAddStaff}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-royal text-white text-xs font-bold hover:bg-royal-dark transition cursor-pointer shadow-2xs"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Add Representative</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {data.teamMembers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllStaff}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100 transition cursor-pointer shadow-2xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear All</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleOpenAddStaff}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-royal text-white text-xs font-bold hover:bg-royal-dark transition cursor-pointer shadow-2xs"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Add Representative</span>
+                  </button>
+                </div>
               </div>
 
               {/* Staff List */}
@@ -572,7 +622,7 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteStaff(staff.id)}
+                        onClick={() => handleDeleteStaff(staff.id, idx)}
                         className="p-1.5 text-rose-600 hover:text-rose-700 rounded-lg hover:bg-rose-50 transition cursor-pointer"
                         title="Remove Representative"
                       >
@@ -852,9 +902,9 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
                 
                 {/* Header preview */}
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full border border-royal p-[1px] bg-white flex items-center justify-center overflow-hidden">
+                  <div className="w-10 h-10 rounded-card-sm border border-line bg-white shadow-2xs flex items-center justify-center overflow-hidden">
                     {canonicalCompany.logoUrl ? (
-                      <img src={canonicalCompany.logoUrl} alt="" className="w-full h-full object-contain p-0.5 rounded-full" />
+                      <img src={canonicalCompany.logoUrl} alt="" className="w-full h-full object-contain p-1" />
                     ) : (
                       <span className="text-xs font-bold text-royal">
                         {(canonicalCompany.displayName || "CP").slice(0, 2).toUpperCase()}

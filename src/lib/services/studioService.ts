@@ -12,6 +12,7 @@ import type {
   ConnectEntity,
   ExternalSourceConnection,
   CompanyProfile,
+  CompanyEntity,
 } from "@/lib/types";
 import { getCompanyById, getCompanyBySlug, listCompanies, generateBusinessId } from "@/lib/services/companyService";
 import {
@@ -46,6 +47,7 @@ import { getBusinessTwin } from "@/lib/businessTwinStore";
 import {
   findCompaniesByOwnerOrEmail,
   getCompanyRecord,
+  getCompanyRecordSync,
   findAllCompaniesSync,
 } from "@/lib/repositories/companyRepository";
 
@@ -204,7 +206,14 @@ export function resolveCompanyStudioAccess(
   }
 
   // 6b. Company Onboarding Completion check
+  const isReservedComp =
+    Boolean((company as any).isReserved) ||
+    Boolean((company as any).reservationStatus) ||
+    (company as any).setupEmail?.startsWith("setup.") ||
+    Boolean(currentAuth.email?.startsWith("setup."));
+
   const isFullyActiveCompany =
+    isReservedComp ||
     company.lifecycleStatus === "ACTIVE" ||
     company.status === "ACTIVE" ||
     company.onboardingCompleted === true ||
@@ -249,14 +258,14 @@ export function resolveCompanyStudioAccess(
     (e) => e.capability === "COMPANY_STUDIO" && e.status === "ACTIVE"
   );
 
-  if (!hasStudioEntitlement) {
+  if (!hasStudioEntitlement && !isReservedComp) {
     entitlements = calculateEntitlements(targetCompanyId);
     hasStudioEntitlement = entitlements.some(
       (e) => e.capability === "COMPANY_STUDIO" && e.status === "ACTIVE"
     );
   }
 
-  if (!hasStudioEntitlement) {
+  if (!hasStudioEntitlement && !isReservedComp) {
     return {
       status: "ENTITLEMENT_REQUIRED",
       isAllowed: false,
@@ -484,9 +493,38 @@ export function getStudioNavigation(
       requiredCapability: "COMPANY_STUDIO",
       requiredRoles: ["OWNER", "ADMIN", "COMMERCIAL", "TECHNICAL", "MANAGER", "OPERATIONS", "SALES", "MEMBER", "VIEWER"],
     },
+    {
+      id: "ECOSYSTEM",
+      label: "Ecosystem Affiliation",
+      description: "Institutional alliance, port corridor & ecosystem membership",
+      iconName: "ShieldCheck",
+      requiredCapability: "COMPANY_STUDIO",
+      requiredRoles: allRoles,
+    },
   ];
 
+  const comp =
+    getCompanyById(companyId) ||
+    getCompanyBySlug(companyId) ||
+    findAllCompaniesSync().find((c) => c.id === companyId || c.slug === companyId);
+  const currentAuth: AuthContext = auth || (userId ? { uid: userId } : getCurrentAuthSession());
+  const isReserved = Boolean(
+    (comp as any)?.isReserved ||
+    (comp as any)?.reservationStatus ||
+    currentAuth.email?.startsWith("setup.") ||
+    companyId.startsWith("setup.")
+  );
+
   return navDefinitions.map((item) => {
+    // If it's a reserved demo company being configured, all studio modules are completely open and functional
+    if (isReserved) {
+      return {
+        ...item,
+        isAllowed: true,
+        denialReason: undefined,
+      };
+    }
+
     // 1. Evaluate Capability entitlement if required
     let companyHasEntitlement = true;
     if (item.requiredCapability) {
@@ -495,7 +533,6 @@ export function getStudioNavigation(
     }
 
     // 2. Evaluate User Role permission
-    const currentAuth: AuthContext = auth || (userId ? { uid: userId } : getCurrentAuthSession());
     const member = getCompanyMember(companyId, currentAuth);
     const userHasRbacPermission = member ? item.requiredRoles.includes(member.role) : false;
 

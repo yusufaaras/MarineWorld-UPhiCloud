@@ -71,9 +71,8 @@ import { getCompanyRecordSync } from "@/lib/repositories/companyRepository";
  * Get all canonical services for a company
  */
 export function getCompanyServices(companyId: string): ServiceEntity[] {
-  const existing = servicesRepository.get(companyId);
-  if (existing && existing.length > 0) {
-    return existing;
+  if (servicesRepository.has(companyId)) {
+    return servicesRepository.get(companyId) || [];
   }
   const company = getCompanyById(companyId) || getCompanyBySlug(companyId) || (getCompanyRecordSync(companyId) as unknown as CompanyProfile);
   if (company) {

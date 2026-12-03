@@ -11,6 +11,8 @@ import { AddToCollectionButton } from "@/components/foundation/AddToCollectionBu
 import { Copy, Check, Share2, ExternalLink, Loader2, AlertCircle, FileText } from "lucide-react";
 import { ShareProtocolModal } from "./ShareProtocolModal";
 
+import { extractOfferingCandidateImages, formatMediaImageUrl } from "@/lib/services/offeringEntityService";
+
 /* ------------------------------------------------------------
    PRODUCT VISUAL IMAGE COMPONENT WITH GALLERY SUPPORT
    ------------------------------------------------------------ */
@@ -25,27 +27,26 @@ export function ProductVisualImage({
   className?: string;
   containerClassName?: string;
 }) {
-  const [imageError, setImageError] = useState(false);
-
-  const imageSrc = useMemo(() => {
-    if (activeImageSrc) return activeImageSrc;
-    if ((product as any).coverImage) return (product as any).coverImage;
-    if (product.primaryImage) return product.primaryImage;
-    if ((product as any).imageUrl) return (product as any).imageUrl;
-    if ((product as any).mediaReferences?.find((m: any) => m.isCover)?.url) {
-      return (product as any).mediaReferences.find((m: any) => m.isCover).url;
+  const { images: candidateImages, pdfUrl } = useMemo(() => {
+    if (activeImageSrc) {
+      const formatted = formatMediaImageUrl(activeImageSrc);
+      return { images: [formatted], pdfUrl: null };
     }
-    if ((product as any).mediaReferences?.[0]?.url) return (product as any).mediaReferences[0].url;
-    if (product.images && product.images.length > 0 && product.images[0]) return product.images[0];
-    if (product.gallery && product.gallery.length > 0 && product.gallery[0]) return product.gallery[0];
-    return undefined;
+    return extractOfferingCandidateImages(product as any);
   }, [product, activeImageSrc]);
 
-  useEffect(() => {
-    setImageError(false);
-  }, [imageSrc]);
+  const [candidateIndex, setCandidateIndex] = useState(0);
 
-  const isPdf = Boolean(imageSrc && imageSrc.toLowerCase().includes(".pdf"));
+  useEffect(() => {
+    setCandidateIndex(0);
+  }, [product.id, product.name, candidateImages.length]);
+
+  const activeImage = candidateIndex < candidateImages.length ? candidateImages[candidateIndex] : null;
+  const isPdf = !activeImage && Boolean(pdfUrl);
+
+  const handleImageError = () => {
+    setCandidateIndex((prev) => prev + 1);
+  };
 
   if (isPdf) {
     return (
@@ -63,7 +64,7 @@ export function ProductVisualImage({
     );
   }
 
-  if (!imageSrc || imageError) {
+  if (!activeImage) {
     return (
       <div className={`${containerClassName} flex flex-col items-center justify-center p-6 text-center`}>
         <div className="h-12 w-12 rounded-full bg-white border border-line flex items-center justify-center text-royal mb-2 shadow-xs">
@@ -73,7 +74,7 @@ export function ProductVisualImage({
           {product.name}
         </span>
         <span className="font-mono text-[9.5px] text-mute mt-0.5">
-          {imageError ? "VISUAL FEED UNAVAILABLE" : "SECTOR SPECIFICATION GRAPHIC"}
+          {candidateIndex > 0 ? "VISUAL FEED UNAVAILABLE" : "SECTOR SPECIFICATION GRAPHIC"}
         </span>
       </div>
     );
@@ -82,9 +83,9 @@ export function ProductVisualImage({
   return (
     <div className={containerClassName}>
       <img
-        src={imageSrc}
+        src={activeImage}
         alt={product.name}
-        onError={() => setImageError(true)}
+        onError={handleImageError}
         className={`${className} group-hover:scale-105 transition-transform duration-300`}
       />
     </div>
@@ -570,27 +571,27 @@ export function CompanyProductsModule({
             </div>
 
             {/* Right Column: Full Overview, Specs Table, Attributes & Ownership */}
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 space-y-6 font-sans">
               {/* Product Overview & Description */}
               <div>
-                <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-royal mb-2">
+                <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.14em] text-royal mb-2">
                   PRODUCT OVERVIEW
                 </h3>
-                <p className="text-[14px] leading-relaxed text-stone">
-                  {selectedProduct.description || selectedProduct.shortDescription}
+                <p className="text-[14px] font-sans leading-relaxed text-stone">
+                  {(selectedProduct.description || selectedProduct.shortDescription || "").replace(/\*\*/g, "")}
                 </p>
               </div>
 
               {/* Specifications Table */}
               {specsKeys.length > 0 && (
-                <div className="rounded-card-md border border-line bg-white p-5">
+                <div className="rounded-card-md border border-line bg-white p-5 font-sans">
                   <div className="flex items-center justify-between border-b border-line pb-3 mb-3">
-                    <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-graphite">
+                    <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.14em] text-graphite">
                       TECHNICAL SPECIFICATIONS
                     </h3>
-                    <span className="font-mono text-[10.5px] text-mute">{specsKeys.length} PARAMETERS</span>
+                    <span className="font-sans text-[10.5px] font-semibold text-mute">{specsKeys.length} PARAMETERS</span>
                   </div>
-                  <dl className="divide-y divide-line/60 font-mono text-[12px]">
+                  <dl className="divide-y divide-line/60 font-sans text-[12.5px]">
                     {specsKeys.map((key) => (
                       <div key={key} className="py-2.5 flex justify-between gap-4">
                         <dt className="text-mute font-medium">{key}</dt>
@@ -605,17 +606,17 @@ export function CompanyProductsModule({
 
               {/* Sector-Aware Product Attributes */}
               {selectedProduct.attributes && selectedProduct.attributes.length > 0 && (
-                <div className="rounded-card-md border border-line bg-white p-5">
+                <div className="rounded-card-md border border-line bg-white p-5 font-sans">
                   <div className="flex items-center justify-between border-b border-line pb-3 mb-3">
-                    <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-graphite">
+                    <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.14em] text-graphite">
                       SECTOR ATTRIBUTE MATRIX
                     </h3>
-                    <span className="font-mono text-[10.5px] text-mute">STRUCTURED DATA</span>
+                    <span className="font-sans text-[10.5px] font-semibold text-mute">STRUCTURED DATA</span>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2 font-mono text-[11.5px]">
+                  <div className="grid gap-3 sm:grid-cols-2 font-sans text-[12px]">
                     {selectedProduct.attributes.map((attr) => (
                       <div key={attr.key} className="rounded bg-canvas border border-line p-3">
-                        <span className="text-[10px] text-mute uppercase block">{attr.label}</span>
+                        <span className="text-[10px] font-bold text-mute uppercase block">{attr.label}</span>
                         <span className="font-bold text-graphite text-[12.5px] mt-0.5 block">
                           {String(attr.value)} {attr.unit ? attr.unit : ""}
                         </span>
@@ -626,20 +627,20 @@ export function CompanyProductsModule({
               )}
 
               {/* Canonical Company Ownership Box */}
-              <div className="rounded-card-md border border-line bg-canvas p-5">
-                <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-mute block font-bold">
+              <div className="rounded-card-md border border-line bg-canvas p-5 font-sans">
+                <span className="font-sans text-[10.5px] uppercase tracking-[0.12em] text-mute block font-bold">
                   CANONICAL MANUFACTURER & SUPPLIER
                 </span>
                 <div className="mt-2 flex items-center justify-between">
                   <div>
                     <h4 className="font-bold text-graphite text-[15px]">{company.name}</h4>
-                    <span className="font-mono text-[11px] text-stone block mt-0.5">
+                    <span className="font-sans text-[11px] text-stone block mt-0.5">
                       Registry ID: {company.id.toUpperCase()} • {primaryCity?.domain ?? company.city}
                     </span>
                   </div>
                   <a
                     href={`/companies/${companySlug}/corporate`}
-                    className="inline-flex items-center gap-1 font-mono text-[11.5px] font-bold text-royal hover:underline shrink-0"
+                    className="inline-flex items-center gap-1 font-sans text-[11.5px] font-bold text-royal hover:underline shrink-0"
                   >
                     <span>View Company</span>
                     <Icon name="arrowRight" className="h-3.5 w-3.5" />
@@ -815,11 +816,11 @@ export function CompanyProductsModule({
             return (
               <div
                 key={product.id}
-                className="rounded-card-lg border border-line bg-white p-6 shadow-xs flex flex-col justify-between hover:border-royal/50 transition-all duration-200 group"
+                className="rounded-card-lg border border-line bg-white p-6 shadow-xs flex flex-col justify-between hover:border-royal/50 transition-all duration-200 group font-sans"
               >
                 <div>
                   {/* Category & Status Eyebrow */}
-                  <div className="flex items-center justify-between border-b border-line pb-3 mb-3 font-mono text-[10.5px]">
+                  <div className="flex items-center justify-between border-b border-line pb-3 mb-3 font-sans text-[10.5px]">
                     <span className="font-bold text-royal uppercase bg-soft px-2 py-0.5 rounded truncate max-w-[170px]">
                       {product.category}
                     </span>
@@ -836,25 +837,25 @@ export function CompanyProductsModule({
 
                   {/* Product Code & Title */}
                   {product.productCode && (
-                    <span className="font-mono text-[10.5px] font-bold text-mute block mb-1">
+                    <span className="font-sans text-[10.5px] font-bold text-mute block mb-1">
                       REF: {product.productCode}
                     </span>
                   )}
-                  <h3 className="text-h3 text-graphite group-hover:text-royal transition-colors">
+                  <h3 className="text-base sm:text-lg font-bold font-sans text-graphite group-hover:text-royal transition-colors">
                     {product.name}
                   </h3>
 
                   {/* Short Description */}
-                  <p className="mt-2.5 text-[13.5px] text-stone leading-relaxed line-clamp-3">
-                    {product.shortDescription}
+                  <p className="mt-2.5 text-[13.5px] font-sans text-stone leading-relaxed line-clamp-3">
+                    {(product.shortDescription || "").replace(/\*\*/g, "")}
                   </p>
 
                   {/* Specifications Preview */}
                   {specsPreview.length > 0 && (
-                    <div className="mt-4 pt-3 border-t border-line/60 space-y-1.5 font-mono text-[11px]">
+                    <div className="mt-4 pt-3 border-t border-line/60 space-y-1.5 font-sans text-[11.5px]">
                       {specsPreview.map(([k, v]) => (
                         <div key={k} className="flex justify-between">
-                          <span className="text-mute truncate max-w-[120px]">{k}</span>
+                          <span className="text-mute font-medium truncate max-w-[120px]">{k}</span>
                           <span className="font-semibold text-graphite text-right truncate max-w-[140px]">{v}</span>
                         </div>
                       ))}
@@ -864,7 +865,7 @@ export function CompanyProductsModule({
                   {/* Canonical URL Row */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="mt-3.5 rounded-card-xs border border-line bg-canvas/70 p-2.5 font-mono text-[10px]"
+                    className="mt-3.5 rounded-card-xs border border-line bg-canvas/70 p-2.5 font-sans text-[10px]"
                   >
                     <div className="flex items-center justify-between gap-1.5 mb-1">
                       <span className="text-[9px] font-bold uppercase tracking-wider text-mute">

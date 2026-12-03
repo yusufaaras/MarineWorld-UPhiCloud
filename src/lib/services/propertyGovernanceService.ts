@@ -7,9 +7,14 @@ export interface CreativeData {
   headline?: string;
   subheadline?: string;
   description?: string;
+  tagline?: string;
   mediaUrl?: string;
+  bannerUrl?: string;
+  logoUrl?: string;
   mobileMediaUrl?: string;
+  galleryImages?: string[];
   galleryMediaUrls?: string[];
+  features?: string[];
   videoUrl?: string;
   ctaLabel?: string;
   ctaHref?: string;
@@ -196,6 +201,13 @@ export function saveDraft(
     setDoc(docRef, revision, { merge: true }).catch((err) => {
       console.warn("[PropertyGovernanceService] Firestore revision save error:", err);
     });
+
+    // Directly sync creative and branding to live property in Firestore
+    const safeKey = `${cityId}__${regionCode}__${slotId}`.replace(/[:\/]/g, "__");
+    const propRef = doc(db, "properties", safeKey);
+    const tenantPropRef = doc(db, "companies", companyId, "commercialInventory", slotId);
+    setDoc(propRef, { creative, updatedAt: now }, { merge: true }).catch(() => {});
+    setDoc(tenantPropRef, { creative, updatedAt: now }, { merge: true }).catch(() => {});
   } catch (err) {
     console.warn("[PropertyGovernanceService] Firestore write error:", err);
   }

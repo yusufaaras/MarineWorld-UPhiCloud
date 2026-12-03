@@ -94,20 +94,226 @@ export function isGuestVisitor(context?: AccessContext): boolean {
   return ctx.contextType === "VISITOR" && ctx.isAuthenticated === false;
 }
 
+function getLocalEcosystemToken(): { organizationId?: string; userId?: string; email?: string } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem("marineworld_ecosystem_session_token_v1");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && (parsed.organizationId || parsed.organizationSlug)) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
 /**
- * Single source of truth for "is this a company account" — used to gate company users out of
- * visitor-only routes (App.tsx). Kept here (rather than duplicated per call site) so route
- * guards can't drift apart on what counts as a company account.
+ * Single source of truth for "is this a company account" — used to route company users to
+ * Company Studio (/studio) and gate them out of visitor-only or ecosystem-only views.
  */
 export function isCompanyAccount(auth?: AuthContext): boolean {
   const currentAuth = auth || getCurrentAuthSession();
   if (!currentAuth.uid) return false;
+
+  // 1. STRICT OVERRIDE: Ecosystem sessions or roles are NEVER treated as regular company accounts
+  if (isEcosystemAccount(currentAuth)) {
+    return false;
+  }
+
+  if (
+    currentAuth.uid.startsWith("usr-eco-") ||
+    currentAuth.uid.includes("sirena-ecosystem") ||
+    (currentAuth as any).role === "ECOSYSTEM_OWNER" ||
+    (currentAuth as any).role === "ECOSYSTEM" ||
+    (currentAuth as any).accountType === "ecosystem"
+  ) {
+    return false;
+  }
+
+  // 2. Active ecosystem session token in storage
+  const ecoTok = getLocalEcosystemToken();
+  if (ecoTok?.organizationId) {
+    if (
+      !auth ||
+      !auth.uid ||
+      auth.uid === ecoTok.userId ||
+      (auth.email && ecoTok.email && auth.email.toLowerCase() === ecoTok.email.toLowerCase())
+    ) {
+      return false;
+    }
+  }
+
+  const memberships = getUserMemberships(currentAuth.uid);
+  if (
+    memberships.some(
+      (m) =>
+        m.organizationType === "COMPANY" ||
+        (m.companyId && getCompanyById(m.companyId)?.organizationType === "COMPANY")
+    )
+  ) {
+    return true;
+  }
+
+  const email = (currentAuth.email || "").trim().toLowerCase();
+  if (email) {
+    const userCompanies = findCompaniesByOwnerOrEmailSync(email);
+    // Filter only genuine commercial companies, NOT official ecosystem organizations / hubs!
+    const realCompanies = userCompanies.filter((c) => {
+      const orgType = String((c as any).organizationType || "").toUpperCase();
+      const isOfficial = Boolean((c as any).isOfficialOrganization || (c as any).isEcosystemHub);
+      const isEcoAccount = (c as any).accountType === "ecosystem" || (c as any).role === "ECOSYSTEM";
+      const isEcoCategory = ["OZEL_EKOSISTEM", "DEVLET_LIMAN", "ODA_FEDERASYON", "AKADEMI_ARASTIRMA"].includes(
+        String((c as any).category || "").toUpperCase()
+      );
+      const isEcoNameOrSlug =
+        String((c as any).name || "").toUpperCase().includes("DIGITAL MARINE CITY") ||
+        String((c as any).name || "").toUpperCase().includes("ECOSYSTEM") ||
+        String((c as any).slug || "").includes("digital-marine-city") ||
+        String((c as any).slug || "").includes("-ecosystem") ||
+        String((c as any).id || "").startsWith("org-");
+      const isEcoType = [
+        "ASSOCIATION",
+        "CHAMBER",
+        "FEDERATION",
+        "INSTITUTION",
+        "PUBLIC_ORGANIZATION",
+        "CLUSTER",
+      ].includes(orgType);
+      return !isOfficial && !isEcoAccount && !isEcoCategory && !isEcoNameOrSlug && !isEcoType && (!orgType || orgType === "COMPANY");
+    });
+    if (realCompanies.length > 0) {
+      return true;
+    }
+  }
+
   const access = resolveAccessContext(currentAuth);
-  return (
+  if (
     access.contextType === "COMPANY" ||
-    access.activeOrganization?.organizationType === "COMPANY" ||
-    getUserMemberships(currentAuth.uid).some((m) => m.organizationType === "COMPANY")
-  );
+    access.activeOrganization?.organizationType === "COMPANY"
+  ) {
+    return true;
+  }
+
+  if (currentAuth.uid.startsWith("usr-comp-") || currentAuth.uid.startsWith("usr-company-")) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Single source of truth for "is this an ecosystem organization account"
+ * STRICT RULE: An ecosystem account belongs to official governing institutions
+ * (ASSOCIATION, CHAMBER, FEDERATION, PUBLIC_ORGANIZATION, or institutional hubs).
+ */
+export function isEcosystemAccount(auth?: AuthContext): boolean {
+  const currentAuth = auth || getCurrentAuthSession();
+  if (!currentAuth.uid) return false;
+
+  // 1. Direct ecosystem UID or explicit ecosystem role/token
+  if (
+    currentAuth.uid.startsWith("usr-eco-") ||
+    currentAuth.uid.includes("sirena-ecosystem") ||
+    (currentAuth as any).role === "ECOSYSTEM_OWNER" ||
+    (currentAuth as any).role === "ECOSYSTEM" ||
+    (currentAuth as any).accountType === "ecosystem"
+  ) {
+    return true;
+  }
+
+  // 2. Check active ecosystem session token in storage
+  const ecoTok = getLocalEcosystemToken();
+  if (ecoTok?.organizationId) {
+    if (
+      !auth ||
+      !auth.uid ||
+      auth.uid === ecoTok.userId ||
+      (auth.email && ecoTok.email && auth.email.toLowerCase() === ecoTok.email.toLowerCase())
+    ) {
+      return true;
+    }
+  }
+
+  // 3. Known ecosystem emails or ecosystem organization memberships
+  const email = (currentAuth.email || "").trim().toLowerCase();
+  if (
+    email === "setup.sirena-ecosystem@marineworld.city" ||
+    email === "ecosystem@sirenayachts.com" ||
+    email.startsWith("dmc.") ||
+    email.startsWith("setup.")
+  ) {
+    return true;
+  }
+
+  const ecoTypes: (OrganizationEntityType | string)[] = [
+    "ASSOCIATION",
+    "CHAMBER",
+    "FEDERATION",
+    "INSTITUTION",
+    "PUBLIC_ORGANIZATION",
+    "CLUSTER",
+  ];
+  const memberships = getUserMemberships(currentAuth.uid);
+  if (memberships.some((m) => ecoTypes.includes(m.organizationType))) {
+    return true;
+  }
+
+  // 4. Access context check
+  const access = resolveAccessContext(currentAuth);
+  if (access.contextType === "ECOSYSTEM_ORGANIZATION") {
+    return true;
+  }
+  if (access.activeOrganization && ecoTypes.includes(access.activeOrganization.organizationType)) {
+    return true;
+  }
+
+  // 5. Check if user is associated with an ecosystem company/hub record in sync cache
+  if (email) {
+    const userCompanies = findCompaniesByOwnerOrEmailSync(email);
+    const hasEcoCompany = userCompanies.some((c) => {
+      const orgType = String((c as any).organizationType || "").toUpperCase();
+      const isOfficial = Boolean((c as any).isOfficialOrganization || (c as any).isEcosystemHub);
+      const isEcoAccount = (c as any).accountType === "ecosystem" || (c as any).role === "ECOSYSTEM";
+      const isEcoCategory = ["OZEL_EKOSISTEM", "DEVLET_LIMAN", "ODA_FEDERASYON", "AKADEMI_ARASTIRMA"].includes(
+        String((c as any).category || "").toUpperCase()
+      );
+      const isEcoNameOrSlug =
+        String((c as any).name || "").toUpperCase().includes("DIGITAL MARINE CITY") ||
+        String((c as any).name || "").toUpperCase().includes("ECOSYSTEM") ||
+        String((c as any).slug || "").includes("digital-marine-city") ||
+        String((c as any).slug || "").includes("-ecosystem") ||
+        String((c as any).id || "").startsWith("org-");
+      return isOfficial || isEcoAccount || isEcoCategory || isEcoNameOrSlug || ecoTypes.includes(orgType);
+    });
+    if (hasEcoCompany) {
+      return true;
+    }
+  }
+
+  // 6. Check cached dynamic organizations in localStorage
+  if (email && typeof window !== "undefined") {
+    try {
+      const storageKeys = ["marineworld_ecosystem_orgs_v2", "MW_ECOSYSTEM_ORGS_REGISTRY_V2"];
+      for (const key of storageKeys) {
+        const rawOrgs = localStorage.getItem(key);
+        if (rawOrgs) {
+          const orgs = JSON.parse(rawOrgs);
+          if (Array.isArray(orgs)) {
+            const matched = orgs.some(
+              (o) =>
+                (o.officialContactEmail && o.officialContactEmail.toLowerCase() === email) ||
+                (o.claimedByEmail && o.claimedByEmail.toLowerCase() === email) ||
+                (o.email && o.email.toLowerCase() === email) ||
+                (o.setupEmail && o.setupEmail.toLowerCase() === email)
+            );
+            if (matched) return true;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return false;
 }
 
 /**
@@ -160,14 +366,17 @@ export function getUserMemberships(userId: string): OrganizationalMembership[] {
     const companies = findCompaniesByOwnerOrEmailSync(userId, userEmail);
     if (companies.length > 0) {
       for (const comp of companies) {
-        saveMember({
-          userId,
-          companyId: comp.id,
-          role: "OWNER",
-          status: "ACTIVE",
-          createdAt: comp.createdAt || new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
+        saveMember(
+          {
+            userId,
+            companyId: comp.id,
+            role: "OWNER",
+            status: "ACTIVE",
+            createdAt: comp.createdAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          false
+        );
       }
       memberRecords = findMembersByUserId(userId);
     }
@@ -175,10 +384,46 @@ export function getUserMemberships(userId: string): OrganizationalMembership[] {
   
   return memberRecords.map((m) => {
     const comp = getCompanyById(m.companyId);
-    const busId = comp?.businessId || (m.companyId === "argento-marine" ? "MW-BUS-ARGENTO-MARITIME" : generateBusinessId(m.companyId));
-    const name = comp?.displayName || (m.companyId === "argento-marine" ? "Argento Marine" : m.companyId);
-    const orgType = comp?.organizationType || (m.companyId === "maritime-association" ? "ASSOCIATION" : m.companyId === "port-authority" ? "PUBLIC_ORGANIZATION" : "COMPANY");
-    const verif = comp?.verificationStatus === "VERIFIED" ? "VERIFIED" : "PENDING";
+    const lowerId = (m.companyId || "").toLowerCase();
+    const isEcoEntity =
+      lowerId === "sirena-global-ecosystem" ||
+      lowerId === "sirena-ecosystem" ||
+      lowerId === "comp-sirena-ecosystem" ||
+      lowerId === "maritime-association" ||
+      lowerId === "port-authority" ||
+      lowerId === "world-maritime-federation" ||
+      lowerId.startsWith("org-eco-") ||
+      comp?.sectorCityId === "ecosystem" ||
+      comp?.primarySectorCityId === "ecosystem" ||
+      (comp as any)?.accountType === "ecosystem" ||
+      (comp as any)?.role === "ECOSYSTEM" ||
+      Boolean(comp?.organizationType && !["COMPANY", "ENTERPRISE"].includes(comp.organizationType));
+
+    const busId =
+      comp?.businessId ||
+      (lowerId.includes("sirena") && isEcoEntity
+        ? "MW-SIRE-3096"
+        : m.companyId === "argento-marine"
+        ? "MW-BUS-ARGENTO-MARITIME"
+        : generateBusinessId(m.companyId));
+    const name =
+      comp?.displayName ||
+      (lowerId.includes("sirena") && isEcoEntity
+        ? "Sirena Global Ecosystem"
+        : m.companyId === "argento-marine"
+        ? "Argento Marine"
+        : m.companyId);
+    const orgType =
+      comp?.organizationType && !["COMPANY", "ENTERPRISE"].includes(comp.organizationType)
+        ? comp.organizationType
+        : m.companyId === "maritime-association"
+        ? "ASSOCIATION"
+        : m.companyId === "port-authority"
+        ? "PUBLIC_ORGANIZATION"
+        : isEcoEntity
+        ? "INSTITUTION"
+        : "COMPANY";
+    const verif = comp?.verificationStatus === "VERIFIED" || isEcoEntity ? "VERIFIED" : "PENDING";
     const authState = m.status === "ACTIVE" ? "ACTIVE" : "SUSPENDED";
 
     return {

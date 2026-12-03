@@ -22,6 +22,8 @@ import {
   Bookmark,
   ChevronRight,
   Package,
+  Menu,
+  X,
 } from "lucide-react";
 import type { AccessContext } from "@/lib/types";
 
@@ -43,6 +45,7 @@ export function SectorCityTopChrome({
   breadcrumbs: SectorCityChromeBreadcrumb[];
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [accessContext, setAccessContext] = useState<AccessContext>(() =>
     resolveAccessContext()
   );
@@ -351,9 +354,76 @@ export function SectorCityTopChrome({
                 )}
               </div>
             )}
+
+            {/* Mobile Nav Toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label={mobileNavOpen ? "Close navigation" : "Open navigation"}
+              className="lg:hidden inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition"
+            >
+              {mobileNavOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+            </button>
           </div>
         </div>
       </DigiContainer>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileNavOpen && (
+        <div className="border-t border-slate-200/80 bg-white lg:hidden py-3 px-4 shadow-md animate-in fade-in slide-in-from-top-1 duration-150 space-y-2">
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 px-1">
+            Sector City Navigation
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-xs font-semibold">
+            <a
+              href="/explore"
+              onClick={() => setMobileNavOpen(false)}
+              className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100 transition"
+            >
+              Explore
+            </a>
+            <a
+              href="/cities"
+              onClick={() => setMobileNavOpen(false)}
+              className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100 transition"
+            >
+              Cities
+            </a>
+            <a
+              href="/sectors"
+              onClick={() => setMobileNavOpen(false)}
+              className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100 transition"
+            >
+              Sectors
+            </a>
+            <a
+              href="/companies"
+              onClick={() => setMobileNavOpen(false)}
+              className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100 transition"
+            >
+              Companies
+            </a>
+          </div>
+          {!isAuthenticated && (
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <a
+                href="/login/personal"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex-1 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-center text-xs font-semibold hover:bg-slate-50 transition"
+              >
+                Sign In
+              </a>
+              <a
+                href="/gateway"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex-1 py-1.5 rounded-lg bg-royal text-white text-center text-xs font-bold uppercase tracking-wider hover:bg-royal-dark transition shadow-2xs"
+              >
+                Gateway
+              </a>
+            </div>
+          )}
+        </div>
+      )}
     </header>
   );
 }

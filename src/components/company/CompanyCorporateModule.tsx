@@ -44,6 +44,8 @@ export function CompanyCorporateModule({
   onRetry?: () => void;
 }) {
   const [retryState, setRetryState] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+  const logoSrc = company.logoUrl || (company as any).logo || null;
 
   if (isLoading) {
     return <CompanyCorporateSkeleton />;
@@ -154,7 +156,7 @@ export function CompanyCorporateModule({
     (company.verificationStatus as string) === "VERIFIED";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* 01. UNIFIED TWO-COLUMN GRID: CONSOLIDATED CORPORATE ID CARD + KEY DATA SUMMARY */}
       <div className="grid gap-6 lg:grid-cols-3 items-start">
         
@@ -170,18 +172,29 @@ export function CompanyCorporateModule({
             <div className="border-b border-line bg-canvas/40 p-6 sm:p-8">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5">
                 <div className="flex items-start gap-4">
-                  {/* Monogram Badge */}
-                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-card-md border-2 border-graphite bg-slate-950 text-[20px] font-extrabold font-mono text-white shadow-xs">
-                    {company.initials || displayName.slice(0, 2).toUpperCase()}
+                  {/* Logo / Monogram Badge */}
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-card-md border border-line bg-white overflow-hidden shadow-xs">
+                    {logoSrc && !logoError ? (
+                      <img
+                        src={logoSrc}
+                        alt={displayName}
+                        className="h-full w-full object-contain p-1.5"
+                        onError={() => setLogoError(true)}
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-slate-950 text-[20px] font-extrabold font-sans text-white">
+                        {company.initials || displayName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 font-sans text-[11px]">
                       <span className="font-bold uppercase tracking-wider text-royal">
                         {companyType}
                       </span>
                       <span className="text-mute">•</span>
-                      <span className="text-stone font-semibold">
+                      <span className="text-stone font-bold uppercase tracking-wider">
                         PUBLIC RECORD
                       </span>
                     </div>
@@ -191,7 +204,7 @@ export function CompanyCorporateModule({
                     </h1>
 
                     {hasDifferentLegalName && (
-                      <p className="font-mono text-[12px] text-stone">
+                      <p className="font-sans text-[12px] text-stone">
                         Legal Name: <span className="font-semibold text-graphite">{legalName}</span>
                       </p>
                     )}
@@ -199,13 +212,13 @@ export function CompanyCorporateModule({
                 </div>
 
                 {/* Prominent Single Registry ID & Status Badge */}
-                <div className="flex flex-col sm:items-end gap-1.5 font-mono text-[11px] shrink-0">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-line px-3 py-1 font-bold text-graphite shadow-2xs">
+                <div className="flex flex-col sm:items-end gap-1.5 font-sans text-[11px] shrink-0">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-line px-3 py-1 font-bold uppercase tracking-wider text-graphite shadow-2xs">
                     <span className={`h-2 w-2 rounded-full ${isVerified ? "bg-emerald-500" : "bg-amber-500"}`} />
                     {isVerified ? "VERIFIED REGISTRY RECORD" : "PUBLIC REGISTRY RECORD"}
                   </span>
-                  <span className="text-royal font-bold text-[11.5px]">
-                    MarineWorld Registry ID: {canonicalRegistryId}
+                  <span className="font-sans text-[12px] text-stone">
+                    MarineWorld Registry ID: <span className="font-bold text-royal">{canonicalRegistryId}</span>
                   </span>
                 </div>
               </div>
@@ -215,8 +228,8 @@ export function CompanyCorporateModule({
                 SECTION 1: ABOUT & CORPORATE PROFILE (Written Once)
                 --------------------------------------------------------------------- */}
             <div className="p-6 sm:p-8 border-b border-line/70 space-y-3">
-              <h2 className="font-mono text-[10.5px] font-bold text-royal uppercase tracking-[0.14em] flex items-center gap-2">
-                <Icon name="doc" className="h-3.5 w-3.5" />
+              <h2 className="font-sans text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-2">
+                <Icon name="doc" className="h-3.5 w-3.5 text-royal" />
                 <span>ABOUT & CORPORATE PROFILE</span>
               </h2>
 
@@ -229,32 +242,32 @@ export function CompanyCorporateModule({
                 SECTION 2: REGISTRY & LEGAL IDENTITY
                 --------------------------------------------------------------------- */}
             <div className="p-6 sm:p-8 border-b border-line/70 space-y-4">
-              <h2 className="font-mono text-[10.5px] font-bold text-royal uppercase tracking-[0.14em] flex items-center gap-2">
-                <Icon name="shield" className="h-3.5 w-3.5" />
+              <h2 className="font-sans text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-2">
+                <Icon name="shield" className="h-3.5 w-3.5 text-royal" />
                 <span>REGISTRY & LEGAL IDENTITY</span>
               </h2>
 
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3.5 font-mono text-[12px]">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 font-sans text-[12px]">
                 {hasDifferentLegalName && (
-                  <div className="flex justify-between border-b border-line/50 pb-2">
-                    <dt className="text-mute">Registered Legal Name</dt>
-                    <dd className="font-bold text-graphite text-right">{legalName}</dd>
+                  <div className="flex flex-col xs:flex-row xs:justify-between border-b border-line/50 pb-2 gap-0.5 xs:gap-2">
+                    <dt className="text-stone shrink-0">Registered Legal Name</dt>
+                    <dd className="font-bold text-graphite xs:text-right break-words">{legalName}</dd>
                   </div>
                 )}
 
-                <div className="flex justify-between border-b border-line/50 pb-2">
-                  <dt className="text-mute">Jurisdiction / Country</dt>
-                  <dd className="font-semibold text-graphite text-right">{country}</dd>
+                <div className="flex justify-between border-b border-line/50 pb-2 gap-2">
+                  <dt className="text-stone shrink-0">Jurisdiction / Country</dt>
+                  <dd className="font-medium text-graphite text-right">{country}</dd>
                 </div>
 
-                <div className="flex justify-between border-b border-line/50 pb-2">
-                  <dt className="text-mute">Entity Structure</dt>
-                  <dd className="font-semibold text-graphite text-right">{companyType}</dd>
+                <div className="flex justify-between border-b border-line/50 pb-2 gap-2">
+                  <dt className="text-stone shrink-0">Entity Structure</dt>
+                  <dd className="font-medium text-graphite text-right">{companyType}</dd>
                 </div>
 
-                <div className="flex justify-between border-b border-line/50 pb-2">
-                  <dt className="text-mute">Operating Status</dt>
-                  <dd className="font-bold text-emerald-600 uppercase text-right flex items-center gap-1.5 justify-end">
+                <div className="flex justify-between border-b border-line/50 pb-2 gap-2">
+                  <dt className="text-stone shrink-0">Operating Status</dt>
+                  <dd className="font-semibold text-emerald-700 uppercase text-right flex items-center gap-1.5 justify-end">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     <span>{operatingStatus}</span>
                   </dd>
@@ -262,36 +275,36 @@ export function CompanyCorporateModule({
 
                 {/* Render optional legal fields ONLY IF CONFIGURED (no stacked 'NOT CONFIGURED' rows) */}
                 {company.foundedYear && (
-                  <div className="flex justify-between border-b border-line/50 pb-2">
-                    <dt className="text-mute">Founded Year</dt>
-                    <dd className="font-semibold text-graphite text-right">{company.foundedYear}</dd>
+                  <div className="flex justify-between border-b border-line/50 pb-2 gap-2">
+                    <dt className="text-stone shrink-0">Founded Year</dt>
+                    <dd className="font-medium text-graphite text-right">{company.foundedYear}</dd>
                   </div>
                 )}
 
                 {company.employeeRange && (
-                  <div className="flex justify-between border-b border-line/50 pb-2">
-                    <dt className="text-mute">Workforce Scale</dt>
-                    <dd className="font-semibold text-graphite text-right">{company.employeeRange}</dd>
+                  <div className="flex justify-between border-b border-line/50 pb-2 gap-2">
+                    <dt className="text-stone shrink-0">Workforce Scale</dt>
+                    <dd className="font-medium text-graphite text-right">{company.employeeRange}</dd>
                   </div>
                 )}
 
                 {company.registrationAuthority && (
-                  <div className="flex justify-between border-b border-line/50 pb-2">
-                    <dt className="text-mute">Registration Authority</dt>
-                    <dd className="font-semibold text-graphite text-right">{company.registrationAuthority}</dd>
+                  <div className="flex flex-col xs:flex-row xs:justify-between border-b border-line/50 pb-2 gap-0.5 xs:gap-2">
+                    <dt className="text-stone shrink-0">Registration Authority</dt>
+                    <dd className="font-medium text-graphite xs:text-right break-words">{company.registrationAuthority}</dd>
                   </div>
                 )}
 
                 {company.registrationNumber && (
-                  <div className="flex justify-between border-b border-line/50 pb-2">
-                    <dt className="text-mute">Public Registration No.</dt>
+                  <div className="flex justify-between border-b border-line/50 pb-2 gap-2">
+                    <dt className="text-stone shrink-0">Public Registration No.</dt>
                     <dd className="font-semibold text-royal text-right">{company.registrationNumber}</dd>
                   </div>
                 )}
               </dl>
 
               {!hasOptionalLegalDetails && (
-                <p className="text-[11.5px] font-mono text-stone/80 pt-1">
+                <p className="text-[12px] font-sans text-stone pt-1">
                   Additional legal registration details not yet provided for public index.
                 </p>
               )}
@@ -301,15 +314,15 @@ export function CompanyCorporateModule({
                 SECTION 3: CLASSIFICATION & DOMAIN ALIGNMENT
                 --------------------------------------------------------------------- */}
             <div className="p-6 sm:p-8 border-b border-line/70 space-y-4">
-              <h2 className="font-mono text-[10.5px] font-bold text-royal uppercase tracking-[0.14em] flex items-center gap-2">
-                <Icon name="compass" className="h-3.5 w-3.5" />
+              <h2 className="font-sans text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-2">
+                <Icon name="compass" className="h-3.5 w-3.5 text-royal" />
                 <span>CLASSIFICATION & DOMAIN ALIGNMENT</span>
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 font-mono text-[12px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 font-sans text-[12px]">
                 {/* Primary Sector City - SHOWN ONCE */}
                 <div className="rounded-card-sm border border-line bg-canvas p-3.5">
-                  <span className="text-[10px] text-mute uppercase tracking-[0.1em] block">PRIMARY SECTOR CITY</span>
+                  <span className="text-[10px] font-bold text-stone uppercase tracking-wider block">PRIMARY SECTOR CITY</span>
                   {primaryCity ? (
                     <a
                       href={`/cities/${primaryCity.slug}`}
@@ -325,7 +338,7 @@ export function CompanyCorporateModule({
 
                 {/* Industry Domain */}
                 <div className="rounded-card-sm border border-line bg-canvas p-3.5">
-                  <span className="text-[10px] text-mute uppercase tracking-[0.1em] block">INDUSTRY DOMAIN</span>
+                  <span className="text-[10px] font-bold text-stone uppercase tracking-wider block">INDUSTRY DOMAIN</span>
                   {parentDomain ? (
                     <a
                       href={`/industries/${parentDomain.slug}`}
@@ -343,12 +356,12 @@ export function CompanyCorporateModule({
               {/* Secondary Sectors if present */}
               {secondaryCategories.length > 0 && (
                 <div className="pt-2">
-                  <span className="font-mono text-[10px] text-mute font-bold uppercase tracking-[0.1em] block mb-2">
+                  <span className="font-sans text-[10px] text-stone font-bold uppercase tracking-wider block mb-2">
                     SECONDARY SECTOR CATEGORIES
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {secondaryCategories.map((sec) => (
-                      <span key={sec} className="px-2.5 py-1 rounded bg-canvas border border-line text-[11px] font-mono font-medium text-graphite">
+                      <span key={sec} className="px-2.5 py-1 rounded bg-canvas border border-line text-[11px] font-sans font-medium text-graphite">
                         {sec}
                       </span>
                     ))}
@@ -359,14 +372,14 @@ export function CompanyCorporateModule({
               {/* Capabilities */}
               {company.capabilities && company.capabilities.length > 0 && (
                 <div className="pt-2">
-                  <span className="font-mono text-[10px] text-mute font-bold uppercase tracking-[0.1em] block mb-2">
+                  <span className="font-sans text-[10px] text-stone font-bold uppercase tracking-wider block mb-2">
                     CORE CAPABILITIES & SPECIALIZATIONS
                   </span>
                   <div className="flex flex-wrap gap-1.5">
-                    {company.capabilities.map((cap) => (
+                    {Array.isArray(company.capabilities) && company.capabilities.map((cap) => (
                       <span
                         key={cap}
-                        className="rounded bg-royal/5 border border-royal/15 px-2.5 py-1 text-[11.5px] font-mono font-semibold text-royal-dark"
+                        className="rounded bg-royal/5 border border-royal/15 px-2.5 py-1 text-[11.5px] font-sans font-semibold text-royal-dark"
                       >
                         {cap}
                       </span>
@@ -380,16 +393,16 @@ export function CompanyCorporateModule({
                 SECTION 4: DIGITAL PRESENCE & CHANNELS
                 --------------------------------------------------------------------- */}
             <div className="p-6 sm:p-8 border-b border-line/70 space-y-4">
-              <h2 className="font-mono text-[10.5px] font-bold text-royal uppercase tracking-[0.14em] flex items-center gap-2">
-                <Icon name="globe" className="h-3.5 w-3.5" />
+              <h2 className="font-sans text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-2">
+                <Icon name="globe" className="h-3.5 w-3.5 text-royal" />
                 <span>DIGITAL PRESENCE</span>
               </h2>
 
               {hasDigitalChannels ? (
-                <div className="grid gap-3 sm:grid-cols-3 font-mono text-[12px]">
+                <div className="grid gap-3 sm:grid-cols-3 font-sans text-[12px]">
                   {company.website && (
                     <div className="rounded-card-sm border border-line bg-canvas p-3.5 flex flex-col justify-between">
-                      <span className="text-[10px] text-mute uppercase tracking-[0.1em] block">OFFICIAL WEBSITE</span>
+                      <span className="text-[10px] font-bold text-stone uppercase tracking-wider block">OFFICIAL WEBSITE</span>
                       <a
                         href={company.website}
                         target="_blank"
@@ -404,7 +417,7 @@ export function CompanyCorporateModule({
 
                   {company.officialEmail && (
                     <div className="rounded-card-sm border border-line bg-canvas p-3.5 flex flex-col justify-between">
-                      <span className="text-[10px] text-mute uppercase tracking-[0.1em] block">OFFICIAL EMAIL</span>
+                      <span className="text-[10px] font-bold text-stone uppercase tracking-wider block">OFFICIAL EMAIL</span>
                       <a
                         href={`mailto:${company.officialEmail}`}
                         className="mt-1.5 font-bold text-graphite hover:text-royal text-[12.5px] truncate block"
@@ -416,7 +429,7 @@ export function CompanyCorporateModule({
 
                   {company.officialLinkedIn && (
                     <div className="rounded-card-sm border border-line bg-canvas p-3.5 flex flex-col justify-between">
-                      <span className="text-[10px] text-mute uppercase tracking-[0.1em] block">LINKEDIN</span>
+                      <span className="text-[10px] font-bold text-stone uppercase tracking-wider block">LINKEDIN</span>
                       <a
                         href={company.officialLinkedIn}
                         target="_blank"
@@ -430,7 +443,7 @@ export function CompanyCorporateModule({
                   )}
                 </div>
               ) : (
-                <div className="rounded-card-sm border border-line/80 bg-canvas/60 p-4 flex items-center gap-3 font-mono text-[12px] text-stone">
+                <div className="rounded-card-sm border border-line/80 bg-canvas/60 p-4 flex items-center gap-3 font-sans text-[12px] text-stone">
                   <Icon name="globe" className="h-4 w-4 text-mute shrink-0" />
                   <span>No public digital channels listed yet. Inquiries can be submitted via MarineWorld Connect.</span>
                 </div>
@@ -441,13 +454,13 @@ export function CompanyCorporateModule({
                 SECTION 5: CORPORATE STRUCTURE
                 --------------------------------------------------------------------- */}
             <div className="p-6 sm:p-8 space-y-4">
-              <h2 className="font-mono text-[10.5px] font-bold text-royal uppercase tracking-[0.14em] flex items-center gap-2">
-                <Icon name="network" className="h-3.5 w-3.5" />
+              <h2 className="font-sans text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-2">
+                <Icon name="network" className="h-3.5 w-3.5 text-royal" />
                 <span>CORPORATE STRUCTURE</span>
               </h2>
 
               {hasCorporateStructure ? (
-                <div className="space-y-4 font-mono text-[12px]">
+                <div className="space-y-4 font-sans text-[12px]">
                   {/* Parent Company */}
                   {parentCompany && (
                     <div className="rounded-card-md border border-royal/20 bg-royal/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -465,7 +478,7 @@ export function CompanyCorporateModule({
                   {/* Subsidiaries */}
                   {subsidiaries.length > 0 && (
                     <div className="space-y-2">
-                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-mute block">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-stone block">
                         SUBSIDIARY COMPANIES ({subsidiaries.length})
                       </span>
                       <div className="grid gap-2.5 sm:grid-cols-2">
@@ -489,7 +502,7 @@ export function CompanyCorporateModule({
                   {/* Business Units */}
                   {company.businessUnits && company.businessUnits.length > 0 && (
                     <div className="space-y-2">
-                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-mute block">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-stone block">
                         BUSINESS DIVISIONS ({company.businessUnits.length})
                       </span>
                       <div className="flex flex-wrap gap-2">
@@ -503,7 +516,7 @@ export function CompanyCorporateModule({
                   )}
                 </div>
               ) : (
-                <div className="rounded-card-sm border border-line/80 bg-canvas/60 p-4 flex items-center gap-3 font-mono text-[12px] text-stone">
+                <div className="rounded-card-sm border border-line/80 bg-canvas/60 p-4 flex items-center gap-3 font-sans text-[12px] text-stone">
                   <Icon name="network" className="h-4 w-4 text-mute shrink-0" />
                   <span>Independent operating entity with no parent or subsidiary entities listed on record.</span>
                 </div>
@@ -515,12 +528,12 @@ export function CompanyCorporateModule({
                 --------------------------------------------------------------------- */}
             {company.certifications && company.certifications.length > 0 && (
               <div className="p-6 sm:p-8 border-t border-line/70 space-y-4">
-                <h2 className="font-mono text-[10.5px] font-bold text-royal uppercase tracking-[0.14em] flex items-center gap-2">
-                  <Icon name="shield" className="h-3.5 w-3.5" />
+                <h2 className="font-sans text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-2">
+                  <Icon name="shield" className="h-3.5 w-3.5 text-royal" />
                   <span>VERIFIED ACCREDITATIONS & CERTIFICATES ({company.certifications.length})</span>
                 </h2>
 
-                <div className="grid gap-3 sm:grid-cols-2 font-mono text-[12px]">
+                <div className="grid gap-3 sm:grid-cols-2 font-sans text-[12px]">
                   {company.certifications.map((cert, idx) => (
                     <div key={idx} className="rounded-card-sm border border-line bg-canvas p-3.5">
                       <div className="flex items-center justify-between border-b border-line/50 pb-1.5">
@@ -529,7 +542,7 @@ export function CompanyCorporateModule({
                       </div>
                       <h4 className="mt-1.5 text-[13px] font-bold text-graphite">{cert.name}</h4>
                       {cert.validity && (
-                        <p className="mt-1 text-[10.5px] text-mute">Valid through: {cert.validity}</p>
+                        <p className="mt-1 text-[10.5px] text-stone">Valid through: {cert.validity}</p>
                       )}
                     </div>
                   ))}
@@ -544,60 +557,58 @@ export function CompanyCorporateModule({
             RIGHT COLUMN: KEY CORPORATE DATA SUMMARY CARD (AT-A-GLANCE FACTS)
             ========================================================================= */}
         <div className="space-y-6">
-          <div className="rounded-card-lg border border-line bg-white p-6 shadow-xs flex flex-col justify-between space-y-6">
+          <div className="rounded-card-lg border border-line bg-white p-6 shadow-xs flex flex-col justify-between space-y-6 font-sans">
             <div>
-              <div className="flex items-center justify-between border-b border-line pb-3">
-                <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-graphite">
-                  KEY CORPORATE DATA
-                </h3>
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-stone border-b border-line pb-3">
                 <Icon name="briefcase" className="h-4 w-4 text-royal" />
+                <h3>KEY CORPORATE DATA</h3>
               </div>
 
-              <dl className="mt-4 space-y-3 font-mono text-[12px]">
+              <dl className="mt-4 space-y-2.5 font-sans text-[12px]">
                 <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute">Registry ID</dt>
-                  <dd className="font-bold text-royal text-right">{canonicalRegistryId}</dd>
+                  <dt className="text-stone">Registry ID:</dt>
+                  <dd className="font-bold text-graphite text-right">{canonicalRegistryId}</dd>
                 </div>
 
                 <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute">Verification</dt>
-                  <dd className="font-bold text-emerald-600 text-right uppercase">
+                  <dt className="text-stone">Verification:</dt>
+                  <dd className="font-semibold text-emerald-700 text-right uppercase">
                     {company.verificationStatus || "VERIFIED"}
                   </dd>
                 </div>
 
                 <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute">Headquarters Base</dt>
-                  <dd className="font-semibold text-graphite text-right">
+                  <dt className="text-stone">Headquarters Base:</dt>
+                  <dd className="font-medium text-graphite text-right">
                     {company.location || `${headquartersCity}, ${country}`}
                   </dd>
                 </div>
 
                 <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute">Primary Sector</dt>
-                  <dd className="font-semibold text-royal text-right">
+                  <dt className="text-stone">Primary Sector:</dt>
+                  <dd className="font-medium text-graphite text-right">
                     {primaryCity?.domain || cityDomain}
                   </dd>
                 </div>
 
                 <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute">Sector Cities</dt>
-                  <dd className="font-semibold text-graphite text-right">
+                  <dt className="text-stone">Sector Cities:</dt>
+                  <dd className="font-medium text-graphite text-right">
                     {sectorCityIds.length} Registered
                   </dd>
                 </div>
 
                 <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute">Regional Editions</dt>
-                  <dd className="font-semibold text-graphite text-right">
+                  <dt className="text-stone">Regional Editions:</dt>
+                  <dd className="font-medium text-graphite text-right">
                     {regionalEditions.length} Active
                   </dd>
                 </div>
 
                 {company.website && (
                   <div className="flex justify-between">
-                    <dt className="text-mute">Website</dt>
-                    <dd className="font-semibold text-royal text-right truncate max-w-[140px]">
+                    <dt className="text-stone">Website:</dt>
+                    <dd className="font-medium text-royal text-right truncate max-w-[140px]">
                       <a href={company.website} target="_blank" rel="noreferrer" className="hover:underline">
                         {company.website.replace(/^https?:\/\//, "")}
                       </a>
@@ -607,7 +618,7 @@ export function CompanyCorporateModule({
               </dl>
             </div>
 
-            <div className="rounded-card-sm border border-line bg-canvas p-3 font-mono text-[10.5px] text-stone">
+            <div className="rounded-card-sm border border-line bg-canvas p-3 font-sans text-[11px] text-stone leading-relaxed">
               Canonical corporate records synchronized directly with the MarineWorld Sovereign Network.
             </div>
           </div>

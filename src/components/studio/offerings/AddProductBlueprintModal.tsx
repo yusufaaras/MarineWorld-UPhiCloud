@@ -27,7 +27,7 @@ import type {
   DrawingTypeCode,
 } from "@/lib/types";
 import { uploadFileToStorage } from "@/lib/services/storageService";
-import { saveCanonicalOffering } from "@/lib/services/offeringEntityService";
+import { saveCanonicalOffering, saveCanonicalOfferingAsync } from "@/lib/services/offeringEntityService";
 
 export interface AddProductBlueprintModalProps {
   isOpen: boolean;
@@ -234,7 +234,7 @@ export function AddProductBlueprintModal({
 
       // If no file uploaded, require the user to provide a valid technical drawing file
       if (!finalFileUrl) {
-        setErrorMsg("Lütfen bir teknik çizim veya şematik dosyası yükleyin (PDF, PNG, JPG veya CAD).");
+        setErrorMsg("Please upload a technical drawing or schematic file (PDF, PNG, JPG, or CAD).");
         setIsSaving(false);
         return;
       }
@@ -278,7 +278,7 @@ export function AddProductBlueprintModal({
       };
 
       // Persist to Firestore / Canonical store
-      const saveRes = saveCanonicalOffering(updatedOffering);
+      const saveRes = await saveCanonicalOfferingAsync(updatedOffering);
       if (!saveRes.success) {
         throw new Error(saveRes.error || "Failed to save offering blueprint");
       }

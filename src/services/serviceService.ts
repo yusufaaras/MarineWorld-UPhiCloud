@@ -9,7 +9,7 @@ import {
   onSnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, cleanFirestorePayload } from "@/lib/firebase";
 import type { ServiceEntity } from "@/lib/types";
 
 /**
@@ -52,7 +52,7 @@ export async function saveService(companyId: string, service: Partial<ServiceEnt
     updatedAt: new Date().toISOString(),
     createdAt: service.createdAt || new Date().toISOString(),
   } as ServiceEntity;
-  await setDoc(docRef, payload, { merge: true });
+  await setDoc(docRef, cleanFirestorePayload(payload), { merge: true });
   return payload;
 }
 
@@ -61,10 +61,10 @@ export async function saveService(companyId: string, service: Partial<ServiceEnt
  */
 export async function updateService(companyId: string, serviceId: string, updates: Partial<ServiceEntity>): Promise<void> {
   const docRef = doc(db, "companies", companyId, "services", serviceId);
-  await updateDoc(docRef, {
+  await updateDoc(docRef, cleanFirestorePayload({
     ...updates,
     updatedAt: new Date().toISOString(),
-  });
+  }));
 }
 
 /**

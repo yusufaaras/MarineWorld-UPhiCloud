@@ -1,5 +1,18 @@
 {
   "projects": {
     "default": "uphi-marineworld"
-  }
+  },
+  "targets": {
+    "uphi-marineworld": {
+      "hosting": {
+        "main": [
+          "uphi-marineworld"
+        ],
+        "admin": [
+          "uphi-marineworld-admin"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

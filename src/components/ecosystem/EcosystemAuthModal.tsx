@@ -35,17 +35,17 @@ export function EcosystemAuthModal({
 }: EcosystemAuthModalProps) {
   const organizations = getEcosystemOrganizations();
   const [selectedOrgId, setSelectedOrgId] = useState(
-    currentOrgId || organizations[0]?.id || "maritime-association"
+    currentOrgId || organizations[0]?.id || "sirena-global-ecosystem"
   );
   const [mode, setMode] = useState<"SWITCHER" | "CREDENTIALS">("SWITCHER");
   const [officialEmail, setOfficialEmail] = useState(
-    organizations[0]?.officialContactEmail || "directorate@maritime-association.org"
+    organizations[0]?.officialContactEmail || "setup.sirena-ecosystem@marineworld.city"
   );
   const [verificationCode, setVerificationCode] = useState(
-    organizations[0]?.enrollmentCode || "MW-WMA-8F42"
+    organizations[0]?.enrollmentCode || "MW-SIRE-3096"
   );
   const [representativeName, setRepresentativeName] = useState(
-    organizations[0]?.principalAuthorityName || "Capt. Alexander Vance"
+    organizations[0]?.principalAuthorityName || "Sirena Marine Executive Directorate"
   );
   const [isVerifying, setIsVerifying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

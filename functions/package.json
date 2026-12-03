@@ -1,0 +1,14 @@
+{
+  "name": "marineworld-api",
+  "description": "MarineWorld Firebase Cloud Functions API (OTP, Email, File Proxy)",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0",
+    "firebase-functions": "^6.3.2",
+    "nodemailer": "^7.0.3"
+  }
+}

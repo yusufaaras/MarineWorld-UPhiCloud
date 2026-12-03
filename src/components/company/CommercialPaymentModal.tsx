@@ -377,9 +377,9 @@ export function CommercialPaymentModal({
                   SELECTED TIER ({effectiveBillingCycle})
                 </span>
                 <div className="flex items-baseline gap-2 mt-0.5">
-                  <span className="text-base font-extrabold text-graphite uppercase">{selectedPlan.name}</span>
-                  <span className="text-xs font-bold text-stone">
-                    ${effectiveAmount.toLocaleString("en-US")} / {effectiveBillingCycle.toLowerCase()}
+                  <span translate="no" className="notranslate text-base font-extrabold text-graphite uppercase">{selectedPlan.name}</span>
+                  <span translate="no" className="notranslate text-xs font-bold text-stone font-mono">
+                    ${effectiveAmount.toLocaleString("en-US")} USD / {effectiveBillingCycle.toLowerCase()}
                   </span>
                 </div>
               </div>
@@ -552,8 +552,8 @@ export function CommercialPaymentModal({
                   </div>
                   <div>
                     <span className="text-mute font-bold uppercase text-[9.5px] block">Settlement Price</span>
-                    <span className="font-bold text-graphite block mt-0.5">
-                      ${effectiveAmount.toLocaleString("en-US")} / {effectiveBillingCycle === "ANNUAL" ? "year" : "month"}
+                    <span translate="no" className="notranslate font-bold text-graphite font-mono block mt-0.5">
+                      ${effectiveAmount.toLocaleString("en-US")} USD / {effectiveBillingCycle === "ANNUAL" ? "year" : "month"}
                     </span>
                   </div>
                 </div>
@@ -585,7 +585,7 @@ export function CommercialPaymentModal({
                       <span className="text-stone">
                         {effectiveBillingCycle === "ANNUAL" ? "Annual Subscription Fee:" : "Monthly Subscription Fee:"}
                       </span>
-                      <span className="font-bold text-royal text-sm">${effectiveAmount.toLocaleString("en-US")} USD</span>
+                      <span translate="no" className="notranslate font-bold text-royal text-sm">${effectiveAmount.toLocaleString("en-US")} USD</span>
                     </div>
                     <div className="flex justify-between items-center font-mono">
                       <span className="text-stone">Transaction Protocol:</span>
@@ -612,7 +612,9 @@ export function CommercialPaymentModal({
                       ) : (
                         <>
                           <Lock className="w-4 h-4" />
-                          <span>Pay Now (${effectiveAmount.toLocaleString("en-US")} USD)</span>
+                          <span>
+                            Pay Now (<span translate="no" className="notranslate font-mono">${effectiveAmount.toLocaleString("en-US")} USD</span>)
+                          </span>
                         </>
                       )}
                     </button>
@@ -682,7 +684,7 @@ export function CommercialPaymentModal({
                 </div>
                 <div>
                   <span className="text-mute font-bold uppercase text-[9.5px] block">Catalog Price</span>
-                  <span className="font-bold text-graphite block mt-0.5">${effectiveAmount.toLocaleString("en-US")} / {effectiveBillingCycle === "ANNUAL" ? "year" : "month"}</span>
+                  <span translate="no" className="notranslate font-bold text-graphite font-mono block mt-0.5">${effectiveAmount.toLocaleString("en-US")} USD / {effectiveBillingCycle === "ANNUAL" ? "year" : "month"}</span>
                 </div>
               </div>
 
@@ -750,7 +752,7 @@ export function CommercialPaymentModal({
               <div className="p-4 rounded-card-md bg-slate-950 text-white flex items-center justify-between">
                 <div>
                   <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Drawdown Billing</span>
-                  <span className="text-lg font-extrabold text-white">${effectiveAmount.toLocaleString("en-US")} USD</span>
+                  <span translate="no" className="notranslate text-lg font-extrabold text-white font-mono">${effectiveAmount.toLocaleString("en-US")} USD</span>
                 </div>
 
                 <div className="flex items-center gap-2.5">
@@ -827,7 +829,7 @@ export function CommercialPaymentModal({
                 </div>
                 <div>
                   <span className="text-mute font-bold uppercase text-[9.5px] block">Catalog Price</span>
-                  <span className="font-bold text-graphite block mt-0.5">${effectiveAmount.toLocaleString("en-US")} / {effectiveBillingCycle === "ANNUAL" ? "year" : "month"}</span>
+                  <span translate="no" className="notranslate font-bold text-graphite font-mono block mt-0.5">${effectiveAmount.toLocaleString("en-US")} USD / {effectiveBillingCycle === "ANNUAL" ? "year" : "month"}</span>
                 </div>
               </div>
 

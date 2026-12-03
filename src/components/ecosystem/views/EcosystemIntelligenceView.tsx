@@ -26,25 +26,34 @@ export function EcosystemIntelligenceView({
   onNavigateTab,
 }: EcosystemIntelligenceViewProps) {
   // Aggregate Sector Cities
+  const safeMembers = Array.isArray(members) ? members : [];
   const sectorCityCounts: Record<string, number> = {};
-  members.forEach((m) => {
-    sectorCityCounts[m.sectorCityId] = (sectorCityCounts[m.sectorCityId] || 0) + 1;
+  safeMembers.forEach((m) => {
+    if (m && m.sectorCityId) {
+      sectorCityCounts[m.sectorCityId] = (sectorCityCounts[m.sectorCityId] || 0) + 1;
+    }
   });
   const sortedSectorCities = Object.entries(sectorCityCounts).sort((a, b) => b[1] - a[1]);
 
   // Aggregate Countries
   const countryCounts: Record<string, number> = {};
-  members.forEach((m) => {
-    countryCounts[m.country] = (countryCounts[m.country] || 0) + 1;
+  safeMembers.forEach((m) => {
+    if (m && m.country) {
+      countryCounts[m.country] = (countryCounts[m.country] || 0) + 1;
+    }
   });
   const sortedCountries = Object.entries(countryCounts).sort((a, b) => b[1] - a[1]);
 
   // Aggregate Capabilities
   const capabilityCounts: Record<string, number> = {};
-  members.forEach((m) => {
-    m.capabilities.forEach((cap) => {
-      capabilityCounts[cap] = (capabilityCounts[cap] || 0) + 1;
-    });
+  safeMembers.forEach((m) => {
+    if (m && Array.isArray(m.capabilities)) {
+      m.capabilities.forEach((cap) => {
+        if (cap) {
+          capabilityCounts[cap] = (capabilityCounts[cap] || 0) + 1;
+        }
+      });
+    }
   });
   const sortedCapabilities = Object.entries(capabilityCounts).sort((a, b) => b[1] - a[1]);
 

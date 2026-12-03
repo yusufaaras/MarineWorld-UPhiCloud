@@ -145,7 +145,15 @@ export function CompanyBusinessTwinModule({
 
   const { identity, organization, capabilities, trustSignals } = twin;
 
-  const rawEstYear = identity.foundedYear || company.foundedYear || "1875";
+  const rawEstYear = String(
+    company.foundedYear ||
+    (company as any).yearEstablished ||
+    (company as any).establishedYear ||
+    company.registeredHeadquarters?.yearEstablished ||
+    company.physicalFacilities?.find((f: any) => f.isHeadquarters)?.yearEstablished ||
+    identity.foundedYear ||
+    "2018"
+  ).replace(/^Est\.?\s*/i, "").trim();
   const currentYear = new Date().getFullYear();
   const parsedYear = parseInt(rawEstYear, 10);
   const yearsOperating = !isNaN(parsedYear) && parsedYear > 1000 && parsedYear <= currentYear ? currentYear - parsedYear : null;

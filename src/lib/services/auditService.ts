@@ -12,6 +12,9 @@ import {
   getAuditEventsByCompany,
   getAuditEventById,
   getAllAuditEventsSync,
+  subscribeCompanyAuditTrail,
+  seedInitialCompanyAuditTrail,
+  resolveCompanyAuditTargetIds,
 } from "@/lib/repositories/auditRepository";
 import { getCurrentAuthSession } from "@/lib/services/securityService";
 import { findMember } from "@/lib/repositories/membershipRepository";
@@ -511,4 +514,97 @@ export async function getAuditEvent(
   eventId: string
 ): Promise<AuditEvent | null> {
   return getAuditEventById(companyId, eventId);
+}
+
+export { subscribeCompanyAuditTrail, seedInitialCompanyAuditTrail, resolveCompanyAuditTargetIds };
+
+/**
+ * Creates an authoritative governance checkpoint or manual audit compliance entry
+ */
+export async function recordGovernanceNoteAudit(
+  companyId: string,
+  title: string,
+  details: string,
+  actorName?: string,
+  category: "COMPLIANCE" | "SECURITY" | "LEGAL" | "OPERATIONAL" = "COMPLIANCE"
+): Promise<AuditEvent> {
+  return recordCanonicalAuditEvent({
+    companyId,
+    module: "GOVERNANCE",
+    actionType: "AUDIT_INITIALIZED",
+    entityType: "GOVERNANCE_CHECKPOINT",
+    entityId: `chk-${Date.now()}`,
+    actorDisplayName: actorName,
+    newState: {
+      checkpointTitle: title,
+      checkpointCategory: category,
+      verificationNote: details,
+      recordedAt: new Date().toISOString(),
+      cryptographicHash: `mw-sha256-${Math.random().toString(36).substring(2, 12)}`,
+    },
+    reason: details,
+    source: "STUDIO_AUDIT_CHECKPOINT",
+  });
+}
+
+/**
+ * Exports canonical audit log to JSON or CSV for institutional compliance audits
+ */
+export function exportAuditReport(
+  events: AuditEvent[],
+  companyName: string,
+  format: "JSON" | "CSV" = "JSON"
+): void {
+  if (typeof window === "undefined" || !events || events.length === 0) return;
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const filename = `${companyName.toLowerCase().replace(/[^a-z0-9]/g, "_")}_audit_ledger_${timestamp}.${format.toLowerCase()}`;
+
+  let blob: Blob;
+
+  if (format === "JSON") {
+    const dataStr = JSON.stringify(events, null, 2);
+    blob = new Blob([dataStr], { type: "application/json" });
+  } else {
+    // CSV format
+    const headers = [
+      "Event ID",
+      "Timestamp (UTC)",
+      "Module",
+      "Action Type",
+      "Entity Type",
+      "Entity ID",
+      "Actor Name",
+      "Actor Role",
+      "Actor Email",
+      "Reason",
+      "Source",
+    ];
+
+    const rows = events.map((ev) => [
+      `"${ev.eventId || ""}"`,
+      `"${ev.timestamp || ""}"`,
+      `"${ev.module || ""}"`,
+      `"${ev.actionType || ""}"`,
+      `"${ev.entityType || ""}"`,
+      `"${ev.entityId || ""}"`,
+      `"${(ev.actorDisplayName || ev.actorUserId || "").replace(/"/g, '""')}"`,
+      `"${ev.actorRole || ""}"`,
+      `"${ev.actorBusinessEmail || ""}"`,
+      `"${(ev.reason || "").replace(/"/g, '""')}"`,
+      `"${ev.source || ""}"`,
+    ]);
+
+    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
+    blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  }
+
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.setAttribute("href", url);
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

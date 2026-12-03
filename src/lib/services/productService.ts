@@ -71,9 +71,8 @@ import { getCompanyRecordSync } from "@/lib/repositories/companyRepository";
  * Get all canonical products for a company
  */
 export function getCompanyProducts(companyId: string): ProductEntity[] {
-  const existing = productsRepository.get(companyId);
-  if (existing && existing.length > 0) {
-    return existing;
+  if (productsRepository.has(companyId)) {
+    return productsRepository.get(companyId) || [];
   }
   const company = getCompanyById(companyId) || getCompanyBySlug(companyId) || (getCompanyRecordSync(companyId) as unknown as CompanyProfile);
   if (company) {

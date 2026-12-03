@@ -8,85 +8,199 @@ export interface AIPart {
   };
 }
 
+export interface GenerateAIOptions {
+  thinkingBudget?: number;
+  temperature?: number;
+  timeoutMs?: number;
+  responseMimeType?: string;
+}
+
 /**
- * Generate AI content securely through the backend proxy.
- * Prevents Gemini API keys from leaking into the browser client or network inspection.
+ * Direct call to Google Gemini Generative Language REST API.
+ * This runs natively in any browser (Firebase Hosting, Vercel, localhost)
+ * or Node.js without requiring an intermediate backend proxy.
  */
+async function callGeminiDirectRest(
+  parts: (string | AIPart)[],
+  systemInstruction?: string,
+  preferredModel = "gemini-3-flash-preview",
+  options?: GenerateAIOptions,
+  apiKey?: string
+): Promise<string> {
+  const key = (
+    apiKey ||
+    (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_GEMINI_API_KEY) ||
+    (typeof process !== "undefined" ? process.env?.VITE_GEMINI_API_KEY || process.env?.GEMINI_API_KEY : "") ||
+    ""
+  ).trim();
+
+  if (!key) {
+    throw new Error("Gemini API key is not configured. Please set VITE_GEMINI_API_KEY in your .env file.");
+  }
+
+  const contents = [
+    {
+      parts: parts.map((p) => {
+        if (typeof p === "string") return { text: p };
+        if (p.inlineData) {
+          return {
+            inlineData: {
+              mimeType: p.inlineData.mimeType,
+              data: p.inlineData.data,
+            },
+          };
+        }
+        return { text: p.text || "" };
+      }),
+    },
+  ];
+
+  const body: any = {
+    contents,
+    generationConfig: {
+      temperature: options?.temperature !== undefined ? options.temperature : 0.2,
+      maxOutputTokens: 16384,
+    },
+  };
+
+  if (systemInstruction) {
+    body.systemInstruction = {
+      parts: [{ text: systemInstruction }],
+    };
+  }
+
+  if (options?.responseMimeType) {
+    body.generationConfig.responseMimeType = options.responseMimeType;
+  }
+
+  // Multi-tier candidate list for instant failover if one model experiences 503 or quota limits
+  const candidateModels = Array.from(new Set([
+    preferredModel,
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+  ]));
+
+  let lastError: any = null;
+  const timeoutMs = options?.timeoutMs || 120000;
+
+  for (const model of candidateModels) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const data = await res.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text && typeof text === "string" && text.trim().length > 0) {
+          return text.trim();
+        }
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        const errMsg = errJson?.error?.message || `Status ${res.status}`;
+        console.warn(`[Gemini Direct API] Model ${model} returned error:`, errMsg.slice(0, 80));
+        lastError = new Error(errMsg);
+      }
+    } catch (err: any) {
+      console.warn(`[Gemini Direct API] Model ${model} attempt failed:`, err?.message?.slice(0, 80));
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error("All Gemini models failed to generate content.");
+}
+
 export async function generateAIContentWithParts(
   parts: (string | AIPart)[],
   systemInstruction?: string,
-  modelName = "gemini-2.5-flash"
+  modelName = "gemini-3-flash-preview",
+  options?: GenerateAIOptions
 ): Promise<string> {
   const normalizedParts = parts.map((p) =>
     typeof p === "string" ? { text: p } : p
   );
 
-  // 1. Primary path: Server-side secure proxy (/api/gemini/generate)
-  // Keeps the API key strictly on the server and completely hidden from the browser/client bundle
+  // 1. Browser Execution Environment
   if (typeof window !== "undefined") {
-    try {
-      const serverRes = await fetch("/api/gemini/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          parts: normalizedParts,
-          systemInstruction,
-          modelName,
-        }),
-      });
+    const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
 
-      if (serverRes.ok) {
-        const data = await serverRes.json();
-        const text = data.text;
-        if (text && typeof text === "string" && text.trim().length > 0) {
-          return text.trim();
+    // On localhost, attempt local server proxy first if running
+    if (isLocalhost) {
+      const controller = new AbortController();
+      const timeoutDuration = (options?.timeoutMs || 120000) + 15000;
+      const timeoutId = setTimeout(() => {
+        try {
+          controller.abort(new DOMException("Timeout", "TimeoutError"));
+        } catch {
+          controller.abort();
         }
-      } else {
-        const errJson = await serverRes.json().catch(() => ({}));
-        const errMsg = errJson?.error || `Server returned ${serverRes.status}`;
-        console.warn("[Gemini Proxy]", errMsg);
-        throw new Error(errMsg);
+      }, timeoutDuration);
+
+      try {
+        const serverRes = await fetch("/api/gemini/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            parts: normalizedParts,
+            systemInstruction,
+            modelName,
+            thinkingBudget: options?.thinkingBudget !== undefined ? options.thinkingBudget : 0,
+            temperature: options?.temperature,
+            timeoutMs: options?.timeoutMs || 120000,
+            responseMimeType: options?.responseMimeType,
+          }),
+        });
+        clearTimeout(timeoutId);
+
+        const contentType = serverRes.headers.get("content-type") || "";
+        // Only parse if proxy actually returned JSON (and not an HTML 404/rewrite page)
+        if (serverRes.ok && contentType.includes("application/json")) {
+          const data = await serverRes.json();
+          if (data?.text && typeof data.text === "string" && data.text.trim().length > 0) {
+            return data.text.trim();
+          }
+        }
+      } catch (proxyErr) {
+        clearTimeout(timeoutId);
+        console.warn("[Gemini Proxy] Local proxy bypassed, using direct Google REST API:", proxyErr);
       }
-    } catch (proxyErr: any) {
-      console.warn("[Gemini Proxy Error]:", proxyErr?.message || proxyErr);
-      throw proxyErr;
     }
+
+    // Direct Google Gemini REST API (Production Firebase Hosting & Localhost Fallback)
+    const clientKey = (
+      (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_GEMINI_API_KEY) ||
+      (typeof process !== "undefined" ? process.env?.VITE_GEMINI_API_KEY || process.env?.GEMINI_API_KEY : "") ||
+      ""
+    ).trim();
+
+    return await callGeminiDirectRest(normalizedParts, systemInstruction, modelName, options, clientKey);
   }
 
-  // 2. Standalone server-side / test environment fallback (Node.js only, strictly from env)
+  // 2. Standalone Server-Side / Test Environment Fallback (Node.js)
   const envKey = (
     (typeof process !== "undefined"
       ? process.env?.GEMINI_API_KEY || process.env?.VITE_GEMINI_API_KEY
       : undefined) || ""
   ).trim();
 
-  if (!envKey) {
-    throw new Error("Gemini API key is not configured. Please set GEMINI_API_KEY in your .env file.");
-  }
-
-  const ai = new GoogleGenAI({ apiKey: envKey });
-  const timeoutPromise = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error("Gemini AI request timed out")), 35000)
-  );
-
-  const generatePromise = ai.models.generateContent({
-    model: modelName,
-    contents: normalizedParts as any,
-    config: systemInstruction ? { systemInstruction } : undefined,
-  });
-
-  const response = await Promise.race([generatePromise, timeoutPromise]);
-  if (response.text && response.text.trim().length > 0) {
-    return response.text.trim();
-  }
-
-  throw new Error("No response generated from Gemini.");
+  return await callGeminiDirectRest(normalizedParts, systemInstruction, modelName, options, envKey);
 }
 
 export async function generateAIContent(
   prompt: string,
   systemInstruction?: string,
-  modelName = "gemini-2.5-flash"
+  modelName = "gemini-3-flash-preview"
 ): Promise<string> {
   return generateAIContentWithParts([{ text: prompt }], systemInstruction, modelName);
 }

@@ -1,7 +1,14 @@
 import { useState, useEffect } from "react";
 import type { CompanyProfile, SectorCity, IndustryDomainEntity, SectorConfig, CompanyOffering } from "@/lib/types";
 import { resolveMarineWorldCompanyDigitalId } from "@/lib/services/companyIdentityService";
-import { getCompanyOfferings, fetchCompanyOfferingsAsync } from "@/lib/services/offeringEntityService";
+import {
+  getCompanyOfferings,
+  fetchCompanyOfferingsAsync,
+  sortOfferingsBySortOrder,
+  doesOfferingBelongToCompany,
+  isPassiveOffering,
+} from "@/lib/services/offeringEntityService";
+import { getUserPlan, resolveCompanyOfferingPlanQuota } from "@/lib/repositories/userPlanRepository";
 import {
   Globe2,
   Cpu,
@@ -19,6 +26,7 @@ import {
   Wrench,
   FileText,
   CheckCircle2,
+  Lock,
 } from "lucide-react";
 import { ProductExperienceModal } from "./ProductExperienceModal";
 
@@ -43,14 +51,49 @@ export function CompanyDashboardView({
 }) {
   const [selectedOfferingModal, setSelectedOfferingModal] = useState<CompanyOffering | null>(null);
   const [asyncOfferings, setAsyncOfferings] = useState<CompanyOffering[]>([]);
+  const [liveUserPlan, setLiveUserPlan] = useState<any>(null);
 
   useEffect(() => {
     if (!company?.id) return;
-    fetchCompanyOfferingsAsync(company.id).then((list) => {
-      if (list && list.length > 0) {
-        setAsyncOfferings(list);
+    getUserPlan(company.id)
+      .then((p) => {
+        if (p) setLiveUserPlan(p);
+      })
+      .catch(() => {});
+  }, [company?.id]);
+
+  useEffect(() => {
+    if (!company?.id) return;
+    let mounted = true;
+    setAsyncOfferings([]);
+    const companyAliases = [company.id, company.slug, (company as any).businessId].filter(Boolean) as string[];
+    const loadOfferings = () => {
+      fetchCompanyOfferingsAsync(company.id).then((list) => {
+        if (!mounted) return;
+        setAsyncOfferings((list || []).filter((o) => doesOfferingBelongToCompany(o, companyAliases)));
+      });
+    };
+    loadOfferings();
+
+    const handleOfferingsUpdate = (e: Event) => {
+      const customEvt = e as CustomEvent;
+      if (customEvt.detail?.companyId && customEvt.detail.companyId !== company.id) return;
+      if (Array.isArray(customEvt.detail?.offerings)) {
+        setAsyncOfferings(
+          customEvt.detail.offerings.filter((o: any) => doesOfferingBelongToCompany(o, companyAliases))
+        );
+      } else {
+        loadOfferings();
       }
-    });
+    };
+
+    window.addEventListener("mw-offerings-updated", handleOfferingsUpdate);
+    window.addEventListener("mw-offerings-reordered", handleOfferingsUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener("mw-offerings-updated", handleOfferingsUpdate);
+      window.removeEventListener("mw-offerings-reordered", handleOfferingsUpdate);
+    };
   }, [company?.id]);
 
   // Auto-open offering modal if URL contains ?product=, ?service=, or ?offering=
@@ -76,8 +119,17 @@ export function CompanyDashboardView({
 
   const displayName = company.displayName || company.name || "Enterprise Company";
   const legalName = company.legalName || company.name || displayName;
-  const headquartersCity = company.headquartersCity || "International Maritime Hub";
-  const country = company.country || "Global";
+  const headquartersCity =
+    company.headquartersCity ||
+    company.city ||
+    company.registeredHeadquarters?.city ||
+    company.physicalFacilities?.[0]?.city ||
+    "International Maritime Hub";
+  const country =
+    company.country ||
+    company.registeredHeadquarters?.country ||
+    company.physicalFacilities?.[0]?.country ||
+    "Global";
   const isVerified = String(company.verificationStatus || "VERIFIED").toLowerCase().includes("verified");
   const operatingStatus = company.operatingStatus || "ACTIVE";
   
@@ -106,18 +158,44 @@ export function CompanyDashboardView({
   const allNodes = new Set([...(company.sectorCityIds || []), ...(company.cityIds || [])]);
   const operatingNodesCount = Math.max(1, allNodes.size);
 
-  // Total offerings count
-  const canonicalOfferings = getCompanyOfferings(company.id) || [];
+  // Total offerings count — merge media-preservingly so asyncOfferings always upgrades initial cached offerings
+  const companyAliases = [company.id, company.slug, (company as any).businessId].filter(Boolean) as string[];
+  const canonicalOfferings = (getCompanyOfferings(company.id) || []).filter((o) =>
+    doesOfferingBelongToCompany(o, companyAliases)
+  );
   const mergedOfferingsMap = new Map<string, CompanyOffering>();
-  [...canonicalOfferings, ...(company.offerings ?? []), ...asyncOfferings].forEach((o) => {
-    if (o && o.id && !mergedOfferingsMap.has(o.id)) {
+  [...(company.offerings ?? []), ...canonicalOfferings, ...asyncOfferings].forEach((o) => {
+    if (!o || !o.id || !doesOfferingBelongToCompany(o, companyAliases)) return;
+    const prev = mergedOfferingsMap.get(o.id);
+    if (!prev) {
       mergedOfferingsMap.set(o.id, o);
+      return;
     }
+    const cover = o.coverImage || prev.coverImage;
+    mergedOfferingsMap.set(o.id, {
+      ...prev,
+      ...o,
+      coverImage: cover,
+      primaryImage: o.primaryImage || prev.primaryImage || cover,
+      imageUrl: o.imageUrl || prev.imageUrl || cover,
+      media: (Array.isArray(o.media) && o.media.length > 0) ? o.media : prev.media,
+      mediaReferences: (Array.isArray(o.mediaReferences) && o.mediaReferences.length > 0) ? o.mediaReferences : prev.mediaReferences,
+      images: (Array.isArray(o.images) && o.images.length > 0) ? o.images : prev.images,
+      gallery: (Array.isArray(o.gallery) && o.gallery.length > 0) ? o.gallery : prev.gallery,
+      sortOrder: o.sortOrder ?? prev.sortOrder,
+    });
   });
-  const allAvailableOfferings = Array.from(mergedOfferingsMap.values());
+  const allAvailableOfferings = sortOfferingsBySortOrder(
+    Array.from(mergedOfferingsMap.values()).filter(
+      (o) => !isPassiveOffering(o) && String(o.status || "").toUpperCase() !== "ARCHIVED"
+    )
+  );
+  const planQuota = resolveCompanyOfferingPlanQuota(company, liveUserPlan);
+  const isFeaturedPassiveByLimit = Boolean(
+    planQuota.shouldEnforceLimit && planQuota.maxActiveOfferings === 0 && allAvailableOfferings.length > 0
+  );
 
-  const totalOfferings = allAvailableOfferings.length ||
-    ((company.products?.length ?? 0) + (company.services?.length ?? 0));
+  const totalOfferings = allAvailableOfferings.length;
 
   // Canonical Single Description String (shown exactly once)
   const companyDescription =
@@ -142,35 +220,21 @@ export function CompanyDashboardView({
     (company as any).heroImageUrl ||
     undefined;
 
+  useEffect(() => {
+    setFlagshipImageError(false);
+  }, [flagshipImage]);
+
   // 04 — OPERATING PROFILE (Max 5 non-repeating institutional fields)
   const secondaryFocus = company.secondarySectorCategories?.join(", ") || 
     (company.capabilities && company.capabilities.length > 0 ? company.capabilities.slice(0, 2).join(", ") : undefined);
   const operatingModel = company.companyType || company.organizationType || "Enterprise Operating Node";
   const companyClassification = company.recordType === "PUBLIC_REGISTRY" ? "Public Registry Node" : "Verified Commercial Entity";
 
-  // 07 — FEATURED OFFERING TEASER
+  // 07 — FEATURED OFFERING TEASER (strictly real published offerings belonging to this company)
   let featuredOffering: CompanyOffering | null = null;
 
   if (allAvailableOfferings.length > 0) {
     featuredOffering = allAvailableOfferings[0];
-  } else if (company.products && company.products.length > 0) {
-    featuredOffering = {
-      id: "prod-featured-1",
-      companyId: company.id || "comp-1",
-      type: "product",
-      category: "Maritime Technology",
-      name: company.products[0],
-      shortDescription: `${company.products[0]} engineered and maintained under verified marine class standards.`,
-    };
-  } else if (company.services && company.services.length > 0) {
-    featuredOffering = {
-      id: "serv-featured-1",
-      companyId: company.id || "comp-1",
-      type: "service",
-      category: "Maritime Operations",
-      name: company.services[0],
-      shortDescription: `${company.services[0]} delivered across international maritime trade corridors.`,
-    };
   }
 
   // 05 — AI-NATIVE ARCHITECTURE NODES (Continuous operating layer)
@@ -219,18 +283,30 @@ export function CompanyDashboardView({
         <div className="h-0.5 w-full bg-royal" />
 
         {/* Hero Body: Muted contextual header + Single Description */}
-        <div className="p-6 sm:p-7 lg:p-8 space-y-2.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-sans text-[10.5px] font-bold text-slate-400 uppercase tracking-widest">
+        <div className="px-5 py-5 sm:px-7 sm:py-7 lg:px-8 lg:py-8 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-sans text-[10px] sm:text-[10.5px] font-bold text-slate-400 uppercase tracking-widest">
             <span>COMPANY OVERVIEW & OPERATIONAL STATUS</span>
             <span className="text-slate-300">•</span>
-            <span className="text-slate-500 font-medium">{legalName}</span>
+            <span className="text-slate-500 font-medium break-words">{legalName}</span>
             <span className="text-slate-300">•</span>
             <span className="text-slate-500 font-normal">{headquartersCity}, {country}</span>
           </div>
 
-          <p className="text-sm sm:text-base text-slate-700 font-normal leading-relaxed max-w-4xl pt-0.5">
-            {companyDescription}
-          </p>
+          <div className="w-full pt-0.5 space-y-3">
+            {String(companyDescription || "")
+              .replace(/\u00A0/g, " ")
+              .split(/\n{2,}/)
+              .map((para) => para.replace(/\s+/g, " ").trim())
+              .filter(Boolean)
+              .map((para, idx) => (
+                <p
+                  key={idx}
+                  className="w-full max-w-none text-sm sm:text-base text-slate-700 font-normal leading-relaxed break-words"
+                >
+                  {para}
+                </p>
+              ))}
+          </div>
         </div>
 
         {/* Integrated Inline Cohesive Stat Strip (Unified within the hero frame base) */}
@@ -308,6 +384,9 @@ export function CompanyDashboardView({
             <img
               src={flagshipImage}
               alt="Real-World Company Operating Presence"
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
               onError={() => setFlagshipImageError(true)}
               className="absolute inset-0 w-full h-full object-cover"
             />
@@ -499,22 +578,35 @@ export function CompanyDashboardView({
         return (
           <section aria-labelledby="section-offering-teaser" className="pt-8 border-t border-line">
             <div
-              onClick={() => setSelectedOfferingModal(featuredOffering)}
-              className="group rounded-2xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-royal/50 hover:shadow-md transition-all duration-200 cursor-pointer"
+              onClick={() => {
+                if (!isFeaturedPassiveByLimit) setSelectedOfferingModal(featuredOffering);
+              }}
+              className={`group rounded-2xl border p-5 sm:p-6 shadow-2xs transition-all duration-200 ${
+                isFeaturedPassiveByLimit
+                  ? "border-dashed border-amber-400 bg-slate-50/80 opacity-85 cursor-not-allowed"
+                  : "border-line bg-white hover:border-royal/50 hover:shadow-md cursor-pointer"
+              }`}
             >
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
                 <div className="flex items-center gap-4 min-w-0">
                   {/* Thumbnail Image / PDF badge */}
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-slate-900 border border-line shrink-0 overflow-hidden flex items-center justify-center">
+                  <div className={`w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-slate-100 border border-line shrink-0 overflow-hidden flex items-center justify-center ${isFeaturedPassiveByLimit ? "grayscale" : ""}`}>
                     {isPdfFeat ? (
                       <div className="w-full h-full bg-slate-900 flex flex-col items-center justify-center p-1 text-center text-rose-400">
                         <FileText className="w-5 h-5 mb-0.5" />
                         <span className="text-[8px] font-mono font-bold uppercase tracking-tight">PDF</span>
                       </div>
                     ) : rawFeatImage ? (
-                      <img src={rawFeatImage} alt={featuredOffering.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                      <img
+                        src={rawFeatImage}
+                        alt={featuredOffering.name}
+                        loading="eager"
+                        fetchPriority="high"
+                        decoding="async"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
                     ) : (
-                      <div className="w-full h-full bg-slate-800 flex items-center justify-center text-slate-400">
+                      <div className="w-full h-full bg-slate-100 flex items-center justify-center text-slate-500">
                         {featuredOffering.type === "service" ? <Wrench className="w-6 h-6" /> : <Package className="w-6 h-6" />}
                       </div>
                     )}
@@ -525,13 +617,20 @@ export function CompanyDashboardView({
                       <span id="section-offering-teaser" className="text-royal">FEATURED OFFERING</span>
                       <span>•</span>
                       <span>{featuredOffering.category || featuredOffering.type}</span>
-                      {formattedFeatPrice && (
-                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10.5px]">
-                          {formattedFeatPrice}
+                      {isFeaturedPassiveByLimit ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-sans font-bold text-[10px]">
+                          <Lock className="w-3 h-3 text-amber-700" />
+                          <span>PASSIVE · PLAN PRODUCT LIMIT INSUFFICIENT</span>
                         </span>
+                      ) : (
+                        formattedFeatPrice && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10.5px]">
+                            {formattedFeatPrice}
+                          </span>
+                        )
                       )}
                     </div>
-                    <div className="text-base sm:text-lg font-bold text-graphite tracking-tight group-hover:text-royal transition-colors truncate">
+                    <div className="text-base sm:text-lg font-bold text-graphite tracking-tight group-hover:text-royal transition-colors break-words line-clamp-2">
                       {featuredOffering.name}
                     </div>
                     <p className="text-xs sm:text-sm text-stone leading-relaxed line-clamp-2 max-w-xl">
@@ -540,17 +639,24 @@ export function CompanyDashboardView({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedOfferingModal(featuredOffering);
-                  }}
-                  className="inline-flex items-center gap-1.5 font-sans text-xs font-bold text-royal hover:underline shrink-0 self-end sm:self-center cursor-pointer"
-                >
-                  <span>OPEN OFFERING</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
+                {isFeaturedPassiveByLimit ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100 border border-amber-300 font-sans text-xs font-bold text-amber-900 shrink-0 self-end sm:self-center">
+                    <Lock className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Passive (Plan Limit Insufficient)</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedOfferingModal(featuredOffering);
+                    }}
+                    className="inline-flex items-center gap-1.5 font-sans text-xs font-bold text-royal hover:underline shrink-0 self-end sm:self-center cursor-pointer"
+                  >
+                    <span>OPEN OFFERING</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           </section>
@@ -585,7 +691,7 @@ export function CompanyDashboardView({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 shrink-0 w-full md:w-auto">
               <button
                 type="button"
                 id="btn-live-company-ai-twin"
@@ -596,7 +702,7 @@ export function CompanyDashboardView({
                     onSelectModule("business-twin");
                   }
                 }}
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-slate-900 px-6 py-3 text-xs font-bold text-white hover:bg-slate-800 transition-colors shadow-2xs cursor-pointer font-sans"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-slate-900 px-6 py-3 text-xs font-bold text-white hover:bg-slate-800 transition-colors shadow-2xs cursor-pointer font-sans"
               >
                 <Cpu className="w-3.5 h-3.5 text-slate-300" />
                 <span>OPEN COMPANY AI</span>
@@ -613,7 +719,7 @@ export function CompanyDashboardView({
                     onSelectModule("connect");
                   }
                 }}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-6 py-3 text-xs font-bold text-graphite hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer font-sans"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-6 py-3 text-xs font-bold text-graphite hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer font-sans"
               >
                 <Send className="w-3.5 h-3.5 text-slate-400" />
                 <span>CONNECT</span>

@@ -30,7 +30,10 @@ import {
   X,
   ArrowLeft,
   Check,
+  RefreshCw,
 } from "lucide-react";
+import { db } from "@/lib/firebase";
+import { doc, setDoc } from "firebase/firestore";
 import {
   getCompanyDraftOrActive,
   saveDraft,
@@ -76,6 +79,7 @@ export function CompanyStudioPropertyEditor({
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [revision, setRevision] = useState<PropertyCreativeRevision | null>(null);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
+  const [isPublishing, setIsPublishing] = useState(false);
   const [profileModalState, setProfileModalState] = useState<{ open: boolean; mode: "VIEW" | "EDIT" }>({
     open: false,
     mode: "VIEW",
@@ -114,7 +118,7 @@ export function CompanyStudioPropertyEditor({
       setRevision(existing);
       setStatus(existing.status);
       if (existing.creative) {
-        setCreative(existing.creative);
+        setCreative((prev) => ({ ...prev, ...existing.creative }));
       }
     }
   }, [companyId, slot.slotId]);
@@ -129,6 +133,94 @@ export function CompanyStudioPropertyEditor({
     setStatus(saved.status);
     setSaveSuccessNotice("Draft changes saved successfully.");
     setTimeout(() => setSaveSuccessNotice(null), 3500);
+  };
+
+  const handlePublishLive = async () => {
+    setIsPublishing(true);
+    try {
+      const comp = getCompanyBySlug(config, companyId);
+      const companyName = comp?.displayName || comp?.legalName || comp?.name || companyId;
+      const canonicalPropertyKey = slot.slotCode || `${cityId}::${regionCode}::${slot.slotId}`;
+      const safeKey = `${cityId}__${regionCode}__${slot.slotId}`.replace(/[:\/]/g, "__");
+
+      const creativePayload: CreativeData = {
+        ...creative,
+        headline: creative.headline?.trim() || comp?.displayName || comp?.name || "Pioneering Maritime Leader",
+        subheadline: creative.subheadline?.trim() || "Premier AI-Native Commercial Anchor",
+        description: creative.description?.trim() || comp?.description || "Specialized maritime solutions and commercial operations.",
+        mediaUrl: creative.mediaUrl || comp?.coverImage || "",
+        ctaLabel: creative.ctaLabel?.trim() || "LAUNCH WORKSPACE",
+        ctaHref: creative.ctaHref?.trim() || `/companies/${companyId}`,
+      };
+
+      // 1. Write directly to Firestore 'properties' collection for live Sector City Entrance
+      const propRef = doc(db, "properties", safeKey);
+      await setDoc(
+        propRef,
+        {
+          canonicalPropertyKey,
+          cityId,
+          regionCode,
+          slotId: slot.slotId,
+          tier: slot.tier,
+          tenantCompanyId: companyId,
+          tenantCompanyName: companyName,
+          availabilityStatus: "ACTIVE",
+          commercialStatus: "ACTIVE",
+          status: "PUBLISHED",
+          creative: creativePayload,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+
+      // 2. Direct Firestore write to 'propertyRevisions' collection
+      const revId = revision?.revisionId || `rev-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const revRef = doc(db, "propertyRevisions", revId);
+      const revData: PropertyCreativeRevision = {
+        revisionId: revId,
+        propertyId: `prop-${slot.slotId}`,
+        slotId: slot.slotId,
+        companyId,
+        businessId: `MW-BUS-${companyId.toUpperCase()}`,
+        cityId,
+        regionCode,
+        tier: slot.tier,
+        version: revision ? revision.version + 1 : 1,
+        status: "PUBLISHED",
+        creative: creativePayload,
+        publishedAt: new Date().toISOString(),
+        createdAt: revision?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      await setDoc(revRef, revData, { merge: true });
+
+      // 3. Subcollection write
+      try {
+        const tenantPropRef = doc(db, "companies", companyId, "commercialInventory", slot.slotId);
+        await setDoc(
+          tenantPropRef,
+          {
+            creative: creativePayload,
+            commercialStatus: "ACTIVE",
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      } catch (subErr) {
+        console.warn("[PropertyEditor] Subcollection write fallback:", subErr);
+      }
+
+      setRevision(revData);
+      setStatus("PUBLISHED");
+      setSaveSuccessNotice(`Ad creative published live to ${city ? city.domain.toUpperCase() : cityId.toUpperCase()} (${editionName})!`);
+      setTimeout(() => setSaveSuccessNotice(null), 6000);
+    } catch (err: any) {
+      console.error("[PropertyEditor] Error publishing live:", err);
+      alert(`Publish error: ${err.message || "Failed to publish"}`);
+    } finally {
+      setIsPublishing(false);
+    }
   };
 
   const handleSubmitReview = () => {
@@ -154,9 +246,7 @@ export function CompanyStudioPropertyEditor({
 
   const isReadOnly =
     status === "SUBMITTED" ||
-    status === "IN_REVIEW" ||
-    status === "APPROVED" ||
-    status === "PUBLISHED";
+    status === "IN_REVIEW";
 
   // Canonical presentation names
   const cityName = city ? ((city as any).name || (city as any).displayName ? `${((city as any).name || (city as any).displayName).toUpperCase()}.CITY` : city.domain) : `${cityId.toUpperCase()}.CITY`;
@@ -278,9 +368,20 @@ export function CompanyStudioPropertyEditor({
 
       {/* Success / Alert Toast */}
       {saveSuccessNotice && (
-        <div className="bg-emerald-700 text-white px-4 py-2 text-xs font-medium text-center shadow-md animate-fadeIn shrink-0 flex items-center justify-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
-          {saveSuccessNotice}
+        <div className="bg-emerald-700 text-white px-4 py-2.5 text-xs font-medium text-center shadow-md animate-fadeIn shrink-0 flex items-center justify-center gap-3 flex-wrap">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>{saveSuccessNotice}</span>
+          </div>
+          <a
+            href={`/cities/${cityId}`}
+            target="_blank"
+            rel="noreferrer"
+            className="underline font-bold text-white hover:text-emerald-100 flex items-center gap-1 bg-emerald-800/60 px-2.5 py-1 rounded-lg border border-emerald-500/40"
+          >
+            <span>View Live in Sector City</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
       )}
 
@@ -799,21 +900,32 @@ export function CompanyStudioPropertyEditor({
                 {/* Action Buttons (Strictly Company-Side Only) */}
                 <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                   <button
-                    disabled={isReadOnly}
+                    disabled={isPublishing}
+                    onClick={handlePublishLive}
+                    className="flex-[1.4] h-11 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white rounded-xl flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-wider shadow-md transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {isPublishing ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>PUBLISHING LIVE...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        <span>SAVE & PUBLISH LIVE TO {city ? city.domain.toUpperCase() : cityId.toUpperCase()}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    disabled={isReadOnly || isPublishing}
                     onClick={handleSaveDraft}
                     className="flex-1 h-11 border border-line rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-stone uppercase tracking-wider hover:text-graphite hover:bg-slate-50 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Save className="w-4 h-4" />
                     SAVE DRAFT
                   </button>
-                  <button
-                    disabled={status !== "DRAFT" && status !== "REVISION_REQUIRED" && status !== "REJECTED"}
-                    onClick={handleSubmitReview}
-                    className="flex-1 h-11 bg-royal text-white rounded-xl flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider hover:bg-royal-dark shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Send className="w-4 h-4" />
-                    SUBMIT FOR REVIEW
-                  </button>
+
                   <button
                     onClick={() => setActiveMode("PREVIEW")}
                     className="sm:w-auto px-5 h-11 bg-slate-100 hover:bg-slate-200 text-graphite rounded-xl flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider transition-all"

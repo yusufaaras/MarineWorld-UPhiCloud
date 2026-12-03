@@ -16,11 +16,15 @@ import {
   CheckCircle2,
   Clock,
   UserPlus,
+  Trash2,
+  Loader2,
+  AlertTriangle,
 } from "lucide-react";
-import type {
-  EcosystemOrganizationSummary,
-  EcosystemFunnelMetrics,
-  EcosystemMemberRecord,
+import {
+  removeEcosystemMemberAsync,
+  type EcosystemOrganizationSummary,
+  type EcosystemFunnelMetrics,
+  type EcosystemMemberRecord,
 } from "@/lib/services/ecosystemOrganizationService";
 
 interface EcosystemOverviewViewProps {
@@ -40,16 +44,48 @@ export function EcosystemOverviewView({
   onNavigateUrl,
   onInviteModalOpen,
 }: EcosystemOverviewViewProps) {
+  if (!organization) {
+    return (
+      <div className="p-12 text-center text-xs font-bold text-slate-500 bg-white rounded-3xl border border-slate-200">
+        <Loader2 className="w-5 h-5 animate-spin mx-auto text-royal mb-2" />
+        <span>Loading ecosystem overview...</span>
+      </div>
+    );
+  }
+
+  const safeFunnel: EcosystemFunnelMetrics = funnelMetrics || {
+    invitationsSent: 0,
+    enrollmentVisits: 0,
+    companyCreated: 0,
+    underReview: 0,
+    active: 0,
+    conversionRate: 0,
+  };
+  const safeMembers = Array.isArray(recentMembers) ? recentMembers : [];
+
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState<EcosystemMemberRecord | null>(null);
+  const [isRemovingMember, setIsRemovingMember] = useState(false);
+
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove || !organization?.id) return;
+    setIsRemovingMember(true);
+    try {
+      await removeEcosystemMemberAsync(organization.id, memberToRemove.companyId);
+      setMemberToRemove(null);
+    } finally {
+      setIsRemovingMember(false);
+    }
+  };
 
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(organization.enrollmentCode);
+    navigator.clipboard.writeText(organization.enrollmentCode || "");
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const inviteLink = `${window.location.origin}/company/onboarding?ref=${organization.id}&code=${organization.enrollmentCode}`;
+  const inviteLink = `${typeof window !== "undefined" ? window.location.origin : ""}/company/onboarding?ref=${organization.id}&code=${organization.enrollmentCode || ""}`;
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(inviteLink);
@@ -57,8 +93,9 @@ export function EcosystemOverviewView({
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
-  const totalCount = recentMembers.length;
-  const activationPercentage = totalCount > 0 ? Math.round((funnelMetrics.active / totalCount) * 100) : 0;
+  const totalCount = safeMembers.length;
+  const activationPercentage = totalCount > 0 ? Math.round(((safeFunnel.active || 0) / totalCount) * 100) : 0;
+  const fm = safeFunnel as any;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-200">
@@ -120,7 +157,7 @@ export function EcosystemOverviewView({
             <Building2 className="w-4 h-4 text-royal" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {funnelMetrics.companyCreated.toLocaleString()}
+            {(fm.companyCreated || 0).toLocaleString()}
           </div>
           <p className="text-[11px] font-semibold text-royal mt-1">
             Created AI-Native Companies
@@ -135,7 +172,7 @@ export function EcosystemOverviewView({
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {funnelMetrics.verified.toLocaleString()}
+            {((fm.verified || 0)).toLocaleString()}
           </div>
           <p className="text-[11px] font-semibold text-emerald-700 mt-1">
             Official accreditation
@@ -266,7 +303,7 @@ export function EcosystemOverviewView({
                   Issued
                 </span>
                 <span className="text-lg font-extrabold text-slate-900 block mt-1">
-                  {funnelMetrics.issued}
+                  {fm.issued ?? 0}
                 </span>
               </div>
 
@@ -275,7 +312,7 @@ export function EcosystemOverviewView({
                   Activated
                 </span>
                 <span className="text-lg font-extrabold text-royal block mt-1">
-                  {funnelMetrics.active}
+                  {fm.active ?? 0}
                 </span>
               </div>
 
@@ -284,7 +321,7 @@ export function EcosystemOverviewView({
                   Remaining
                 </span>
                 <span className="text-lg font-extrabold text-slate-700 block mt-1">
-                  {funnelMetrics.remaining}
+                  {fm.remaining ?? 0}
                 </span>
               </div>
             </div>
@@ -317,7 +354,7 @@ export function EcosystemOverviewView({
                 1. Invited
               </span>
               <span className="text-xl font-extrabold text-slate-900 block mt-1">
-                {funnelMetrics.issued}
+                {fm.issued ?? 0}
               </span>
               <p className="text-[10px] font-medium text-slate-500 mt-0.5">Code Issued</p>
             </div>
@@ -327,7 +364,7 @@ export function EcosystemOverviewView({
                 2. Registered
               </span>
               <span className="text-xl font-extrabold text-slate-900 block mt-1">
-                {funnelMetrics.registered}
+                {fm.registered ?? 0}
               </span>
               <p className="text-[10px] font-medium text-slate-500 mt-0.5">Member Sign-up</p>
             </div>
@@ -337,7 +374,7 @@ export function EcosystemOverviewView({
                 3. Company Created
               </span>
               <span className="text-xl font-extrabold text-royal-dark block mt-1">
-                {funnelMetrics.companyCreated}
+                {fm.companyCreated ?? 0}
               </span>
               <p className="text-[10px] font-medium text-royal mt-0.5">Studio Onboarded</p>
             </div>
@@ -347,7 +384,7 @@ export function EcosystemOverviewView({
                 4. Verified
               </span>
               <span className="text-xl font-extrabold text-emerald-950 block mt-1">
-                {funnelMetrics.verified}
+                {fm.verified ?? 0}
               </span>
               <p className="text-[10px] font-medium text-emerald-700 mt-0.5">Accredited</p>
             </div>
@@ -357,7 +394,7 @@ export function EcosystemOverviewView({
                 5. Active
               </span>
               <span className="text-xl font-extrabold text-emerald-900 block mt-1">
-                {funnelMetrics.active}
+                {fm.active ?? 0}
               </span>
               <p className="text-[10px] font-medium text-emerald-700 mt-0.5">Operating Presence</p>
             </div>
@@ -433,7 +470,7 @@ export function EcosystemOverviewView({
                     <td className="py-3.5 px-4 font-bold text-slate-900">
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center font-bold text-slate-700 text-xs shrink-0">
-                          {member.companyName.substring(0, 2).toUpperCase()}
+                          {(member.companyName || "CO").substring(0, 2).toUpperCase()}
                         </div>
                         <div>
                           <div className="flex items-center gap-1.5">
@@ -467,18 +504,20 @@ export function EcosystemOverviewView({
                         <span>{member.verificationStatus === "ACTION_REQUIRED" ? "Action Required" : member.verificationStatus.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, c => c.toUpperCase())}</span>
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={() => {
-                          if (onNavigateUrl) {
-                            onNavigateUrl(`/companies/${member.companyId}?fromHub=true&returnTab=overview&orgId=${organization.id}`);
-                          }
-                        }}
-                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-900 hover:text-white rounded-lg text-[11px] font-bold text-slate-700 transition-all cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <span>VIEW COMPANY</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </button>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => {
+                            if (onNavigateUrl) {
+                              onNavigateUrl(`/companies/${member.companyId}?fromHub=true&returnTab=overview&orgId=${organization.id}`);
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-900 hover:text-white rounded-lg text-[11px] font-bold text-slate-700 transition-all cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <span>VIEW</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -487,6 +526,51 @@ export function EcosystemOverviewView({
           </div>
         )}
       </div>
+
+      {memberToRemove && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-5">
+            <div className="flex items-start gap-3.5">
+              <div className="p-2.5 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Remove Member from Ecosystem?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Are you sure you want to remove{" "}
+                  <span className="font-extrabold text-slate-900">{memberToRemove.companyName}</span>{" "}
+                  from <span className="font-bold text-slate-900">{organization.name}</span>? Their company will immediately detach and return to standalone status.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isRemovingMember}
+                onClick={() => setMemberToRemove(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isRemovingMember}
+                onClick={handleConfirmRemoveMember}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              >
+                {isRemovingMember ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>Remove Member</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

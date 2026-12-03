@@ -1,14 +1,17 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   CommercialDigitalProperty,
   createReservationIntent,
   recordCommercialAudit,
   CommercialReservationIntent,
   getPropertyAgreementHistory,
+  getCompanyCommercialHoldings,
+  getCompanyReservationIntents,
   CommercialAgreement,
 } from "@/lib/services/commercialPropertyService";
 import { SectorConfig } from "@/lib/types";
 import { CANONICAL_CITY_REGIONS, DigitalPropertySlot } from "@/lib/services/propertyService";
+import { getCompanyRecordSync } from "@/lib/repositories/companyRepository";
 import { SectorCityEntranceV2 } from "@/pages/SectorCityEntranceV2";
 import {
   X,
@@ -26,6 +29,11 @@ import {
   AlertCircle,
   FileCheck,
   History,
+  Mail,
+  Phone,
+  User,
+  Megaphone,
+  Check,
 } from "lucide-react";
 
 interface CommercialPropertyDetailModalProps {
@@ -47,11 +55,27 @@ export function CommercialPropertyDetailModal({
   onReservationCreated,
   onLaunchEditor,
 }: CommercialPropertyDetailModalProps) {
+  const company = getCompanyRecordSync(companyId);
+
   const [selectedTermMonths, setSelectedTermMonths] = useState<number>(
     property.termOptions[0]?.termMonths || 12
   );
   const [autoRenew, setAutoRenew] = useState<boolean>(true);
+  const [applicantName, setApplicantName] = useState<string>(
+    company?.displayName || "Authorized Executive"
+  );
+  const [contactEmail, setContactEmail] = useState<string>(
+    (company as any)?.contactEmail || (company as any)?.email || ""
+  );
+  const [contactPhone, setContactPhone] = useState<string>(
+    company?.phone || ""
+  );
+  const [creativeHeadline, setCreativeHeadline] = useState<string>(
+    (company as any)?.tagline || ""
+  );
   const [reservationNotes, setReservationNotes] = useState<string>("");
+  const [agreeToThreeDayTerm, setAgreeToThreeDayTerm] = useState<boolean>(true);
+
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [successIntent, setSuccessIntent] = useState<CommercialReservationIntent | null>(null);
@@ -65,9 +89,27 @@ export function CommercialPropertyDetailModal({
     property.termOptions.find((t) => t.termMonths === selectedTermMonths) || property.termOptions[0];
 
   const isCurrentTenant =
-    property.tenantCompanyId === companyId || property.tenantCompanyId?.toLowerCase() === companyId.toLowerCase();
+    (property.tenantCompanyId === companyId || property.tenantCompanyId?.toLowerCase() === companyId.toLowerCase()) &&
+    (property.commercialStatus === "ACTIVE" || property.availabilityStatus === "ACTIVE") &&
+    property.commercialStatus !== "OFFERED" &&
+    property.commercialStatus !== "RESERVED";
   const isOccupiedByOther =
     property.availabilityStatus !== "AVAILABLE" && !isCurrentTenant;
+
+  const isCompanyAlreadyInCity = useMemo(() => {
+    const holdings = getCompanyCommercialHoldings(companyId);
+    const reservations = getCompanyReservationIntents(companyId);
+    const hasHolding = holdings.some(
+      (h) => h.cityId.toLowerCase() === property.cityId.toLowerCase() && h.canonicalPropertyKey !== property.canonicalPropertyKey
+    );
+    const hasReservation = reservations.some(
+      (r) =>
+        r.cityId.toLowerCase() === property.cityId.toLowerCase() &&
+        r.status === "PENDING_REVIEW" &&
+        r.canonicalPropertyKey !== property.canonicalPropertyKey
+    );
+    return hasHolding || hasReservation;
+  }, [companyId, property.cityId, property.canonicalPropertyKey]);
 
   const historyAgreements = getPropertyAgreementHistory(property.canonicalPropertyKey);
 
@@ -83,13 +125,21 @@ export function CommercialPropertyDetailModal({
     );
   }, [property, companyId]);
 
-  const handleReserve = () => {
-    if (!canModify) return;
+  const handleReserve = async () => {
+    if (!agreeToThreeDayTerm) {
+      setError("You must acknowledge the 3-day payment term upon approval.");
+      return;
+    }
+    if (!contactEmail.trim()) {
+      setError("Please provide a valid contact email address.");
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
 
     try {
-      const res = createReservationIntent({
+      const res = await createReservationIntent({
         companyId,
         cityId: property.cityId,
         regionCode: property.regionCode,
@@ -97,6 +147,10 @@ export function CommercialPropertyDetailModal({
         termMonths: selectedTermMonths,
         autoRenew,
         notes: reservationNotes,
+        applicantName: applicantName.trim(),
+        contactEmail: contactEmail.trim(),
+        contactPhone: contactPhone.trim(),
+        creativeHeadline: creativeHeadline.trim(),
       });
 
       if (res.success && res.intent) {
@@ -331,19 +385,95 @@ export function CommercialPropertyDetailModal({
                     </button>
                   </div>
 
-                  {/* RESERVATION NOTES (OPTIONAL) */}
+                  {/* APPLICANT INPUTS FOR AVAILABLE PROPERTIES */}
                   {property.availabilityStatus === "AVAILABLE" && (
-                    <div className="space-y-1 pt-2">
-                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        Commercial Notes / Requirements (Optional)
-                      </label>
-                      <textarea
-                        value={reservationNotes}
-                        onChange={(e) => setReservationNotes(e.target.value)}
-                        placeholder="e.g. Specific launch target date, showcase focus..."
-                        className="w-full p-2.5 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-royal/40"
-                        rows={2}
-                      />
+                    <div className="space-y-3 pt-2 border-t border-slate-800">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                          Authorized Applicant / Contact Person <span className="text-rose-400">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={applicantName}
+                          onChange={(e) => setApplicantName(e.target.value)}
+                          placeholder="e.g. John Doe (Chief Commercial Officer)"
+                          className="w-full h-9 px-3 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-royal/40"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                            Business Email <span className="text-rose-400">*</span>
+                          </label>
+                          <input
+                            type="email"
+                            value={contactEmail}
+                            onChange={(e) => setContactEmail(e.target.value)}
+                            placeholder="executive@company.com"
+                            className="w-full h-9 px-3 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-royal/40"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                            Direct Phone Number
+                          </label>
+                          <input
+                            type="tel"
+                            value={contactPhone}
+                            onChange={(e) => setContactPhone(e.target.value)}
+                            placeholder="+1 (555) 000-0000"
+                            className="w-full h-9 px-3 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-royal/40"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                          Campaign Headline / Ad Title Idea
+                        </label>
+                        <input
+                          type="text"
+                          value={creativeHeadline}
+                          onChange={(e) => setCreativeHeadline(e.target.value)}
+                          placeholder="e.g. Pioneering Next-Gen Maritime Solutions"
+                          className="w-full h-9 px-3 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-royal/40"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                          Commercial Notes / Requirements (Optional)
+                        </label>
+                        <textarea
+                          value={reservationNotes}
+                          onChange={(e) => setReservationNotes(e.target.value)}
+                          placeholder="e.g. Specific regional market objectives, showcase targets..."
+                          className="w-full p-2.5 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-royal/40 leading-relaxed"
+                          rows={2}
+                        />
+                      </div>
+
+                      {/* 3-DAY PAYMENT WINDOW NOTICE & CHECKBOX */}
+                      <div className="p-3 bg-slate-950/70 rounded-xl border border-royal/30 space-y-2">
+                        <div className="flex items-start gap-2">
+                          <Clock className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+                          <div className="text-[11px] text-slate-300 leading-snug">
+                            <strong className="text-white">3-Day Payment Term:</strong> Upon administrative approval, you will have <strong>3 days (72 hours)</strong> to complete payment. If unpaid, the placement will be released.
+                          </div>
+                        </div>
+
+                        <label className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer pt-1 border-t border-slate-800/80">
+                          <input
+                            type="checkbox"
+                            checked={agreeToThreeDayTerm}
+                            onChange={(e) => setAgreeToThreeDayTerm(e.target.checked)}
+                            className="rounded border-slate-700 text-royal focus:ring-royal/40 w-4 h-4"
+                          />
+                          <span>I acknowledge and agree to the 3-day payment term.</span>
+                        </label>
+                      </div>
                     </div>
                   )}
 
@@ -352,29 +482,11 @@ export function CommercialPropertyDetailModal({
                     <div className="p-3 bg-emerald-950/80 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs space-y-2">
                       <div className="flex items-center gap-2 font-bold">
                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        <span>Reservation Intent Recorded</span>
+                        <span>Application Successfully Submitted</span>
                       </div>
                       <p className="text-[11px] font-light">
-                        Intent ID: <span className="font-mono">{successIntent.intentId}</span>. The MarineWorld Commercial Operations desk will review and issue a formal Commercial Offer.
+                        Application ID: <span className="font-mono">{successIntent.intentId}</span>. Status is currently <strong>Pending Review</strong>. Once approved, you will receive an offer with 3 days to complete payment.
                       </p>
-                      {onLaunchEditor && (
-                        <button
-                          onClick={() => {
-                            const propertySlot: DigitalPropertySlot = {
-                              slotId: property.slotId,
-                              slotCode: property.canonicalPropertyKey,
-                              tier: property.tier as any,
-                              tierName: property.tierName,
-                              state: "RESERVED",
-                              locationName: property.propertyName,
-                            };
-                            onLaunchEditor(propertySlot, property.cityId, property.regionCode);
-                          }}
-                          className="w-full mt-2 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors"
-                        >
-                          LAUNCH DIGITAL PROPERTY BUILDER &rarr;
-                        </button>
-                      )}
                     </div>
                   ) : isCurrentTenant ? (
                     <div className="space-y-3">
@@ -402,27 +514,59 @@ export function CommercialPropertyDetailModal({
                       )}
                     </div>
                   ) : isOccupiedByOther ? (
-                    <div className="p-3 bg-slate-800/80 border border-slate-700 rounded-xl text-slate-300 text-xs">
-                      This property is currently {property.availabilityStatus.toLowerCase()} by{" "}
-                      <span className="font-semibold text-white">{property.tenantCompanyName}</span>.
+                    <div className="space-y-3">
+                      <div className="p-3 bg-slate-800/80 border border-slate-700 rounded-xl text-slate-300 text-xs space-y-1">
+                        <div className="font-bold text-white flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 text-amber-400" />
+                          <span>City Exclusivity Limit Reached</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          This Sector City placement is currently held by{" "}
+                          <strong className="text-slate-200">{property.tenantCompanyName || "another commercial partner"}</strong>. Each Sector City is restricted to 1 exclusive sponsor. If an unpaid reservation expires, this slot will automatically reopen.
+                        </p>
+                      </div>
+                      <button
+                        disabled={true}
+                        className="w-full py-3 bg-slate-800 text-slate-500 rounded-xl text-xs font-bold uppercase tracking-wider cursor-not-allowed border border-slate-700"
+                      >
+                        Sector City Slot Occupied
+                      </button>
+                    </div>
+                  ) : isCompanyAlreadyInCity ? (
+                    <div className="space-y-3">
+                      <div className="p-3 bg-amber-950/80 border border-amber-500/40 rounded-xl text-amber-200 text-xs space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>City Exclusivity Limitation</span>
+                        </div>
+                        <p className="text-[11px] font-light">
+                          Your company already holds or is reserving an exclusive commercial placement in <strong>{city.domain.toUpperCase()}.CITY</strong>. Each company is limited to one exclusive slot per Sector City.
+                        </p>
+                      </div>
+                      <button
+                        disabled={true}
+                        className="w-full py-3.5 bg-slate-800 text-slate-500 rounded-xl text-xs font-bold uppercase tracking-wider cursor-not-allowed border border-slate-700"
+                      >
+                        Placement Limit Reached for this City
+                      </button>
                     </div>
                   ) : (
                     <button
-                      disabled={isSubmitting || !canModify}
+                      disabled={isSubmitting || !canModify || !agreeToThreeDayTerm}
                       onClick={handleReserve}
                       className="w-full py-3.5 bg-royal hover:bg-royal-light text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-lg hover:shadow-royal/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                     >
                       {isSubmitting ? (
-                        "RECORDING INTENT..."
+                        "SUBMITTING APPLICATION..."
                       ) : (
                         <>
-                          RESERVE COMMERCIAL PROPERTY <ArrowRight className="w-4 h-4" />
+                          SUBMIT OFFICIAL APPLICATION <ArrowRight className="w-4 h-4" />
                         </>
                       )}
                     </button>
                   )}
                   <p className="text-[10px] text-slate-500 text-center font-light">
-                    No consumer checkout or payment is processed at this stage. Commercial intent is reviewed by sector governance.
+                    No immediate payment is processed. Your application will be reviewed by administration.
                   </p>
                 </div>
               </div>

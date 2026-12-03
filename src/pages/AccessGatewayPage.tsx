@@ -14,6 +14,9 @@ import {
 import {
   setActiveOrganizationContext,
   resolveAccessContext,
+  getUserMemberships,
+  isCompanyAccount,
+  isEcosystemAccount,
 } from "@/lib/services/accessContextService";
 
 interface AccessGatewayPageProps {
@@ -47,25 +50,25 @@ export function AccessGatewayPage({ onNavigate }: AccessGatewayPageProps) {
   };
 
   const handleCompanyStudioAccess = () => {
-    const access = resolveAccessContext();
-    if (access.isAuthenticated && access.contextType === "ECOSYSTEM_ORGANIZATION") {
-      navigateTo("/ecosystem/dashboard");
+    const currentAuth = getCurrentAuthSession();
+    // Only route directly to Studio if the user is already authenticated with a genuine company account
+    if (currentAuth?.uid && isCompanyAccount(currentAuth) && !isEcosystemAccount(currentAuth)) {
+      const memberships = getUserMemberships(currentAuth.uid);
+      const companyMem = memberships.find((m) => m.organizationType === "COMPANY") || memberships[0];
+      if (companyMem) {
+        setActiveOrganizationContext(currentAuth.uid, companyMem.companyId);
+      }
+      navigateTo("/studio");
       return;
     }
-    if (
-      access.isAuthenticated &&
-      (access.contextType === "COMPANY" ||
-        (access.activeOrganization?.organizationType === "COMPANY" && access.activeOrganization?.companyId))
-    ) {
-      navigateTo("/studio");
-    } else {
-      navigateTo("/login");
-    }
+
+    // Otherwise, always open Company Login
+    navigateTo("/login");
   };
 
   const handleOfficialOrganizationAccess = () => {
-    const access = resolveAccessContext();
-    if (access.isAuthenticated && access.contextType === "ECOSYSTEM_ORGANIZATION") {
+    const currentAuth = getCurrentAuthSession();
+    if (currentAuth?.uid && isEcosystemAccount(currentAuth)) {
       navigateTo("/ecosystem/dashboard");
     } else {
       navigateTo("/ecosystem/access");
@@ -308,10 +311,10 @@ export function AccessGatewayPage({ onNavigate }: AccessGatewayPageProps) {
               <span className="text-slate-300">·</span>
               <button
                 onClick={() => {
-                  const access = resolveAccessContext();
-                  if (access.contextType === "COMPANY" || access.activeOrganization?.companyId) {
+                  const auth = getCurrentAuthSession();
+                  if (isCompanyAccount(auth)) {
                     navigateTo("/studio");
-                  } else if (access.contextType === "ECOSYSTEM_ORGANIZATION") {
+                  } else if (isEcosystemAccount(auth)) {
                     navigateTo("/ecosystem/dashboard");
                   } else {
                     navigateTo("/workspace");

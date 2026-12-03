@@ -19,6 +19,8 @@ import {
   getCompaniesInCity,
 } from "@/lib/registry";
 import { listCompanies as listFirestoreCompanies } from "@/services/companyService";
+import { findAllCompaniesSync } from "@/lib/repositories/companyRepository";
+import { VERIFIED_PUBLIC_COMPANIES_BASELINE } from "@/lib/constants/verifiedPublicCompanies";
 import { SaveEntityButton } from "@/components/foundation/SaveEntityButton";
 import { CompanyDirectoryMapView } from "@/components/company/CompanyDirectoryMapView";
 import { SectorCityAdvisorCompactStrip } from "@/components/sector/SectorCityAdvisorDrawer";
@@ -139,25 +141,248 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
     ]
   );
 
-  const [liveCompanies, setLiveCompanies] = useState<CompanyProfile[]>([]);
-  const [isLoadingLive, setIsLoadingLive] = useState(true);
+  // Strict filter to exclude demo, test, and reserved setup accounts from the public directory
+  const isDemoOrReservedCompany = (c: any): boolean => {
+    if (!c) return true;
+    const raw = c.raw || {};
+    if (c.isDemo === true || raw.isDemo === true || c.demoCompany === true || raw.demoCompany === true) return true;
+    if (c.isTest === true || raw.isTest === true || c.testCompany === true || raw.testCompany === true) return true;
+    if (c.accountType === "DEMO" || raw.accountType === "DEMO" || c.accountType === "TEST" || raw.accountType === "TEST") return true;
+    if (c.isReserved === true || raw.isReserved === true || c.reservationStatus === "RESERVED" || raw.reservationStatus === "RESERVED") return true;
+    const id = String(c.id || raw.id || "").toLowerCase().trim();
+    const name = String(c.displayName || raw.displayName || c.name || raw.name || "").toLowerCase().trim();
+    const email = String(c.officialEmail || raw.officialEmail || c.email || raw.email || raw.setupEmail || "").toLowerCase().trim();
+    if (id.includes("demo") || id.startsWith("setup-comp-") || id.startsWith("setup-ecs-") || id.startsWith("ecs-argento-") || id.startsWith("test-") || id.startsWith("org-")) return true;
+    if (name.includes("demo") || name.startsWith("setup.comp") || name.startsWith("setup.ecs")) return true;
+    if (email.includes("demo") || email.includes("setup.comp") || email.includes("setup.ecs")) return true;
+    return false;
+  };
+
+  // Helper to normalize any company profile to full schema
+  const normalizeDirectoryCompany = (c: any, citiesList: any[] = []): CompanyProfile => {
+    const rawCityIds = Array.from(
+      new Set(
+        [
+          c.primarySectorCityId,
+          c.sectorCityId,
+          ...(Array.isArray(c.sectorCityIds) ? c.sectorCityIds : []),
+          ...(Array.isArray(c.cityIds) ? c.cityIds : []),
+          c.primaryRegistryNode,
+        ]
+          .filter((v) => typeof v === "string" && v.trim().length > 0)
+          .map((v) => String(v).trim().toLowerCase().replace(/\.city$/i, ""))
+          .filter((v) => v !== "marineworld" && v !== "marine")
+      )
+    );
+
+    const targetCityId = rawCityIds[0] || "";
+    const matchedCity = targetCityId
+      ? citiesList.find(
+          (sc) =>
+            sc.id.toLowerCase() === targetCityId ||
+            sc.slug.toLowerCase() === targetCityId ||
+            sc.domain.toLowerCase().replace(/\.city$/i, "") === targetCityId
+        )
+      : undefined;
+
+    const canonicalPrimaryCitySlug = matchedCity?.slug || targetCityId || c.primarySectorCityId || undefined;
+    const normalizedCitySlugs = rawCityIds.map((cid) => {
+      const m = citiesList.find(
+        (sc) =>
+          sc.id.toLowerCase() === cid ||
+          sc.slug.toLowerCase() === cid ||
+          sc.domain.toLowerCase().replace(/\.city$/i, "") === cid
+      );
+      return m ? m.slug : cid;
+    });
+
+    const resolvedCity =
+      c.headquartersCity ||
+      c.city ||
+      c.registeredHeadquarters?.city ||
+      c.physicalFacilities?.[0]?.city ||
+      "";
+    const resolvedCountry =
+      c.country ||
+      c.registeredHeadquarters?.country ||
+      c.physicalFacilities?.[0]?.country ||
+      "";
+    const resolvedLocation =
+      c.location ||
+      [resolvedCity, resolvedCountry].filter(Boolean).join(", ") ||
+      "Global Maritime Node";
+    const resolvedSectorCategory =
+      matchedCity?.category ||
+      c.primarySectorCategory ||
+      c.industry ||
+      "Marine & Maritime";
+    const isVer = String(c.verificationStatus || "").toLowerCase() === "verified";
+
+    const rawName = c.displayName || c.name || c.legalName || c.id || "";
+    const cleanedName =
+      String(rawName)
+        .replace(/\s*[-|·•]?\s*digital\s+marine\s+city\b/gi, "")
+        .replace(/\s{2,}/g, " ")
+        .trim() || String(rawName).trim();
+
+    return {
+      ...c,
+      name: cleanedName,
+      displayName: cleanedName,
+      logoUrl: c.logoUrl || c.logo || undefined,
+      logo: c.logo || c.logoUrl || undefined,
+      coverImage: c.coverImage || c.heroImageUrl || c.heroImage || undefined,
+      primarySectorCityId: canonicalPrimaryCitySlug || c.primarySectorCityId,
+      sectorCityIds: normalizedCitySlugs.length > 0 ? normalizedCitySlugs : c.sectorCityIds,
+      cityIds: normalizedCitySlugs.length > 0 ? normalizedCitySlugs : c.cityIds,
+      city: resolvedCity,
+      headquartersCity: resolvedCity,
+      country: resolvedCountry,
+      location: resolvedLocation,
+      industry: matchedCity?.category || c.industry || resolvedSectorCategory,
+      primarySectorCategory: resolvedSectorCategory,
+      verificationStatus: isVer ? "verified" : (c.verificationStatus || "verified"),
+    } as unknown as CompanyProfile;
+  };
+
+  // Instant zero-delay synchronous state hydration:
+  // 1. window.__MW_PRELOADED_COMPANIES__ (injected into static HTML)
+  // 2. localStorage "mw_directory_companies_cache" (from previous visits)
+  // 3. In-memory runtime cache
+  // 4. Baseline verified public companies constant
+  const [liveCompanies, setLiveCompanies] = useState<CompanyProfile[]>(() => {
+    const citiesList = config?.explorer?.cities || [];
+
+    // 1. Check window.__MW_PRELOADED_COMPANIES__
+    if (
+      typeof window !== "undefined" &&
+      Array.isArray((window as any).__MW_PRELOADED_COMPANIES__) &&
+      (window as any).__MW_PRELOADED_COMPANIES__.length > 0
+    ) {
+      return (window as any).__MW_PRELOADED_COMPANIES__
+        .filter((c: any) => !isDemoOrReservedCompany(c))
+        .map((c: any) => normalizeDirectoryCompany(c, citiesList));
+    }
+
+    // 2. Check localStorage cache
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        const cached = window.localStorage.getItem("mw_directory_companies_cache");
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const filtered = parsed.filter((c: any) => !isDemoOrReservedCompany(c));
+            if (filtered.length > 0) {
+              return filtered.map((c: any) => normalizeDirectoryCompany(c, citiesList));
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 3. Check runtime repository cache
+    try {
+      const syncList = findAllCompaniesSync();
+      if (Array.isArray(syncList) && syncList.length > 0) {
+        const filtered = syncList.filter((c: any) => !isDemoOrReservedCompany(c));
+        if (filtered.length > 0) {
+          return filtered.map((c: any) => normalizeDirectoryCompany(c, citiesList));
+        }
+      }
+    } catch {}
+
+    // 4. Fallback to instant baseline
+    return VERIFIED_PUBLIC_COMPANIES_BASELINE
+      .filter((c: any) => !isDemoOrReservedCompany(c))
+      .map((c: any) => normalizeDirectoryCompany(c, citiesList));
+  });
+
+  const [isLoadingLive, setIsLoadingLive] = useState(() => liveCompanies.length === 0);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
 
-  // Asynchronously load companies from Firestore
+  // Helper to resolve a company's authoritative Sector Cities (e.g. WATERCRAFT.CITY)
+  const resolveCompanySectorCities = (c: any): { slug: string; domain: string; category?: string }[] => {
+    const citiesList = allCities || config?.explorer?.cities || [];
+    const rawCandidates = [
+      c?.primarySectorCityId,
+      c?.sectorCityId,
+      ...(Array.isArray(c?.sectorCityIds) ? c.sectorCityIds : []),
+      ...(Array.isArray(c?.cityIds) ? c.cityIds : []),
+      c?.primaryRegistryNode,
+      c?.sectorCity,
+    ];
+
+    const seen = new Set<string>();
+    const resolved: { slug: string; domain: string; category?: string }[] = [];
+
+    for (const raw of rawCandidates) {
+      if (!raw || typeof raw !== "string") continue;
+      const clean = raw.trim().toLowerCase().replace(/\.city$/i, "");
+      if (!clean || clean === "marineworld" || clean === "marine" || seen.has(clean)) continue;
+
+      const matched = citiesList.find(
+        (sc) =>
+          sc.id.toLowerCase() === clean ||
+          sc.slug.toLowerCase() === clean ||
+          sc.domain.toLowerCase() === clean ||
+          sc.domain.toLowerCase() === `${clean}.city`
+      );
+
+      if (matched) {
+        const canonicalSlug = matched.slug.toLowerCase();
+        if (!seen.has(canonicalSlug)) {
+          seen.add(canonicalSlug);
+          seen.add(clean);
+          resolved.push({
+            slug: matched.slug,
+            domain: matched.domain.toUpperCase(),
+            category: matched.category,
+          });
+        }
+      } else {
+        seen.add(clean);
+        resolved.push({
+          slug: clean,
+          domain: `${clean.toUpperCase()}.CITY`,
+        });
+      }
+    }
+
+    return resolved;
+  };
+
+  // Asynchronously load companies from Firestore (SWR silent background refresh)
   useEffect(() => {
     let isMounted = true;
     async function loadCompanies() {
-      setIsLoadingLive(true);
+      if (liveCompanies.length === 0) {
+        setIsLoadingLive(true);
+      }
       setDirectoryError(null);
       try {
         const fetched = await listFirestoreCompanies();
         if (isMounted) {
-          setLiveCompanies((fetched || []) as unknown as CompanyProfile[]);
+          const citiesList = config?.explorer?.cities || [];
+          const publicOnly = (fetched || [])
+            .filter((c: any) => !isDemoOrReservedCompany(c))
+            .map((c: any) => normalizeDirectoryCompany(c, citiesList));
+
+          if (publicOnly.length > 0) {
+            setLiveCompanies(publicOnly);
+            if (typeof window !== "undefined") {
+              (window as any).__MW_PRELOADED_COMPANIES__ = publicOnly;
+              try {
+                window.localStorage.setItem("mw_directory_companies_cache", JSON.stringify(publicOnly));
+              } catch {}
+            }
+          }
         }
       } catch (err: any) {
         if (isMounted) {
           console.warn("[CompaniesDirectoryPage] Firestore listCompanies error:", err);
-          setDirectoryError(err?.message || "Failed to load live companies.");
+          if (liveCompanies.length === 0) {
+            setDirectoryError(err?.message || "Failed to load live companies.");
+          }
         }
       } finally {
         if (isMounted) setIsLoadingLive(false);
@@ -167,7 +392,7 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [config]);
 
   const paginatedResult = useMemo(
     () => getCompaniesPaginated(config, queryCriteria, liveCompanies),
@@ -269,7 +494,7 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <a
                     href="/cities"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 text-xs font-semibold text-graphite transition shadow-2xs"
@@ -297,7 +522,7 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
             </Reveal>
 
             {/* QUICK DOMAIN NAVIGATION BAR */}
-            <div className="mt-8 pt-6 border-t border-line flex items-center gap-2 overflow-x-auto pb-2 scrollbar-thin">
+            <div className="mt-8 pt-6 border-t border-line flex items-center gap-2 overflow-x-auto no-scrollbar pb-2">
               <span className="text-[11px] font-mono uppercase font-bold text-mute shrink-0 mr-1">
                 Domain:
               </span>
@@ -537,14 +762,24 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                         Faceted Filters
                       </h3>
                     </div>
-                    {activeFiltersCount > 0 && (
+                    <div className="flex items-center gap-2">
+                      {activeFiltersCount > 0 && (
+                        <button
+                          onClick={clearAllFilters}
+                          className="text-[11px] font-semibold text-royal hover:underline"
+                        >
+                          Reset ({activeFiltersCount})
+                        </button>
+                      )}
                       <button
-                        onClick={clearAllFilters}
-                        className="text-[11px] font-semibold text-royal hover:underline"
+                        type="button"
+                        onClick={() => setSidebarOpen(false)}
+                        aria-label="Close filters"
+                        className="lg:hidden p-1 rounded-lg text-stone hover:text-graphite hover:bg-slate-100 transition cursor-pointer"
                       >
-                        Reset ({activeFiltersCount})
+                        <X className="w-4 h-4" />
                       </button>
-                    )}
+                    </div>
                   </div>
 
                   {/* 1. SECTOR CITY FACET */}
@@ -766,6 +1001,17 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                       </div>
                     )}
                   </div>
+
+                  {/* Mobile Apply Button */}
+                  <div className="pt-2 lg:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setSidebarOpen(false)}
+                      className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs uppercase tracking-wider transition hover:bg-slate-800"
+                    >
+                      Apply Filters ({activeFiltersCount})
+                    </button>
+                  </div>
                 </div>
               </aside>
 
@@ -843,10 +1089,16 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                               {/* Company details */}
                               <td className="py-3.5 px-4">
                                 <div className="flex items-center gap-3">
-                                  <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center font-bold text-royal text-xs shrink-0 overflow-hidden uppercase">
-                                    {comp.logoUrl || comp.coverImage ? (
+                                  <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center font-bold text-royal text-xs shrink-0 overflow-hidden uppercase">
+                                    {comp.logoUrl || (comp as any).logo ? (
                                       <img
-                                        src={comp.logoUrl || comp.coverImage}
+                                        src={comp.logoUrl || (comp as any).logo}
+                                        alt={comp.displayName || comp.name}
+                                        className="w-full h-full object-contain p-0.5"
+                                      />
+                                    ) : comp.coverImage ? (
+                                      <img
+                                        src={comp.coverImage}
                                         alt={comp.displayName || comp.name}
                                         className="w-full h-full object-cover"
                                       />
@@ -870,16 +1122,39 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
 
                               {/* Sector City */}
                               <td className="py-3.5 px-4">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-mono text-royal text-[11px] font-semibold uppercase">
-                                    {comp.primarySectorCategory || comp.industry}
-                                  </span>
-                                  {isCompanyAnchor(comp) && (
-                                    <span className="bg-slate-100 border border-slate-300 text-slate-800 px-1.5 py-0.5 rounded-full text-[9px] font-bold">
-                                      Anchor
-                                    </span>
-                                  )}
-                                </div>
+                                {(() => {
+                                  const companyCities = resolveCompanySectorCities(comp);
+                                  const primarySc = companyCities[0];
+                                  return (
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      {primarySc ? (
+                                        <a
+                                          href={`/cities/${primarySc.slug}`}
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-royal/10 border border-royal/20 font-mono text-royal hover:bg-royal hover:text-white text-[10.5px] font-bold uppercase transition"
+                                        >
+                                          {primarySc.domain}
+                                        </a>
+                                      ) : (
+                                        <span className="font-mono text-royal text-[11px] font-semibold uppercase">
+                                          {comp.primarySectorCategory || comp.industry}
+                                        </span>
+                                      )}
+                                      {companyCities.length > 1 && (
+                                        <span
+                                          title={companyCities.slice(1).map((c) => c.domain).join(", ")}
+                                          className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px] font-bold"
+                                        >
+                                          +{companyCities.length - 1}
+                                        </span>
+                                      )}
+                                      {isCompanyAnchor(comp) && (
+                                        <span className="bg-slate-100 border border-slate-300 text-slate-800 px-1.5 py-0.5 rounded-full text-[9px] font-bold">
+                                          Anchor
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               {/* Location */}
@@ -887,14 +1162,14 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                                 <div className="flex items-center gap-1.5">
                                   <MapPin className="w-3.5 h-3.5 text-mute shrink-0" />
                                   <span className="truncate max-w-[160px]">
-                                    {comp.location || `${comp.city}, ${comp.country}`}
+                                    {comp.location || [comp.headquartersCity || comp.city, comp.country].filter(Boolean).join(", ") || "Global"}
                                   </span>
                                 </div>
                               </td>
 
                               {/* Verification */}
                               <td className="py-3.5 px-4">
-                                {comp.verificationStatus === "verified" ? (
+                                {String(comp.verificationStatus || "").toLowerCase() === "verified" ? (
                                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-royal bg-royal/10 border border-royal/20 px-2 py-0.5 rounded-full">
                                     <CheckCircle2 className="w-3 h-3 text-royal" />
                                     VERIFIED
@@ -955,10 +1230,16 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                             <div>
                               {/* Top Header */}
                               <div className="flex items-start justify-between gap-3">
-                                <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0 font-bold text-royal text-sm uppercase">
-                                  {comp.coverImage || comp.logoUrl ? (
+                                <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shrink-0 font-bold text-royal text-sm uppercase">
+                                  {comp.logoUrl || (comp as any).logo ? (
                                     <img
-                                      src={comp.coverImage || comp.logoUrl}
+                                      src={comp.logoUrl || (comp as any).logo}
+                                      alt={comp.displayName || comp.name}
+                                      className="w-full h-full object-contain p-1 rounded-lg"
+                                    />
+                                  ) : comp.coverImage ? (
+                                    <img
+                                      src={comp.coverImage}
                                       alt={comp.displayName || comp.name}
                                       className="w-full h-full object-cover rounded-lg"
                                     />
@@ -984,7 +1265,7 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                                         <CheckCircle2 className="w-3 h-3 text-royal" />
                                         <span>INSTITUTION</span>
                                       </div>
-                                    ) : comp.verificationStatus === "verified" ? (
+                                    ) : String(comp.verificationStatus || "").toLowerCase() === "verified" ? (
                                       <div className="flex items-center gap-1.5 bg-royal/10 border border-royal/20 text-royal px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide">
                                         <CheckCircle2 className="w-3 h-3 text-royal" />
                                         <span>VERIFIED</span>
@@ -1003,15 +1284,43 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                                 </div>
                               </div>
 
-                              {/* Name & Industry */}
+                              {/* Name & Sector City */}
                               <h3 className="mt-4 text-base font-bold text-graphite group-hover:text-royal transition-colors">
                                 <a href={`/companies/${comp.slug || comp.id}`}>
                                   {comp.displayName || comp.name}
                                 </a>
                               </h3>
-                              <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-royal mt-0.5">
-                                {comp.primarySectorCategory || comp.industry}
-                              </p>
+                              {(() => {
+                                const companyCities = resolveCompanySectorCities(comp);
+                                if (companyCities.length > 0) {
+                                  return (
+                                    <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                      {companyCities.slice(0, 2).map((sc) => (
+                                        <a
+                                          key={sc.slug}
+                                          href={`/cities/${sc.slug}`}
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-royal/10 border border-royal/20 font-mono text-[10.5px] font-bold uppercase tracking-wider text-royal hover:bg-royal hover:text-white transition"
+                                        >
+                                          {sc.domain}
+                                        </a>
+                                      ))}
+                                      {companyCities.length > 2 && (
+                                        <span
+                                          title={companyCities.slice(2).map((c) => c.domain).join(", ")}
+                                          className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono text-[10px] font-bold text-slate-600"
+                                        >
+                                          +{companyCities.length - 2}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-royal mt-0.5">
+                                    {comp.primarySectorCategory || comp.industry}
+                                  </p>
+                                );
+                              })()}
 
                               <p className="mt-3 text-xs leading-relaxed text-stone line-clamp-3">
                                 {comp.shortDescription || comp.description}
@@ -1021,7 +1330,7 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                               <div className="mt-4 flex items-center gap-1.5 text-[11px] text-mute border-t border-line pt-3">
                                 <MapPin className="w-3.5 h-3.5 text-mute shrink-0" />
                                 <span className="truncate">
-                                  {comp.location || `${comp.city}, ${comp.country}`}
+                                  {comp.location || [comp.headquartersCity || comp.city, comp.country].filter(Boolean).join(", ") || "Global"}
                                 </span>
                               </div>
                             </div>

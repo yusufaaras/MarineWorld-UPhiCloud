@@ -16,7 +16,16 @@ import {
   getCurrentAuthSession,
   formatAuthErrorMessage,
 } from "@/lib/services/securityService";
-import { setPersonalVisitorMode } from "@/lib/services/accessContextService";
+import { setPersonalVisitorMode, setActiveOrganizationContext, isEcosystemAccount } from "@/lib/services/accessContextService";
+import { findCompanyByEmailOrName } from "@/lib/repositories/companyRepository";
+import {
+  signInToOrganizationHubAsync,
+  getEcosystemOrganizationById,
+  getEcosystemOrganizationByIdAsync,
+  isInstitutionalOrganization,
+  switchOrganizationContext,
+  saveEcosystemSessionToken,
+} from "@/lib/services/ecosystemOrganizationService";
 
 interface PersonalLoginPageProps {
   onNavigate?: (path: string) => void;
@@ -62,8 +71,100 @@ export function PersonalLoginPage({
 
     setIsLoading(true);
     try {
-      // Authenticate personal user
+      // 1. Check if this email belongs to an Ecosystem Organization Hub directly
+      const ecoHubRes = await signInToOrganizationHubAsync({
+        officialEmail: trimmedEmail,
+        passwordOrCode: password,
+      });
+      if (ecoHubRes.success && ecoHubRes.organization) {
+        setSuccessMessage(`Welcome to ${ecoHubRes.organization.name}!`);
+        setTimeout(() => {
+          navigateTo(`/ecosystem/dashboard?orgId=${encodeURIComponent(ecoHubRes.organization!.id)}`);
+        }, 300);
+        return;
+      }
+
+      // 2. Authenticate user via Firebase / credentials
       const auth = await signInWithEmail(trimmedEmail, password);
+
+      // 3. Check if this user/email is registered as an Ecosystem Organization or Company
+      const comp = await findCompanyByEmailOrName(trimmedEmail);
+      let matchedEcoOrg =
+        getEcosystemOrganizationById(trimmedEmail) ||
+        (await getEcosystemOrganizationByIdAsync(trimmedEmail).catch(() => null));
+
+      if (!matchedEcoOrg && comp) {
+        const compCandidateId =
+          (comp as any).ecosystemOrganizationId || comp.slug || comp.id;
+        matchedEcoOrg =
+          getEcosystemOrganizationById(compCandidateId) ||
+          (await getEcosystemOrganizationByIdAsync(compCandidateId).catch(() => null));
+      }
+
+      const isCompEcosystemShadow = Boolean(
+        comp && (
+          (comp as any).accountType === "ecosystem" ||
+          (comp as any).role === "ECOSYSTEM" ||
+          Boolean((comp as any).isOfficialOrganization) ||
+          Boolean((comp as any).isEcosystemHub) ||
+          ["OZEL_EKOSISTEM", "DEVLET_LIMAN", "ODA_FEDERASYON", "AKADEMI_ARASTIRMA"].includes(
+            String((comp as any).category || "").toUpperCase()
+          ) ||
+          ["ASSOCIATION", "CHAMBER", "FEDERATION", "PUBLIC_ORGANIZATION", "INSTITUTION", "CLUSTER"].includes(
+            String(comp.organizationType || "").toUpperCase()
+          ) ||
+          String(comp.name || "").toUpperCase().includes("DIGITAL MARINE CITY") ||
+          String(comp.name || "").toUpperCase().includes("ECOSYSTEM") ||
+          String(comp.slug || "").includes("digital-marine-city") ||
+          String(comp.slug || "").includes("-ecosystem") ||
+          String(comp.id || "").startsWith("org-")
+        )
+      );
+
+      // Strict distinction: If user is an ecosystem account, route to Ecosystem Hub (/ecosystem/dashboard).
+      // Only route to Company Studio (/studio) if the entity is strictly a commercial company.
+      const isEcoEntity = Boolean(
+        isEcosystemAccount(auth) ||
+        auth.uid.startsWith("usr-eco-") ||
+        matchedEcoOrg ||
+        isCompEcosystemShadow
+      );
+
+      if (isEcoEntity) {
+        const targetEcoId =
+          matchedEcoOrg?.id ||
+          matchedEcoOrg?.slug ||
+          (comp?.slug === "sirena-ecosystem" || comp?.id === "comp-sirena-ecosystem"
+            ? "sirena-global-ecosystem"
+            : (comp as any)?.ecosystemOrganizationId || comp?.slug || comp?.id || "sirena-global-ecosystem");
+        const targetEco =
+          matchedEcoOrg ||
+          getEcosystemOrganizationById(targetEcoId) ||
+          (await getEcosystemOrganizationByIdAsync(targetEcoId).catch(() => null));
+        if (targetEco) {
+          saveEcosystemSessionToken(targetEco, auth.uid, auth.email || trimmedEmail);
+        }
+        switchOrganizationContext(targetEcoId);
+        if (auth.uid) {
+          setActiveOrganizationContext(auth.uid, targetEcoId);
+        }
+        setSuccessMessage(`Welcome to ${targetEco?.name || comp?.displayName || "Ecosystem Hub"}!`);
+        setTimeout(() => {
+          navigateTo(`/ecosystem/dashboard?orgId=${encodeURIComponent(targetEcoId)}`);
+        }, 300);
+        return;
+      }
+
+      if (comp) {
+        if (auth.uid) {
+          setActiveOrganizationContext(auth.uid, comp.id);
+        }
+        setSuccessMessage(`Welcome to ${comp.displayName || "Company Studio"}!`);
+        setTimeout(() => {
+          navigateTo("/studio");
+        }, 300);
+        return;
+      }
 
       // Ensure personal visitor mode without company attachment
       if (auth.uid) {

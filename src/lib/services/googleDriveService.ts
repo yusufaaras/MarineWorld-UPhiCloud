@@ -112,15 +112,47 @@ export async function loadGoogleScripts(): Promise<void> {
 }
 
 /**
+ * Clears cached Google OAuth access token
+ */
+export function clearGoogleDriveToken(): void {
+  accessToken = null;
+  if (typeof window !== "undefined") {
+    sessionStorage.removeItem("mw_gdrive_token");
+    sessionStorage.removeItem("mw_gdrive_token_expires_at");
+  }
+}
+
+/**
+ * Checks if current Google Drive access token exists and has not expired
+ */
+export function isGoogleDriveTokenValid(): boolean {
+  if (typeof window === "undefined") return false;
+  const token = accessToken || sessionStorage.getItem("mw_gdrive_token");
+  if (!token) return false;
+  const expiresAt = sessionStorage.getItem("mw_gdrive_token_expires_at");
+  if (expiresAt) {
+    const expiryTime = Number(expiresAt);
+    if (!isNaN(expiryTime) && Date.now() >= expiryTime) {
+      clearGoogleDriveToken();
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Requests OAuth2 Access Token for Google Drive using Google Identity Services
  */
-export async function requestGoogleAccessToken(): Promise<string> {
-  if (typeof window !== "undefined" && !accessToken) {
-    accessToken = sessionStorage.getItem("mw_gdrive_token");
+export async function requestGoogleAccessToken(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && isGoogleDriveTokenValid()) {
+    accessToken = sessionStorage.getItem("mw_gdrive_token") || accessToken;
+    if (accessToken) {
+      return accessToken;
+    }
   }
 
-  if (accessToken) {
-    return accessToken;
+  if (forceRefresh) {
+    clearGoogleDriveToken();
   }
 
   await loadGoogleScripts();
@@ -133,18 +165,22 @@ export async function requestGoogleAccessToken(): Promise<string> {
         callback: (tokenResponse: any) => {
           if (tokenResponse.error !== undefined) {
             console.error("[GoogleDriveService] OAuth error:", tokenResponse);
-            reject(new Error(tokenResponse.error));
+            reject(new Error(tokenResponse.error_description || tokenResponse.error || "Google authentication failed"));
             return;
           }
           accessToken = tokenResponse.access_token;
-          if (typeof window !== "undefined") {
+          if (typeof window !== "undefined" && tokenResponse.access_token) {
             sessionStorage.setItem("mw_gdrive_token", tokenResponse.access_token);
+            // Default Google OAuth token lifespan is 3599 seconds (~1 hour). Buffer 60s.
+            const expiresInSeconds = tokenResponse.expires_in ? Number(tokenResponse.expires_in) : 3540;
+            const expiresAt = Date.now() + expiresInSeconds * 1000;
+            sessionStorage.setItem("mw_gdrive_token_expires_at", String(expiresAt));
           }
           resolve(tokenResponse.access_token);
         },
       });
 
-      tokenClient.requestAccessToken({ prompt: "" });
+      tokenClient.requestAccessToken({ prompt: forceRefresh ? "select_account" : "" });
     } catch (err) {
       console.error("[GoogleDriveService] Error initializing token client:", err);
       reject(err);
@@ -263,9 +299,10 @@ export async function openGoogleDrivePicker(options?: {
  */
 export async function listGoogleDriveFiles(
   folderId: string = "root",
-  searchQuery?: string
+  searchQuery?: string,
+  retryCount: number = 0
 ): Promise<GoogleDriveSelectedFile[]> {
-  const token = accessToken || (await requestGoogleAccessToken());
+  const token = (isGoogleDriveTokenValid() && (accessToken || sessionStorage.getItem("mw_gdrive_token"))) || (await requestGoogleAccessToken());
   let query = `'${folderId}' in parents and trashed = false`;
   if (searchQuery && searchQuery.trim()) {
     query += ` and name contains '${searchQuery.trim().replace(/'/g, "\\'")}'`;
@@ -280,6 +317,26 @@ export async function listGoogleDriveFiles(
       Authorization: `Bearer ${token}`,
     },
   });
+
+  if (res.status === 401) {
+    console.warn("[GoogleDriveService] Access token expired or invalid (401). Clearing token.");
+    clearGoogleDriveToken();
+
+    // If this is the first failure, attempt automatic re-authorization once
+    if (retryCount === 0) {
+      console.log("[GoogleDriveService] Attempting to refresh Google Drive token...");
+      try {
+        await requestGoogleAccessToken(true);
+        return listGoogleDriveFiles(folderId, searchQuery, 1);
+      } catch (authErr) {
+        console.error("[GoogleDriveService] Re-authorization attempt failed:", authErr);
+      }
+    }
+
+    throw new Error(
+      "AUTH_401: Google Drive oturum süresi doldu veya yetkilendirme geçersiz. Lütfen 'Google Hesabını Yeniden Bağla' butonuna tıklayarak izin verin."
+    );
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -308,20 +365,38 @@ export async function fetchGoogleDriveFileContent(
   mimeType?: string
 ): Promise<string> {
   try {
-    const token = accessToken || (await requestGoogleAccessToken());
+    let token = (isGoogleDriveTokenValid() && (accessToken || sessionStorage.getItem("mw_gdrive_token"))) || (await requestGoogleAccessToken());
     let url = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
 
-    if (mimeType === "application/vnd.google-apps.document") {
+    if (mimeType?.toLowerCase().includes("pdf") || mimeType === "application/pdf") {
+      // PDF documents are binary; text/multimodal extraction is handled via base64
+      return "";
+    } else if (mimeType === "application/vnd.google-apps.document") {
       url = `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=text/plain`;
     } else if (mimeType === "application/vnd.google-apps.spreadsheet") {
       url = `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=text/csv`;
     }
 
-    const response = await fetch(url, {
+    let response = await fetch(url, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
     });
+
+    if (response.status === 401) {
+      console.warn("[GoogleDriveService] fetchGoogleDriveFileContent 401 Unauthorized. Clearing token.");
+      clearGoogleDriveToken();
+      try {
+        token = await requestGoogleAccessToken(true);
+        response = await fetch(url, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      } catch (err) {
+        console.error("[GoogleDriveService] Re-auth on fetch failed:", err);
+      }
+    }
 
     if (!response.ok) {
       console.warn(`[GoogleDriveService] Could not fetch file body: ${response.statusText}`);
@@ -340,7 +415,7 @@ export async function fetchGoogleDriveFileContent(
  */
 export async function fetchGoogleDriveFileBase64(fileId: string): Promise<string | null> {
   try {
-    const token = accessToken || (typeof window !== "undefined" ? sessionStorage.getItem("mw_gdrive_token") : null);
+    let token = isGoogleDriveTokenValid() ? (accessToken || sessionStorage.getItem("mw_gdrive_token")) : null;
 
     const headers: Record<string, string> = {};
     let url = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
@@ -352,6 +427,18 @@ export async function fetchGoogleDriveFileBase64(fileId: string): Promise<string
     }
 
     let response = await fetch(url, { headers });
+
+    if (response.status === 401) {
+      console.warn("[GoogleDriveService] fetchGoogleDriveFileBase64 401. Clearing token.");
+      clearGoogleDriveToken();
+      try {
+        token = await requestGoogleAccessToken(true);
+        headers["Authorization"] = `Bearer ${token}`;
+        response = await fetch(url, { headers });
+      } catch (err) {
+        console.error("[GoogleDriveService] Re-auth failed during base64 fetch:", err);
+      }
+    }
 
     if (!response.ok) {
       // Fallback to direct public download link

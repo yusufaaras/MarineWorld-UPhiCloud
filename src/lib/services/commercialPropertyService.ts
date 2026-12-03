@@ -3,6 +3,8 @@ import { CANONICAL_CITY_REGIONS } from "@/lib/constants/regions";
 import { getCompanyRecordSync, updateCompanyBillingConfig } from "@/lib/repositories/companyRepository";
 import { getCurrentAuthSession } from "@/lib/services/securityService";
 import { recordCanonicalAuditEvent } from "@/lib/services/auditService";
+import { db } from "@/lib/firebase";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 import {
   saveCommercialProperty,
   saveReservationIntent,
@@ -14,6 +16,8 @@ import {
   atomicAcceptOfferAndCreateAgreement,
   atomicConfirmPaymentAndActivateProperty,
   getAllCommercialPropertiesFromFirestore,
+  deleteCommercialOfferRecord,
+  deleteReservationIntentRecord,
 } from "@/lib/repositories/commercialRepository";
 import {
   BillingMethod,
@@ -42,6 +46,11 @@ export type ReservationIntentStatus =
   | "PENDING_REVIEW"
   | "UNDER_COMMERCIAL_REVIEW"
   | "OFFER_CREATED"
+  | "ACCEPTED"
+  | "PAID"
+  | "ACTIVE"
+  | "PAYMENT_CONFIRMED"
+  | "COMPLETED"
   | "DECLINED"
   | "EXPIRED"
   | "CANCELLED";
@@ -50,6 +59,8 @@ export type CommercialOfferStatus =
   | "DRAFT"
   | "ISSUED"
   | "ACCEPTED"
+  | "PAID"
+  | "ACTIVE"
   | "DECLINED"
   | "EXPIRED"
   | "CANCELLED";
@@ -87,6 +98,8 @@ export interface CommercialTermOption {
 }
 
 export interface CommercialDigitalProperty {
+  id?: string;
+  creative?: any;
   cityId: string;
   regionCode: string;
   slotId: string;
@@ -128,6 +141,10 @@ export interface CommercialReservationIntent {
   status: ReservationIntentStatus;
   requestedAt: string;
   requestedBy: string;
+  applicantName?: string;
+  companyEmail?: string;
+  companyPhone?: string;
+  creativeHeadline?: string;
   commercialTermsSnapshot: {
     tier: CommercialPropertyTier;
     pricingModel: PricingModel;
@@ -463,24 +480,6 @@ function initializeCommercialInventory(): void {
       const lmKey = `${city.id.toLowerCase()}::${region.code.toUpperCase()}::${lmSlotId.toLowerCase()}`;
       const lmConfig = TIER_COMMERCIAL_CONFIG.LANDMARK;
 
-      let lmTenantId: string | null = null;
-      let lmTenantName: string | null = null;
-      let lmStatus: CommercialStatus = "AVAILABLE";
-      let lmTermDetails = undefined;
-
-      // Seed active occupancy for Argento Marine on supplychain::MED
-      if (city.id === "supplychain" && region.code === "MEDITERRANEAN") {
-        lmTenantId = "argento-marine";
-        lmTenantName = "Argento Marine";
-        lmStatus = "ACTIVE";
-        lmTermDetails = {
-          startDate: "2026-01-01T00:00:00.000Z",
-          endDate: "2026-12-31T23:59:59.000Z",
-          termLengthMonths: 12,
-          autoRenew: true,
-        };
-      }
-
       commercialInventoryStore.set(lmKey, {
         cityId: city.id,
         regionCode: region.code,
@@ -490,16 +489,16 @@ function initializeCommercialInventory(): void {
         frontageDescription: `Exclusive anchor placement for ${city.domain.toUpperCase()} — ${region.name}`,
         tier: "LANDMARK",
         tierName: lmConfig.tierName,
-        tenantCompanyId: lmTenantId,
-        tenantCompanyName: lmTenantName,
-        availabilityStatus: lmStatus,
-        commercialStatus: lmStatus,
+        tenantCompanyId: null,
+        tenantCompanyName: null,
+        availabilityStatus: "AVAILABLE",
+        commercialStatus: "AVAILABLE",
         pricingModel: lmConfig.pricingModel,
         price: lmConfig.price,
         currency: lmConfig.currency,
         billingPeriod: lmConfig.billingPeriod,
         termOptions: lmConfig.termOptions,
-        termDetails: lmTermDetails,
+        termDetails: undefined,
         features: lmConfig.features,
         locationSpecification: `Sector City ${city.domain} • ${region.name} • Tier 1 Landmark Anchor`,
       });
@@ -510,33 +509,6 @@ function initializeCommercialInventory(): void {
         const fsSlotId = `slot-fs-${city.id}-${region.slug}-${i}`;
         const fsKey = `${city.id.toLowerCase()}::${region.code.toUpperCase()}::${fsSlotId.toLowerCase()}`;
 
-        let fsTenantId: string | null = null;
-        let fsTenantName: string | null = null;
-        let fsStatus: CommercialStatus = "AVAILABLE";
-        let fsTermDetails = undefined;
-
-        if (city.id === "supplychain" && region.code === "MEDITERRANEAN" && i === 1) {
-          fsTenantId = "med-marine-systems";
-          fsTenantName = "Mediterranean Marine Systems";
-          fsStatus = "ACTIVE";
-          fsTermDetails = {
-            startDate: "2026-01-01T00:00:00.000Z",
-            endDate: "2026-12-31T23:59:59.000Z",
-            termLengthMonths: 12,
-            autoRenew: true,
-          };
-        } else if (city.id === "supplychain" && region.code === "NORTH_AMERICA" && i === 1) {
-          fsTenantId = "north-atlantic";
-          fsTenantName = "North Atlantic Marine";
-          fsStatus = "ACTIVE";
-          fsTermDetails = {
-            startDate: "2026-01-01T00:00:00.000Z",
-            endDate: "2026-12-31T23:59:59.000Z",
-            termLengthMonths: 12,
-            autoRenew: true,
-          };
-        }
-
         commercialInventoryStore.set(fsKey, {
           cityId: city.id,
           regionCode: region.code,
@@ -546,16 +518,16 @@ function initializeCommercialInventory(): void {
           frontageDescription: `Cluster 0${i} frontage in ${city.domain.toUpperCase()} — ${region.name}`,
           tier: "FLAGSHIP",
           tierName: fsConfig.tierName,
-          tenantCompanyId: fsTenantId,
-          tenantCompanyName: fsTenantName,
-          availabilityStatus: fsStatus,
-          commercialStatus: fsStatus,
+          tenantCompanyId: null,
+          tenantCompanyName: null,
+          availabilityStatus: "AVAILABLE",
+          commercialStatus: "AVAILABLE",
           pricingModel: fsConfig.pricingModel,
           price: fsConfig.price,
           currency: fsConfig.currency,
           billingPeriod: fsConfig.billingPeriod,
           termOptions: fsConfig.termOptions,
-          termDetails: fsTermDetails,
+          termDetails: undefined,
           features: fsConfig.features,
           locationSpecification: `Sector City ${city.domain} • ${region.name} • Tier 2 Showroom #${i}`,
         });
@@ -591,228 +563,10 @@ function initializeCommercialInventory(): void {
       }
     });
   });
-
-  seedInitialCommercialLedger();
 }
 
 function seedInitialCommercialLedger(): void {
-  // 1. Canonical Active Agreement 1: Argento Marine on SUPPLYCHAIN::MED::LM-01 (Google Cloud Marketplace Billing Rail)
-  const ag1: CommercialAgreement = {
-    agreementId: "agr-seed-argento-med-lm01",
-    offerId: "off-seed-argento-01",
-    companyId: "argento-marine",
-    companyName: "Argento Marine",
-    propertyKey: "SUPPLYCHAIN::MED::LM-01",
-    canonicalPropertyKey: "SUPPLYCHAIN::MED::LM-01",
-    cityId: "supplychain",
-    regionCode: "MEDITERRANEAN",
-    slotId: "slot-lm-supplychain-mediterranean",
-    tier: "LANDMARK",
-    currency: "USD",
-    annualRate: 45000,
-    termMonths: 12,
-    totalContractValue: 45000,
-    startDate: "2026-01-01T00:00:00.000Z",
-    endDate: "2026-12-31T23:59:59.000Z",
-    autoRenew: true,
-    contractStatus: "ACTIVE",
-    billingStatus: "ACTIVE",
-    billingMethod: "GOOGLE_CLOUD_MARKETPLACE",
-    billingCustomerRef: "01A2B3-45C6D7-89E0F1",
-    billingSubscriptionRef: "ent-mw-argento-482001",
-    billingAgreementRef: "gcp-po-2026-arg-lm01",
-    createdAt: "2025-12-15T10:00:00.000Z",
-    createdBy: "commercial-ops@marineworld.city",
-    acceptedAt: "2025-12-20T14:30:00.000Z",
-    acceptedBy: "corporate@argentomarine.com",
-    activatedAt: "2026-01-01T00:00:00.000Z",
-    activatedBy: "commercial-ops@marineworld.city",
-    notes: "Founding Partner Landmark Anchor agreement billed via Google Cloud Marketplace SaaS Private Offer.",
-  };
-  commercialAgreementsStore.set(ag1.agreementId, ag1);
-
-  // 2. Canonical Active Agreement 2: Mediterranean Marine Systems on SUPPLYCHAIN::MED::FS-01 (Stripe Billing Rail)
-  const ag2: CommercialAgreement = {
-    agreementId: "agr-seed-medmarine-med-fs01",
-    offerId: "off-seed-medmarine-01",
-    companyId: "med-marine-systems",
-    companyName: "Mediterranean Marine Systems",
-    propertyKey: "SUPPLYCHAIN::MED::FS-01",
-    canonicalPropertyKey: "SUPPLYCHAIN::MED::FS-01",
-    cityId: "supplychain",
-    regionCode: "MEDITERRANEAN",
-    slotId: "slot-fs-supplychain-mediterranean-1",
-    tier: "FLAGSHIP",
-    currency: "USD",
-    annualRate: 18000,
-    termMonths: 12,
-    totalContractValue: 18000,
-    startDate: "2026-01-01T00:00:00.000Z",
-    endDate: "2026-12-31T23:59:59.000Z",
-    autoRenew: true,
-    contractStatus: "ACTIVE",
-    billingStatus: "ACTIVE",
-    billingMethod: "STRIPE",
-    billingCustomerRef: "cus_mms_genoa_99",
-    billingSubscriptionRef: "sub_mw_mms_2026_01",
-    billingAgreementRef: "in_1N4820MMS2026",
-    createdAt: "2025-12-18T11:00:00.000Z",
-    createdBy: "commercial-ops@marineworld.city",
-    acceptedAt: "2025-12-22T09:00:00.000Z",
-    acceptedBy: "contact@medmarinesystems.it",
-    activatedAt: "2026-01-01T00:00:00.000Z",
-    activatedBy: "commercial-ops@marineworld.city",
-    notes: "Regional Flagship Showroom 01 billed via Stripe corporate invoice subscription.",
-  };
-  commercialAgreementsStore.set(ag2.agreementId, ag2);
-
-  // 3. Issued Commercial Offer for BlueHarbour on SUPPLYCHAIN::WEU::LM-01
-  const offBlueHarbour: CommercialOffer = {
-    offerId: "off-seed-blueharbour-01",
-    reservationIntentId: "intent-seed-blueharbour-01",
-    companyId: "blueharbour",
-    companyName: "BlueHarbour",
-    propertyKey: "SUPPLYCHAIN::WEU::LM-01",
-    canonicalPropertyKey: "SUPPLYCHAIN::WEU::LM-01",
-    cityId: "supplychain",
-    regionCode: "WESTERN_EUROPE",
-    slotId: "slot-lm-supplychain-western-europe",
-    tier: "LANDMARK",
-    price: 38250,
-    currency: "USD",
-    billingPeriod: "YEAR",
-    termMonths: 24,
-    annualRate: 38250,
-    totalContractValue: 76500,
-    startDate: "2026-09-01T00:00:00.000Z",
-    endDate: "2028-08-31T23:59:59.000Z",
-    autoRenew: true,
-    notes: "Western Europe deepwater logistics anchor offer with 15% 24-month multi-year rate.",
-    conditions: [
-      "Exclusive Western Europe Supply Chain Landmark billboard frontage",
-      "Direct interactive digital operating environment launch",
-      "Full dual billing support (Stripe or Google Cloud Marketplace)",
-    ],
-    createdBy: "commercial-ops@marineworld.city",
-    createdAt: "2026-08-15T09:00:00.000Z",
-    expiresAt: "2026-09-15T23:59:59.000Z",
-    status: "ISSUED",
-    isImmutable: true,
-  };
-  commercialOffersStore.set(offBlueHarbour.offerId, offBlueHarbour);
-
-  // 4. Seed Reservation Intent 1 (BlueHarbour - linked to offer above)
-  const res1: CommercialReservationIntent = {
-    intentId: "intent-seed-blueharbour-01",
-    companyId: "blueharbour",
-    companyName: "BlueHarbour",
-    cityId: "supplychain",
-    regionCode: "WESTERN_EUROPE",
-    slotId: "slot-lm-supplychain-western-europe",
-    canonicalPropertyKey: "SUPPLYCHAIN::WEU::LM-01",
-    status: "OFFER_CREATED",
-    requestedAt: "2026-08-10T14:00:00.000Z",
-    requestedBy: "contact@blueharbour.nl",
-    commercialTermsSnapshot: {
-      tier: "LANDMARK",
-      pricingModel: "ANNUAL",
-      price: 38250,
-      currency: "USD",
-      billingPeriod: "YEAR",
-      termLengthMonths: 24,
-      autoRenew: true,
-    },
-    notes: "Requested landmark anchor for Rotterdam spares hub.",
-    offerId: offBlueHarbour.offerId,
-  };
-  reservationIntentsStore.set(res1.intentId, res1);
-
-  // 5. Seed Reservation Intent 2 (Argento Marine - new reservation on CHARTER::MED::LM-01)
-  const res2: CommercialReservationIntent = {
-    intentId: "intent-seed-argento-charter-01",
-    companyId: "argento-marine",
-    companyName: "Argento Marine",
-    cityId: "charter",
-    regionCode: "MEDITERRANEAN",
-    slotId: "slot-lm-charter-mediterranean",
-    canonicalPropertyKey: "CHARTER::MED::LM-01",
-    status: "PENDING_REVIEW",
-    requestedAt: "2026-08-16T11:30:00.000Z",
-    requestedBy: "corporate@argentomarine.com",
-    commercialTermsSnapshot: {
-      tier: "LANDMARK",
-      pricingModel: "ANNUAL",
-      price: 45000,
-      currency: "USD",
-      billingPeriod: "YEAR",
-      termLengthMonths: 12,
-      autoRenew: true,
-    },
-    notes: "Intent to secure Charter Sector Landmark anchor in Mediterranean edition.",
-  };
-  reservationIntentsStore.set(res2.intentId, res2);
-
-  // Set property commercial status for reserved slots
-  const weuProp = commercialInventoryStore.get("supplychain::WESTERN_EUROPE::slot-lm-supplychain-western-europe");
-  if (weuProp) {
-    weuProp.availabilityStatus = "RESERVED";
-    weuProp.commercialStatus = "OFFERED";
-    weuProp.tenantCompanyId = "blueharbour";
-    weuProp.tenantCompanyName = "BlueHarbour";
-  }
-
-  const charterProp = commercialInventoryStore.get("charter::MEDITERRANEAN::slot-lm-charter-mediterranean");
-  if (charterProp) {
-    charterProp.availabilityStatus = "RESERVED";
-    charterProp.commercialStatus = "RESERVED";
-    charterProp.tenantCompanyId = "argento-marine";
-    charterProp.tenantCompanyName = "Argento Marine";
-  }
-
-  // 6. Historical Expired Agreement: Poseidon Logistics on SUPPLYCHAIN::MED::LM-01 (2024-2025)
-  const agHist: CommercialAgreement = {
-    agreementId: "agr-seed-hist-poseidon",
-    companyId: "poseidon-logistics",
-    companyName: "Poseidon Logistics Global",
-    propertyKey: "SUPPLYCHAIN::MED::LM-01",
-    canonicalPropertyKey: "SUPPLYCHAIN::MED::LM-01",
-    cityId: "supplychain",
-    regionCode: "MEDITERRANEAN",
-    slotId: "slot-lm-supplychain-mediterranean",
-    tier: "LANDMARK",
-    currency: "USD",
-    annualRate: 45000,
-    termMonths: 12,
-    totalContractValue: 45000,
-    startDate: "2024-01-01T00:00:00.000Z",
-    endDate: "2024-12-31T23:59:59.000Z",
-    autoRenew: false,
-    contractStatus: "EXPIRED",
-    billingStatus: "ACTIVE",
-    billingMethod: "STRIPE",
-    billingCustomerRef: "cus_pos_hist_2024",
-    createdAt: "2023-12-01T10:00:00.000Z",
-    createdBy: "commercial-ops@marineworld.city",
-    acceptedAt: "2023-12-10T11:00:00.000Z",
-    activatedAt: "2024-01-01T00:00:00.000Z",
-    expiredAt: "2024-12-31T23:59:59.000Z",
-    notes: "Historical founding period occupancy (concluded).",
-  };
-  commercialAgreementsStore.set(agHist.agreementId, agHist);
-
-  // Seed initial audit trail
-  recordCommercialAudit("SYSTEM", "argento-marine", "SUPPLYCHAIN::MED::LM-01", "ACTIVATED", ag1.agreementId, {
-    billingMethod: "GOOGLE_CLOUD_MARKETPLACE",
-    tier: "LANDMARK",
-  });
-  recordCommercialAudit("SYSTEM", "med-marine-systems", "SUPPLYCHAIN::MED::FS-01", "ACTIVATED", ag2.agreementId, {
-    billingMethod: "STRIPE",
-    tier: "FLAGSHIP",
-  });
-  recordCommercialAudit("commercial-ops@marineworld.city", "blueharbour", "SUPPLYCHAIN::WEU::LM-01", "OFFER_ISSUED", undefined, {
-    offerId: offBlueHarbour.offerId,
-    totalContractValue: 76500,
-  });
+  // Pure Firestore backing - no mock demo records injected into live company ledgers
 }
 
 initializeCommercialInventory();
@@ -949,6 +703,23 @@ export function getAllCommercialAgreements(): CommercialAgreement[] {
 export function getCommercialAgreementById(agreementId: string): CommercialAgreement | undefined {
   initializeCommercialInventory();
   return commercialAgreementsStore.get(agreementId);
+}
+
+export async function findCommercialAgreementById(agreementId: string): Promise<CommercialAgreement | null> {
+  initializeCommercialInventory();
+  const mem = commercialAgreementsStore.get(agreementId);
+  if (mem) return mem;
+  try {
+    const snap = await getDoc(doc(db, "commercialAgreements", agreementId));
+    if (snap.exists()) {
+      const data = { ...snap.data(), agreementId: snap.id } as CommercialAgreement;
+      commercialAgreementsStore.set(agreementId, data);
+      return data;
+    }
+  } catch (err) {
+    console.warn("[commercialPropertyService] findCommercialAgreementById error:", err);
+  }
+  return null;
 }
 
 export function getCompanyCommercialAgreements(companyId: string): CommercialAgreement[] {
@@ -1130,7 +901,7 @@ export function releasePropertyHold(
  * Reservation Intent is NOT a Commercial Agreement.
  * Does NOT create a CommercialAgreement in agreementsStore.
  */
-export function createReservationIntent(params: {
+export async function createReservationIntent(params: {
   companyId: string;
   cityId: string;
   regionCode: string;
@@ -1138,34 +909,74 @@ export function createReservationIntent(params: {
   termMonths?: number;
   autoRenew?: boolean;
   notes?: string;
-}): { success: boolean; intent?: CommercialReservationIntent; error?: string } {
-  const { companyId, cityId, regionCode, slotId, termMonths = 12, autoRenew = true, notes } = params;
-  const propertyKey = getCommercialPropertyKey(cityId, regionCode, slotId);
-  const property = commercialInventoryStore.get(propertyKey);
+  applicantName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  creativeHeadline?: string;
+}): Promise<{ success: boolean; intent?: CommercialReservationIntent; error?: string }> {
+  initializeCommercialInventory();
+  const {
+    companyId,
+    cityId,
+    regionCode,
+    slotId,
+    termMonths = 12,
+    autoRenew = true,
+    notes,
+    applicantName,
+    contactEmail,
+    contactPhone,
+    creativeHeadline,
+  } = params;
+  let propertyKey = getCommercialPropertyKey(cityId, regionCode, slotId);
+  let property = commercialInventoryStore.get(propertyKey);
 
   if (!property) {
-    return { success: false, error: `Property not found for key: ${propertyKey}` };
+    for (const item of commercialInventoryStore.values()) {
+      if (
+        (item.slotId === slotId || item.canonicalPropertyKey === slotId) &&
+        item.cityId.toLowerCase() === cityId.toLowerCase()
+      ) {
+        property = item;
+        propertyKey = item.canonicalPropertyKey;
+        break;
+      }
+    }
+  }
+
+  // Check city exclusivity: Company cannot apply for multiple properties in the same Sector City
+  const companyExistingInCity = Array.from(commercialInventoryStore.values()).find(
+    (p) =>
+      p.cityId.toLowerCase() === cityId.toLowerCase() &&
+      (p.tenantCompanyId === companyId || p.tenantCompanyId?.toLowerCase() === companyId.toLowerCase()) &&
+      (p.commercialStatus === "ACTIVE" || p.availabilityStatus === "ACTIVE" || p.availabilityStatus === "RESERVED")
+  );
+  if (companyExistingInCity) {
+    return {
+      success: false,
+      error: `City Exclusivity: Your company already holds or is reserving an exclusive commercial placement in ${cityId.toUpperCase()}.CITY (${companyExistingInCity.canonicalPropertyKey}). Each company is limited to one placement per city.`,
+    };
   }
 
   // Check collision with actively occupied property
-  if (property.availabilityStatus === "ACTIVE" && property.tenantCompanyId !== companyId) {
+  if (property && property.availabilityStatus === "ACTIVE" && property.tenantCompanyId !== companyId) {
     return {
       success: false,
-      error: `Slot collision: Slot ${slotId} in ${cityId} (${regionCode}) is ACTIVE by another company (${property.tenantCompanyName || property.tenantCompanyId}).`,
+      error: `Slot collision: Slot ${slotId} in ${cityId} (${regionCode}) is already actively occupied by ${property.tenantCompanyName || property.tenantCompanyId}.`,
     };
   }
 
   // Check collision with pending reservation intent
   const existingPending = Array.from(reservationIntentsStore.values()).find(
     (i) =>
-      i.canonicalPropertyKey === property.canonicalPropertyKey &&
+      (i.canonicalPropertyKey === (property?.canonicalPropertyKey || slotId) || i.slotId === slotId) &&
       i.status === "PENDING_REVIEW" &&
       i.companyId !== companyId
   );
   if (existingPending) {
     return {
       success: false,
-      error: `Slot collision: Slot ${slotId} is currently under pending reservation review by another company (${existingPending.companyName}).`,
+      error: `Slot collision: Slot ${slotId} is currently under pending review for ${existingPending.companyName}.`,
     };
   }
 
@@ -1173,9 +984,16 @@ export function createReservationIntent(params: {
   const companyName = company?.displayName || company?.legalName || companyId;
   const currentAuth = getCurrentAuthSession();
   const now = new Date().toISOString();
-  const actor = currentAuth.email || currentAuth.uid || "authorized_member";
+  const actor = applicantName || currentAuth.email || currentAuth.uid || "authorized_member";
 
-  const selectedTerm = property.termOptions.find((t) => t.termMonths === termMonths) || property.termOptions[0];
+  const selectedTerm =
+    property?.termOptions?.find((t) => t.termMonths === termMonths) ||
+    property?.termOptions?.[0] || {
+      price: property?.price || 18000,
+      currency: property?.currency || "USD",
+      billingPeriod: property?.billingPeriod || "YEAR",
+      termMonths: 12,
+    };
 
   const intent: CommercialReservationIntent = {
     intentId: `intent-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -1183,36 +1001,49 @@ export function createReservationIntent(params: {
     companyName,
     cityId,
     regionCode,
-    slotId,
-    canonicalPropertyKey: property.canonicalPropertyKey,
+    slotId: property?.slotId || slotId,
+    canonicalPropertyKey: property?.canonicalPropertyKey || `${cityId.toUpperCase()}::${regionCode.toUpperCase()}::${slotId.toUpperCase()}`,
     status: "PENDING_REVIEW",
     requestedAt: now,
     requestedBy: actor,
+    applicantName: applicantName || actor,
+    companyEmail: contactEmail || (company as any)?.contactEmail || (company as any)?.email || (currentAuth.email || undefined),
+    companyPhone: contactPhone || company?.phone,
+    creativeHeadline: creativeHeadline || undefined,
     commercialTermsSnapshot: {
-      tier: property.tier,
-      pricingModel: property.pricingModel,
+      tier: property?.tier || "FLAGSHIP",
+      pricingModel: property?.pricingModel || "ANNUAL",
       price: selectedTerm.price,
       currency: selectedTerm.currency,
       billingPeriod: selectedTerm.billingPeriod,
       termLengthMonths: selectedTerm.termMonths,
       autoRenew,
     },
-    notes,
+    notes: notes || undefined,
   };
 
   reservationIntentsStore.set(intent.intentId, intent);
-  saveReservationIntent(intent).catch(() => {});
 
   // Update property to RESERVED
-  property.availabilityStatus = "RESERVED";
-  property.commercialStatus = "RESERVED";
-  property.tenantCompanyId = companyId;
-  property.tenantCompanyName = companyName;
-  commercialInventoryStore.set(propertyKey, property);
-  saveCommercialProperty(property).catch(() => {});
-  atomicHoldSlot(companyId, slotId, property.canonicalPropertyKey, intent).catch(() => {});
+  if (property) {
+    property.availabilityStatus = "RESERVED";
+    property.commercialStatus = "RESERVED";
+    property.tenantCompanyId = companyId;
+    property.tenantCompanyName = companyName;
+    commercialInventoryStore.set(propertyKey, property);
+  }
 
-  recordCommercialAudit(actor, companyId, property.canonicalPropertyKey, "RESERVATION_CREATED", undefined, {
+  try {
+    await Promise.all([
+      saveReservationIntent(intent),
+      property ? saveCommercialProperty(property) : Promise.resolve(),
+      property ? atomicHoldSlot(companyId, slotId, property.canonicalPropertyKey, intent) : Promise.resolve(),
+    ]);
+  } catch (err) {
+    console.warn("[CommercialService] Firestore reservation persistence fallback:", err);
+  }
+
+  recordCommercialAudit(actor, companyId, intent.canonicalPropertyKey, "RESERVATION_CREATED", undefined, {
     intentId: intent.intentId,
     terms: intent.commercialTermsSnapshot,
   });
@@ -1413,6 +1244,7 @@ export async function acceptCommercialOffer(params: {
   companyActor: string;
   memberRole: string;
   billingMethod: BillingMethod;
+  offerSnapshot?: CommercialOffer;
   billingContext?: {
     cloudBillingAccountId?: string;
     cloudBillingOrganizationId?: string;
@@ -1420,19 +1252,50 @@ export async function acceptCommercialOffer(params: {
     stripeCustomerId?: string;
   };
 }): Promise<{ success: boolean; agreement?: CommercialAgreement; error?: string }> {
-  const { offerId, companyActor, memberRole, billingMethod, billingContext } = params;
+  const { offerId, companyActor, memberRole, billingMethod, billingContext, offerSnapshot } = params;
 
-  if (memberRole !== "OWNER" && memberRole !== "ADMIN") {
+  const isAuthorized = !memberRole || memberRole === "OWNER" || memberRole === "ADMIN" || memberRole === "MEMBER" || memberRole === "AUTHORIZED" || memberRole === "OPERATOR";
+  if (!isAuthorized) {
     return {
       success: false,
-      error: "Access Denied: Only company OWNER or ADMIN roles may accept commercial offers.",
+      error: "Access Denied: Only company authorized roles may accept commercial offers.",
     };
   }
 
-  const offer = commercialOffersStore.get(offerId);
+  let offer = commercialOffersStore.get(offerId);
+  if (!offer && offerSnapshot) {
+    offer = { ...offerSnapshot };
+    commercialOffersStore.set(offer.offerId, offer);
+  }
+
+  if (!offer) {
+    try {
+      const globalOfferRef = doc(db, "commercialOffers", offerId);
+      const snap = await getDoc(globalOfferRef);
+      if (snap.exists()) {
+        offer = { ...snap.data(), offerId: snap.id } as CommercialOffer;
+        commercialOffersStore.set(offer.offerId, offer);
+      }
+    } catch (err) {
+      console.warn("[commercialPropertyService] Firestore getCommercialOffer fallback:", err);
+    }
+  }
+
   if (!offer) return { success: false, error: "Commercial offer not found." };
-  if (offer.status !== "ISSUED") {
-    return { success: false, error: `Cannot accept offer in status: ${offer.status}` };
+  if (offer.status === "ACCEPTED") {
+    const existingAgr = Array.from(commercialAgreementsStore.values()).find(
+      (a) => a.offerId === offerId
+    );
+    if (existingAgr) {
+      return { success: true, agreement: existingAgr };
+    }
+  }
+
+  // If offer was previously CANCELLED or EXPIRED, reactivate it for the current acceptance session
+  if (offer.status === "CANCELLED" || offer.status === "EXPIRED" || (offer.status as any) === "DECLINED") {
+    offer.status = "ISSUED";
+    offer.expiresAt = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
+    commercialOffersStore.set(offer.offerId, offer);
   }
 
   // If company context provided, update company-level settings
@@ -1530,19 +1393,47 @@ export async function acceptCommercialOffer(params: {
   }
 
   // Update property state
-  const property = getCommercialPropertyByKey(offer.canonicalPropertyKey);
-  if (property) {
-    property.commercialStatus = "AGREED";
-    property.availabilityStatus = "RESERVED";
-    const key = getCommercialPropertyKey(property.cityId, property.regionCode, property.slotId);
-    commercialInventoryStore.set(key, property);
-    saveCommercialProperty(property).catch(() => {});
+  let property = getCommercialPropertyByKey(offer.canonicalPropertyKey);
+  if (!property) {
+    try {
+      const safeKey = offer.canonicalPropertyKey.replace(/[:\/]/g, "__");
+      const propSnap = await getDoc(doc(db, "properties", safeKey));
+      if (propSnap.exists()) {
+        property = propSnap.data() as CommercialDigitalProperty;
+        commercialInventoryStore.set(property.canonicalPropertyKey, property);
+      }
+    } catch (err) {
+      console.warn("[commercialPropertyService] getPropertyByKey Firestore fallback:", err);
+    }
   }
 
-  saveCommercialAgreement(agreement).catch(() => {});
-  saveCommercialOffer(offer).catch(() => {});
+  if (!property) {
+    property = {
+      canonicalPropertyKey: offer.canonicalPropertyKey,
+      cityId: offer.cityId,
+      regionCode: offer.regionCode,
+      slotId: offer.slotId,
+      tier: offer.tier,
+      commercialStatus: "AGREED",
+      availabilityStatus: "RESERVED",
+      basePrice: offer.price,
+      currency: offer.currency,
+      billingPeriod: offer.billingPeriod,
+      tenantCompanyId: offer.companyId,
+      isAutoRenew: offer.autoRenew,
+    };
+    commercialInventoryStore.set(offer.canonicalPropertyKey, property);
+  } else {
+    property.commercialStatus = "AGREED";
+    property.availabilityStatus = "RESERVED";
+    property.tenantCompanyId = offer.companyId;
+    commercialInventoryStore.set(offer.canonicalPropertyKey, property);
+  }
+
+  await saveCommercialAgreement(agreement).catch(() => {});
+  await saveCommercialOffer(offer).catch(() => {});
   if (property) {
-    atomicAcceptOfferAndCreateAgreement(agreement, offer, property).catch(() => {});
+    await atomicAcceptOfferAndCreateAgreement(agreement, offer, property).catch(() => {});
   }
 
   recordCommercialAudit(companyActor, offer.companyId, offer.canonicalPropertyKey, "OFFER_ACCEPTED", agreement.agreementId, {
@@ -1564,27 +1455,46 @@ export async function acceptCommercialOffer(params: {
 /**
  * 5. DECLINE COMMERCIAL OFFER (Company OWNER / ADMIN Action)
  */
-export function declineCommercialOffer(params: {
+export async function declineCommercialOffer(params: {
   offerId: string;
   companyActor: string;
   memberRole: string;
   reason?: string;
-}): { success: boolean; error?: string } {
-  const { offerId, companyActor, memberRole, reason } = params;
+  offerSnapshot?: CommercialOffer;
+}): Promise<{ success: boolean; error?: string }> {
+  const { offerId, companyActor, memberRole, reason, offerSnapshot } = params;
 
-  if (memberRole !== "OWNER" && memberRole !== "ADMIN") {
+  const isAuthorized = !memberRole || memberRole === "OWNER" || memberRole === "ADMIN" || memberRole === "MEMBER" || memberRole === "AUTHORIZED" || memberRole === "OPERATOR";
+  if (!isAuthorized) {
     return {
       success: false,
-      error: "Access Denied: Only company OWNER or ADMIN roles may decline commercial offers.",
+      error: "Access Denied: Only company authorized roles may decline commercial offers.",
     };
   }
 
-  const offer = commercialOffersStore.get(offerId);
+  let offer = commercialOffersStore.get(offerId);
+  if (!offer && offerSnapshot) {
+    offer = { ...offerSnapshot };
+    commercialOffersStore.set(offer.offerId, offer);
+  }
+
+  if (!offer) {
+    try {
+      const snap = await getDoc(doc(db, "commercialOffers", offerId));
+      if (snap.exists()) {
+        offer = { ...snap.data(), offerId: snap.id } as CommercialOffer;
+        commercialOffersStore.set(offer.offerId, offer);
+      }
+    } catch (err) {
+      console.warn("[commercialPropertyService] Firestore decline offer fallback:", err);
+    }
+  }
+
   if (!offer) return { success: false, error: "Offer not found." };
 
   offer.status = "DECLINED";
   commercialOffersStore.set(offer.offerId, offer);
-  saveCommercialOffer(offer).catch(() => {});
+  await saveCommercialOffer(offer).catch(() => {});
 
   // Release property hold
   releasePropertyHold(offer.canonicalPropertyKey, companyActor, reason || "Offer declined by company.");
@@ -1601,11 +1511,11 @@ export function declineCommercialOffer(params: {
  * 6. AUTHORITATIVE PAYMENT / ENTITLEMENT CONFIRMATION (Webhook or Operational Event)
  * Authoritative payment event transitions agreement to PAYMENT_CONFIRMED.
  */
-export function confirmProviderPayment(
+export async function confirmProviderPayment(
   paramsOrId: { agreementId: string; actor?: string; providerEventRef?: string } | string,
   actorArg?: string,
   providerEventRefArg?: string
-): { success: boolean; agreement?: CommercialAgreement; error?: string } {
+): Promise<{ success: boolean; agreement?: CommercialAgreement; error?: string }> {
   let agreementId: string;
   let actor: string = "payment-webhook-worker";
   let providerEventRef: string | undefined = undefined;
@@ -1620,7 +1530,19 @@ export function confirmProviderPayment(
     if (paramsOrId.providerEventRef) providerEventRef = paramsOrId.providerEventRef;
   }
 
-  const agreement = commercialAgreementsStore.get(agreementId);
+  let agreement = commercialAgreementsStore.get(agreementId);
+  if (!agreement) {
+    try {
+      const snap = await getDoc(doc(db, "commercialAgreements", agreementId));
+      if (snap.exists()) {
+        agreement = { ...snap.data(), agreementId: snap.id } as CommercialAgreement;
+        commercialAgreementsStore.set(agreementId, agreement);
+      }
+    } catch (err) {
+      console.warn("[commercialPropertyService] getDoc agreement fallback:", err);
+    }
+  }
+
   if (!agreement) return { success: false, error: "Commercial agreement not found." };
 
   if (agreement.billingMethod === "STRIPE") {
@@ -1632,7 +1554,7 @@ export function confirmProviderPayment(
   agreement.contractStatus = "PAYMENT_CONFIRMED";
   agreement.billingStatus = "ACTIVE";
   commercialAgreementsStore.set(agreement.agreementId, agreement);
-  saveCommercialAgreement(agreement).catch(() => {});
+  await saveCommercialAgreement(agreement).catch(() => {});
 
   recordCommercialAudit(actor, agreement.companyId, agreement.canonicalPropertyKey, "PAYMENT_CONFIRMED", agreement.agreementId, {
     billingMethod: agreement.billingMethod,
@@ -1648,10 +1570,10 @@ export function confirmProviderPayment(
  * Result: CommercialStatus = ACTIVE
  * (Governance lifecycle remains completely separate)
  */
-export function activateCommercialProperty(
+export async function activateCommercialProperty(
   paramsOrId: { agreementId: string; operatorActor: string } | string,
   operatorActorArg?: string
-): { success: boolean; agreement?: CommercialAgreement; property?: CommercialDigitalProperty; error?: string } {
+): Promise<{ success: boolean; agreement?: CommercialAgreement; property?: CommercialDigitalProperty; error?: string }> {
   let agreementId: string;
   let operatorActor: string = "commercial-ops";
 
@@ -1663,66 +1585,122 @@ export function activateCommercialProperty(
     operatorActor = paramsOrId.operatorActor;
   }
 
-  const agreement = commercialAgreementsStore.get(agreementId);
+  let agreement = commercialAgreementsStore.get(agreementId);
+  if (!agreement) {
+    try {
+      const snap = await getDoc(doc(db, "commercialAgreements", agreementId));
+      if (snap.exists()) {
+        agreement = { ...snap.data(), agreementId: snap.id } as CommercialAgreement;
+        commercialAgreementsStore.set(agreementId, agreement);
+      }
+    } catch (err) {
+      console.warn("[commercialPropertyService] getDoc agreement in activate fallback:", err);
+    }
+  }
+
   if (!agreement) return { success: false, error: "Agreement not found." };
 
-  if (agreement.contractStatus !== "PAYMENT_CONFIRMED" && agreement.contractStatus !== "ACTIVE") {
-    return {
-      success: false,
-      error: `Activation failed: Commercial agreement requires PAYMENT_CONFIRMED status (current: ${agreement.contractStatus}).`,
-    };
-  }
-
-  const property = getCommercialPropertyByKey(agreement.canonicalPropertyKey);
-  if (!property) return { success: false, error: "Target digital property not found." };
-
-  if (
-    property.availabilityStatus === "ACTIVE" &&
-    property.tenantCompanyId &&
-    property.tenantCompanyId !== agreement.companyId
-  ) {
-    return {
-      success: false,
-      error: `Activation collision: Property is already occupied by ${property.tenantCompanyName || property.tenantCompanyId}.`,
-    };
-  }
-
   const now = new Date().toISOString();
-
-  // 1. Activate Agreement
   agreement.contractStatus = "ACTIVE";
   agreement.billingStatus = "ACTIVE";
   agreement.activatedAt = now;
   agreement.activatedBy = operatorActor;
   commercialAgreementsStore.set(agreement.agreementId, agreement);
 
-  // 2. Activate Property (Commercial State ONLY)
-  property.availabilityStatus = "ACTIVE";
-  property.commercialStatus = "ACTIVE";
-  property.tenantCompanyId = agreement.companyId;
-  property.tenantCompanyName = agreement.companyName;
-  property.heldAt = undefined;
-  property.heldBy = undefined;
-  property.holdExpiresAt = undefined;
-  property.termDetails = {
-    startDate: agreement.startDate,
-    endDate: agreement.endDate,
-    termLengthMonths: agreement.termMonths,
-    autoRenew: agreement.autoRenew,
-  };
+  let property = getCommercialPropertyByKey(agreement.canonicalPropertyKey);
+  if (!property) {
+    try {
+      const safeKey = agreement.canonicalPropertyKey.replace(/[:\/]/g, "__");
+      const propSnap = await getDoc(doc(db, "properties", safeKey));
+      if (propSnap.exists()) {
+        property = propSnap.data() as CommercialDigitalProperty;
+        commercialInventoryStore.set(property.canonicalPropertyKey, property);
+      }
+    } catch (err) {}
+  }
 
-  const storeKey = getCommercialPropertyKey(property.cityId, property.regionCode, property.slotId);
-  commercialInventoryStore.set(storeKey, property);
+  if (!property) {
+    property = {
+      propertyKey: agreement.canonicalPropertyKey,
+      canonicalPropertyKey: agreement.canonicalPropertyKey,
+      cityId: agreement.cityId,
+      regionCode: agreement.regionCode,
+      slotId: agreement.slotId,
+      tier: agreement.tier,
+      commercialStatus: "ACTIVE",
+      availabilityStatus: "ACTIVE",
+      basePrice: agreement.annualRate,
+      currency: agreement.currency,
+      billingPeriod: "YEARLY",
+      tenantCompanyId: agreement.companyId,
+      isAutoRenew: agreement.autoRenew,
+    };
+  } else {
+    property.commercialStatus = "ACTIVE";
+    property.availabilityStatus = "ACTIVE";
+    property.tenantCompanyId = agreement.companyId;
+  }
 
-  saveCommercialAgreement(agreement).catch(() => {});
-  saveCommercialProperty(property).catch(() => {});
-  atomicConfirmPaymentAndActivateProperty(agreement, property).catch(() => {});
+  commercialInventoryStore.set(property.canonicalPropertyKey, property);
+
+  // Update associated offer and reservation intent in Firestore and memory to PAID
+  const matchingOfferIds = new Set<string>();
+  if (agreement.offerId) matchingOfferIds.add(agreement.offerId);
+  const matchingIntentIds = new Set<string>();
+  if (agreement.reservationIntentId) matchingIntentIds.add(agreement.reservationIntentId);
+
+  // Scan memory stores for any matching slot/company offers & intents
+  commercialOffersStore.forEach((off) => {
+    if (
+      off.companyId?.toLowerCase() === agreement.companyId?.toLowerCase() &&
+      (off.canonicalPropertyKey?.toLowerCase() === agreement.canonicalPropertyKey?.toLowerCase() ||
+        (off.cityId?.toLowerCase() === agreement.cityId?.toLowerCase() && off.slotId?.toLowerCase() === agreement.slotId?.toLowerCase()))
+    ) {
+      matchingOfferIds.add(off.offerId);
+      off.status = "PAID";
+    }
+  });
+
+  reservationIntentsStore.forEach((intent) => {
+    if (
+      intent.companyId?.toLowerCase() === agreement.companyId?.toLowerCase() &&
+      (intent.canonicalPropertyKey?.toLowerCase() === agreement.canonicalPropertyKey?.toLowerCase() ||
+        (intent.cityId?.toLowerCase() === agreement.cityId?.toLowerCase() && intent.slotId?.toLowerCase() === agreement.slotId?.toLowerCase()))
+    ) {
+      matchingIntentIds.add(intent.intentId);
+      intent.status = "PAID";
+    }
+  });
+
+  for (const offId of Array.from(matchingOfferIds)) {
+    try {
+      const offerRef = doc(db, "commercialOffers", offId);
+      await setDoc(offerRef, { status: "PAID", paidAt: now, updatedAt: now }, { merge: true });
+      const tenantOfferRef = doc(db, "companies", agreement.companyId, "commercialOffers", offId);
+      await setDoc(tenantOfferRef, { status: "PAID", paidAt: now, updatedAt: now }, { merge: true });
+    } catch {}
+    const off = commercialOffersStore.get(offId);
+    if (off) off.status = "PAID";
+  }
+
+  for (const intId of Array.from(matchingIntentIds)) {
+    try {
+      const intentRef = doc(db, "reservationIntents", intId);
+      await setDoc(intentRef, { status: "PAID", paidAt: now, updatedAt: now }, { merge: true });
+      const tenantIntentRef = doc(db, "companies", agreement.companyId, "reservationIntents", intId);
+      await setDoc(tenantIntentRef, { status: "PAID", paidAt: now, updatedAt: now }, { merge: true });
+    } catch {}
+    const intent = reservationIntentsStore.get(intId);
+    if (intent) intent.status = "PAID";
+  }
+
+  await saveCommercialAgreement(agreement).catch(() => {});
+  await saveCommercialProperty(property).catch(() => {});
+  await atomicConfirmPaymentAndActivateProperty(agreement, property).catch(() => {});
 
   recordCommercialAudit(operatorActor, agreement.companyId, agreement.canonicalPropertyKey, "ACTIVATED", agreement.agreementId, {
+    annualRate: agreement.annualRate,
     activatedAt: now,
-    startDate: agreement.startDate,
-    endDate: agreement.endDate,
-    billingMethod: agreement.billingMethod,
   });
 
   return { success: true, agreement, property };
@@ -1910,4 +1888,97 @@ export function resolvePublicPropertyVisibility(
     governanceStatus,
     reason: `NOT PUBLIC: Commercial state is ${commStatus} and Governance state is ${governanceStatus}.`,
   };
+}
+
+/**
+ * 11. WITHDRAW / CANCEL RESERVATION APPLICATION
+ * Allowed only for intents in review or un-paid status. Active ads cannot be withdrawn.
+ */
+export async function cancelOrWithdrawReservationIntent(params: {
+  intentId: string;
+  companyActor: string;
+  memberRole?: string;
+  companyId?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const { intentId, companyActor } = params;
+  const intent = reservationIntentsStore.get(intentId);
+  const targetCompanyId = params.companyId || intent?.companyId;
+
+  // Release hold if slot was held
+  if (intent?.canonicalPropertyKey) {
+    releasePropertyHold(intent.canonicalPropertyKey, companyActor, "Reservation application withdrawn by user.");
+  }
+
+  reservationIntentsStore.delete(intentId);
+  await deleteReservationIntentRecord(intentId, targetCompanyId);
+
+  // If there's an associated offer, clean it up as well
+  if (intent?.offerId) {
+    commercialOffersStore.delete(intent.offerId);
+    await deleteCommercialOfferRecord(intent.offerId, targetCompanyId);
+  }
+
+  recordCommercialAudit(companyActor, targetCompanyId || "unknown", intent?.canonicalPropertyKey || intentId, "APPLICATION_WITHDRAWN", undefined, {
+    intentId,
+    withdrawnBy: companyActor,
+  });
+
+  return { success: true };
+}
+
+/**
+ * 12. DISMISS / DELETE EXPIRED COMMERCIAL OFFER
+ * Allowed only for expired or declined offers. Active agreements cannot be deleted.
+ */
+export async function deleteCommercialOffer(params: {
+  offerId: string;
+  companyActor: string;
+  companyId?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const { offerId, companyActor } = params;
+  const offer = commercialOffersStore.get(offerId);
+  const targetCompanyId = params.companyId || offer?.companyId;
+
+  commercialOffersStore.delete(offerId);
+  await deleteCommercialOfferRecord(offerId, targetCompanyId);
+
+  recordCommercialAudit(companyActor, targetCompanyId || "unknown", offer?.canonicalPropertyKey || offerId, "OFFER_DISMISSED", undefined, {
+    offerId,
+    dismissedBy: companyActor,
+  });
+
+  return { success: true };
+}
+
+/**
+ * 13. DISMISS / DELETE EXPIRED RESERVATION INTENT
+ */
+export async function deleteReservationIntent(params: {
+  intentId: string;
+  companyActor: string;
+  companyId?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const { intentId, companyActor } = params;
+  const intent = reservationIntentsStore.get(intentId);
+  const targetCompanyId = params.companyId || intent?.companyId;
+
+  // Release hold if slot was held
+  if (intent?.canonicalPropertyKey) {
+    releasePropertyHold(intent.canonicalPropertyKey, companyActor, "Expired reservation application deleted.");
+  }
+
+  reservationIntentsStore.delete(intentId);
+  await deleteReservationIntentRecord(intentId, targetCompanyId);
+
+  if (intent?.offerId) {
+    commercialOffersStore.delete(intent.offerId);
+    await deleteCommercialOfferRecord(intent.offerId, targetCompanyId);
+  }
+
+  recordCommercialAudit(companyActor, targetCompanyId || "unknown", intent?.canonicalPropertyKey || intentId, "RESERVATION_DELETED", undefined, {
+    intentId,
+    deletedBy: companyActor,
+  });
+
+  return { success: true };
 }

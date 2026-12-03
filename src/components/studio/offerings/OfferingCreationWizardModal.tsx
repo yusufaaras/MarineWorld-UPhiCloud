@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   X,
   FileText,
@@ -38,6 +38,7 @@ import {
   ArrowUp,
   ArrowDown,
   Maximize2,
+  Loader2,
   RefreshCw,
   ExternalLink,
   Box,
@@ -49,6 +50,7 @@ import {
   FileCode,
   Ruler,
   Sliders,
+  Info,
 } from "lucide-react";
 import type {
   CompanyOffering,
@@ -74,6 +76,7 @@ import {
   generateDefaultAdvisorConfig,
   answerOfferingAdvisorQuery,
   cachePdfBase64,
+  extractTextFromSpreadsheetOrDoc,
   type ExtractedOfferingDraft,
   type DocumentInputSource,
 } from "@/lib/services/offeringAIService";
@@ -97,6 +100,8 @@ import {
 import type { OKFDocument } from "@/lib/types/okf";
 import { buildOKFDocument, saveOKFDocumentToFirestore, buildCompleteOKFDocumentFromOffering } from "@/lib/services/okfService";
 import { OKFDocumentViewerModal } from "@/components/studio/knowledge/OKFDocumentViewerModal";
+import { generateDeterministicDigitalId } from "@/lib/services/offeringEntityService";
+import type { VesselDigitalIdType } from "@/lib/types";
 import { GoogleDriveBrowserModal } from "@/components/studio/knowledge/GoogleDriveBrowserModal";
 
 export const formatMediaImageUrl = (url?: string): string => {
@@ -132,13 +137,17 @@ export type WizardStep =
 interface OfferingCreationWizardModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaveOffering: (offering: CompanyOffering) => void;
+  onSaveOffering: (offering: CompanyOffering) => void | Promise<void>;
   companyId: string;
   companyName: string;
   initialType?: "product" | "service";
   initialOffering?: CompanyOffering | null;
   activeOfferingsCount: number;
   maxActiveLimit?: number;
+  passiveOfferingsCount?: number;
+  maxPassiveLimit?: number;
+  initialPassiveMode?: boolean;
+  isReservedCompany?: boolean;
 }
 
 const AVAILABLE_ROLES: AdvisorRole[] = [
@@ -191,11 +200,29 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   initialOffering = null,
   activeOfferingsCount,
   maxActiveLimit = 12,
+  passiveOfferingsCount = 0,
+  maxPassiveLimit = 60,
+  initialPassiveMode = false,
+  isReservedCompany = false,
 }) => {
   const isEditing = Boolean(initialOffering);
+  const mustBePassive = Boolean(
+    !isEditing &&
+    !isReservedCompany &&
+    activeOfferingsCount >= maxActiveLimit &&
+    passiveOfferingsCount < maxPassiveLimit
+  );
+  const [isPassiveMode, setIsPassiveMode] = useState<boolean>(
+    Boolean(
+      mustBePassive ||
+      initialPassiveMode ||
+      initialOffering?.isPassiveOnly === true ||
+      String(initialOffering?.status || "").toUpperCase() === "PASSIVE"
+    )
+  );
 
   // Wizard step state
-  const [currentStep, setCurrentStep] = useState<WizardStep>(
+  const [currentStep, _setCurrentStep] = useState<WizardStep>(
     isEditing ? "REVIEW_DRAFT" : "METHOD_CHOICE"
   );
   const [creationMethod, setCreationMethod] = useState<"DOCUMENT" | "MANUAL">("DOCUMENT");
@@ -237,108 +264,22 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   const [category, setCategory] = useState(
     initialOffering?.category || (offeringType === "product" ? "Marine Equipment & Systems" : "Technical Maritime Services")
   );
-  const [code, setCode] = useState(initialOffering?.code || initialOffering?.sku || "");
+  const [code, setCode] = useState(
+    initialOffering?.sku ||
+    (initialOffering?.code && !/^MW-[A-Z0-9]{1,3}-01$/i.test(initialOffering.code) ? initialOffering.code : "")
+  );
+  const [vesselType, setVesselType] = useState<VesselDigitalIdType | "">(
+    (initialOffering?.vesselType as VesselDigitalIdType) || ""
+  );
+  const [registeredPort, setRegisteredPort] = useState<string>(
+    initialOffering?.registeredPort || ""
+  );
   const [shortDescription, setShortDescription] = useState(initialOffering?.shortDescription || "");
   const [detailedDescription, setDetailedDescription] = useState(initialOffering?.detailedDescription || "");
   const [status, setStatus] = useState<"ACTIVE" | "DRAFT" | "ARCHIVED">(
     (initialOffering?.status as any) || "ACTIVE"
   );
 
-  // Live consolidated OKF document keeping 100% fidelity with all user edits, PDF extractions, media, and blueprints
-  const currentLiveOKFDoc = useMemo<OKFDocument>(() => {
-    const specsRecord: Record<string, string> = {};
-    specifications.forEach((s) => {
-      if (s.key && s.value) {
-        specsRecord[s.key] = s.unit ? `${s.value} ${s.unit}` : s.value;
-      }
-    });
-
-    const currentDraftOffering = {
-      id: initialOffering?.id || `offering-${Date.now()}`,
-      name: name || "New Offering",
-      slug: (name || "offering").toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-      type: offeringType,
-      category,
-      shortDescription,
-      detailedDescription,
-      specifications: specsRecord,
-      applications,
-      certifications,
-      standards,
-      mediaReferences: mediaList,
-      media: mediaList,
-      groundingSources,
-      technicalBlueprint: {
-        drawingNumber: blueprintDrawingNumber,
-        modelArchetype: blueprintArchetype,
-        scale: blueprintScale,
-        approvalClass: blueprintClass,
-        datum: blueprintDatum,
-        cadFileUrl: blueprintCadFileUrl,
-        cadFileName: blueprintCadFileName,
-        customDimensions: blueprintDimensions,
-        billOfMaterials: blueprintBOM,
-        drawings: blueprintDrawings,
-        enabled: is3DCadActive,
-      },
-      commercialInformation: {
-        price,
-        currency,
-        pricingType,
-        pricingGuidance,
-        incoterms,
-        leadTime,
-        warranty,
-        minOrderQty,
-      },
-      serviceScope,
-      coverage,
-      deliveryModel,
-    };
-
-    return buildCompleteOKFDocumentFromOffering(
-      currentDraftOffering,
-      { id: companyId, slug: "" },
-      offeringOKFDoc
-    );
-  }, [
-    name,
-    offeringType,
-    category,
-    shortDescription,
-    detailedDescription,
-    specifications,
-    applications,
-    certifications,
-    standards,
-    mediaList,
-    groundingSources,
-    blueprintDrawingNumber,
-    blueprintArchetype,
-    blueprintScale,
-    blueprintClass,
-    blueprintDatum,
-    blueprintCadFileUrl,
-    blueprintCadFileName,
-    blueprintDimensions,
-    blueprintBOM,
-    blueprintDrawings,
-    is3DCadActive,
-    price,
-    currency,
-    pricingType,
-    pricingGuidance,
-    incoterms,
-    leadTime,
-    warranty,
-    minOrderQty,
-    serviceScope,
-    coverage,
-    deliveryModel,
-    companyId,
-    initialOffering,
-    offeringOKFDoc,
-  ]);
   const [fieldConfirmations, setFieldConfirmations] = useState<Record<string, "AI_EXTRACTED" | "COMPANY_CONFIRMED">>(
     initialOffering?.fieldConfirmations || {}
   );
@@ -359,8 +300,8 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   const [specifications, setSpecifications] = useState<Array<{ key: string; value: string; source?: string }>>(
     initialOffering?.specifications
       ? (Array.isArray(initialOffering.specifications)
-          ? (initialOffering.specifications as any)
-          : Object.entries(initialOffering.specifications).map(([key, value]) => ({ key, value: String(value) })))
+        ? (initialOffering.specifications as any)
+        : Object.entries(initialOffering.specifications).map(([key, value]) => ({ key, value: String(value) })))
       : []
   );
 
@@ -435,10 +376,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   const [blueprintModelArchetype, setBlueprintModelArchetype] = useState<BlueprintModelArchetype>(
     initialTb?.modelArchetype || (
       (initialOffering?.category?.toLowerCase().includes("propulsion") || initialOffering?.name?.toLowerCase().includes("thruster") || initialOffering?.name?.toLowerCase().includes("propeller")) ? "propulsion" :
-      (initialOffering?.category?.toLowerCase().includes("sensor") || initialOffering?.name?.toLowerCase().includes("sonar") || initialOffering?.name?.toLowerCase().includes("radar")) ? "sensor" :
-      (initialOffering?.category?.toLowerCase().includes("winch") || initialOffering?.name?.toLowerCase().includes("crane") || initialOffering?.name?.toLowerCase().includes("deck")) ? "deck" :
-      (initialOffering?.category?.toLowerCase().includes("power") || initialOffering?.name?.toLowerCase().includes("generator") || initialOffering?.name?.toLowerCase().includes("battery")) ? "power" :
-      "vessel"
+        (initialOffering?.category?.toLowerCase().includes("sensor") || initialOffering?.name?.toLowerCase().includes("sonar") || initialOffering?.name?.toLowerCase().includes("radar")) ? "sensor" :
+          (initialOffering?.category?.toLowerCase().includes("winch") || initialOffering?.name?.toLowerCase().includes("crane") || initialOffering?.name?.toLowerCase().includes("deck")) ? "deck" :
+            (initialOffering?.category?.toLowerCase().includes("power") || initialOffering?.name?.toLowerCase().includes("generator") || initialOffering?.name?.toLowerCase().includes("battery")) ? "power" :
+              "vessel"
     )
   );
 
@@ -481,11 +422,11 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   } | null>(
     initialTb?.cadFileUrl
       ? {
-          url: initialTb.cadFileUrl,
-          name: initialTb.cadFileName || "CAD_Schematic_Drawing",
-          type: initialTb.cadFileType || "DWG",
-          size: initialTb.cadFileSize || "1.2 MB",
-        }
+        url: initialTb.cadFileUrl,
+        name: initialTb.cadFileName || "CAD_Schematic_Drawing",
+        type: initialTb.cadFileType || "DWG",
+        size: initialTb.cadFileSize || "1.2 MB",
+      }
       : null
   );
 
@@ -990,6 +931,92 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
     blueprintNotes,
   ]);
 
+  // Live consolidated OKF document keeping 100% fidelity with all user edits, PDF extractions, media, and blueprints
+  // (declared after all form states to avoid "Cannot access before initialization" errors)
+  const currentLiveOKFDoc = useMemo<OKFDocument>(() => {
+    const specsRecord: Record<string, string> = {};
+    specifications.forEach((s: any) => {
+      if (s.key && s.value) {
+        specsRecord[s.key] = s.unit ? `${s.value} ${s.unit}` : s.value;
+      }
+    });
+
+    const currentDraftOffering: any = {
+      id: initialOffering?.id || `offering-${Date.now()}`,
+      name: name || "New Offering",
+      slug: (name || "offering").toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      type: offeringType,
+      category,
+      shortDescription,
+      detailedDescription,
+      specifications: specsRecord,
+      applications,
+      certifications,
+      standards,
+      mediaReferences: mediaList,
+      media: mediaList,
+      groundingSources,
+      technicalBlueprint: {
+        enabled: blueprintEnabled,
+        drawingNumber: blueprintDrawingNumber,
+        modelArchetype: blueprintModelArchetype,
+        scale: blueprintScale,
+        approvalClass: blueprintApprovalClass,
+        datum: blueprintDatum,
+        cadFileUrl: blueprintCadFile?.url,
+        cadFileName: blueprintCadFile?.name,
+        customDimensions: blueprintDimensions,
+        drawings: blueprintDrawings,
+      },
+      commercialInformation: {
+        ...commercialInfo,
+        price,
+        currency,
+        pricingType,
+      },
+      serviceScope,
+      coverage,
+      deliveryModel,
+    };
+
+    return buildCompleteOKFDocumentFromOffering(
+      currentDraftOffering,
+      { id: companyId, slug: "" } as any,
+      offeringOKFDoc
+    );
+  }, [
+    name,
+    offeringType,
+    category,
+    shortDescription,
+    detailedDescription,
+    specifications,
+    applications,
+    certifications,
+    standards,
+    mediaList,
+    groundingSources,
+    blueprintEnabled,
+    blueprintDrawingNumber,
+    blueprintModelArchetype,
+    blueprintScale,
+    blueprintApprovalClass,
+    blueprintDatum,
+    blueprintCadFile,
+    blueprintDimensions,
+    blueprintDrawings,
+    commercialInfo,
+    price,
+    currency,
+    pricingType,
+    serviceScope,
+    coverage,
+    deliveryModel,
+    companyId,
+    initialOffering,
+    offeringOKFDoc,
+  ]);
+
   // Advisor Config
   const [advisorRoles, setAdvisorRoles] = useState<AdvisorRole[]>(
     initialOffering?.aiAdvisorConfig?.roles || [
@@ -1028,6 +1055,11 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   // Error/validation messages
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const setCurrentStep = useCallback((stepOrFn: WizardStep | ((prev: WizardStep) => WizardStep)) => {
+    setErrorMessage(null);
+    _setCurrentStep(stepOrFn);
+  }, []);
+
   // Fetch authorized company documents from dataSpace
   const [companyKnowledgeDocs, setCompanyKnowledgeDocs] = useState<DocumentEntity[]>([]);
   useEffect(() => {
@@ -1043,15 +1075,17 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   if (!isOpen) return null;
 
   // Handle Document AI Extraction
-  const handleRunExtraction = async () => {
+  const handleRunExtraction = async (overrideFiles?: DocumentInputSource[]) => {
     setErrorMessage(null);
-    setCurrentStep("PARSING");
+    _setCurrentStep("PARSING");
     setParsingProgress(15);
     setParsingStatusText("Reading document binary and metadata...");
 
     let filesToParse: DocumentInputSource[] = [];
 
-    if (sourceFilesList.length > 0) {
+    if (overrideFiles && overrideFiles.length > 0) {
+      filesToParse = [...overrideFiles];
+    } else if (sourceFilesList.length > 0) {
       filesToParse = [...sourceFilesList];
     } else if (sourceTab === "URL" && documentUrl) {
       filesToParse = [
@@ -1077,20 +1111,28 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       }
     }
 
-
     if (filesToParse.length === 0) {
       filesToParse = [{ name: "Technical-Datasheet.pdf", origin: "COMPUTER" as const }];
     }
 
-    setTimeout(() => {
-      setParsingProgress(45);
-      setParsingStatusText("Extracting technical specifications & classification rules...");
-    }, 300);
-
-    setTimeout(() => {
-      setParsingProgress(75);
-      setParsingStatusText("Mapping operational applications & commercial terms...");
-    }, 600);
+    const progressInterval = setInterval(() => {
+      setParsingProgress((prev) => {
+        if (prev < 30) {
+          setParsingStatusText("Reading document binary & detecting original language...");
+          return prev + 6;
+        } else if (prev < 65) {
+          setParsingStatusText("Extracting technical specifications & operating limits with Gemini Multimodal AI...");
+          return prev + 5;
+        } else if (prev < 88) {
+          setParsingStatusText("Mapping operational applications, certifications & commercial terms...");
+          return prev + 3;
+        } else if (prev < 96) {
+          setParsingStatusText("Validating Open Knowledge Format (OKF) schema & parameter integrity...");
+          return prev + 1;
+        }
+        return 96;
+      });
+    }, 700);
 
     try {
       const draft: ExtractedOfferingDraft = await simulateAIExtractionFromDocument(
@@ -1098,8 +1140,9 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
         offeringType
       );
 
+      clearInterval(progressInterval);
       setParsingProgress(100);
-      setParsingStatusText("Extraction complete. Generating structured draft...");
+      setParsingStatusText("Extraction complete! Populating structured sovereign offering draft...");
 
       setTimeout(() => {
         // Apply extracted draft
@@ -1116,10 +1159,11 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
 
         if (draft.commercialInformation) {
           setCommercialInfo(draft.commercialInformation);
-          if (draft.commercialInformation.price) {
-            setPrice(draft.commercialInformation.price);
-          } else if (draft.commercialInformation.pricingGuidance) {
-            setPrice(draft.commercialInformation.pricingGuidance);
+          const rawPrice = draft.commercialInformation.price?.trim() || "";
+          if (/\d/.test(rawPrice)) {
+            setPrice(rawPrice);
+          } else {
+            setPrice("");
           }
           if (draft.commercialInformation.currency) {
             setCurrency(draft.commercialInformation.currency);
@@ -1127,6 +1171,8 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
           if (draft.commercialInformation.pricingType) {
             setPricingType(draft.commercialInformation.pricingType);
           }
+        } else {
+          setPrice("");
         }
 
         if (draft.serviceScope) setServiceScope(draft.serviceScope);
@@ -1145,11 +1191,14 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
           setOfferingOKFDoc(draft.okfDocument);
         }
 
-        setCurrentStep("REVIEW_DRAFT");
+        setErrorMessage(null);
+        _setCurrentStep("REVIEW_DRAFT");
       }, 350);
     } catch (err: any) {
+      clearInterval(progressInterval);
+      console.error("[OfferingCreationWizardModal] AI Extraction error:", err);
       setErrorMessage(err?.message || "Failed to extract data from document.");
-      setCurrentStep("DOCUMENT_INGEST");
+      _setCurrentStep("DOCUMENT_INGEST");
     }
   };
 
@@ -1190,100 +1239,90 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       setMediaList((prev) => [...prev, ...newMediaItems]);
     }
 
-    // 2. Add documents (PDFs, DOCX, etc.) strictly to Technical Documents (sourceFilesList & groundingSources)
+    // 2. Add documents (PDFs, Excel, DOCX, etc.) strictly to Technical Documents (sourceFilesList & groundingSources)
     if (documents.length > 0) {
-      setSourceFilesList((prev) => [
-        ...prev,
-        ...documents.map((picked) => ({
-          name: picked.name,
-          size: picked.sizeBytes,
-          origin: "GOOGLE_DRIVE" as const,
-          drivePath: picked.url || `Google Drive / ${picked.name}`,
-          url: picked.url,
-          isGroundingSource: true,
-          isDownloadable: true,
-        })),
-      ]);
+      const isDocumentCreationStep = currentStep === "DOCUMENT_INGEST" || currentStep === "METHOD_CHOICE";
+      if (isDocumentCreationStep) {
+        _setCurrentStep("PARSING");
+        setParsingProgress(15);
+        setParsingStatusText("Downloading & ingesting Google Drive technical documents...");
+      }
 
-      const newSources: OfferingGroundingSource[] = documents.map((f, i) => ({
-        id: `src-gdrive-${Date.now()}-${i}`,
-        title: f.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " "),
-        filename: f.name,
-        fileType: f.name.split(".").pop()?.toUpperCase() || "PDF",
-        size: f.sizeBytes ? `${(f.sizeBytes / 1024 / 1024).toFixed(1)} MB` : "Drive Document",
-        url: f.url || `https://drive.google.com/file/d/${f.id}/view`,
-        drivePath: f.url || `Google Drive / ${f.name}`,
-        uploadedAt: new Date().toISOString(),
-        sourceConfidence: 100,
-        extractedFieldsCount: 1,
-        syncStatus: "SYNCED",
-        syncEnabled: true,
-        isDownloadableDocument: true,
-        isGroundingSource: true,
-      }));
-      setGroundingSources((prev) => [...prev.filter((s) => !documents.some((d) => d.name === s.filename)), ...newSources]);
+      // Fetch all documents from Google Drive concurrently
+      Promise.all(
+        documents.map(async (doc) => {
+          let b64: string | null = null;
+          let textContent = "";
+          try {
+            [b64, textContent] = await Promise.all([
+              fetchGoogleDriveFileBase64(doc.id).catch(() => null),
+              fetchGoogleDriveFileContent(doc.id, doc.mimeType).catch(() => ""),
+            ]);
 
-      // Immediately ingest file content, create OKF, and save to Firestore
-      documents.forEach(async (doc) => {
-        try {
-          const [b64, textContent] = await Promise.all([
-            fetchGoogleDriveFileBase64(doc.id).catch(() => null),
-            fetchGoogleDriveFileContent(doc.id, doc.mimeType).catch(() => ""),
-          ]);
-
-          if (b64 || textContent) {
             if (b64) {
               cachePdfBase64(doc.name, b64);
               cachePdfBase64(doc.name.toLowerCase(), b64);
               cachePdfBase64(doc.id, b64);
               if (doc.url) cachePdfBase64(doc.url, b64);
             }
-
-            setSourceFilesList((prev) =>
-              prev.map((s) => {
-                if (s.name === doc.name) {
-                  return {
-                    ...s,
-                    base64Data: b64 || (s as any).base64Data,
-                    content: textContent || (s as any).content,
-                  };
-                }
-                return s;
-              })
-            );
-
-            setGroundingSources((prev) =>
-              prev.map((s) => {
-                if (s.filename === doc.name) {
-                  return {
-                    ...s,
-                    base64Data: b64 || (s as any).base64Data,
-                    extractedText: textContent || s.extractedText,
-                    summary: textContent ? textContent.slice(0, 500) : s.summary,
-                  };
-                }
-                return s;
-              })
-            );
-
-            // Create and persist OKF Document to Firestore
-            const okfDoc = buildOKFDocument({
-              title: doc.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " "),
-              companyId: companyId || (initialOffering as any)?.companyId || "common",
-              offeringId: initialOffering?.id,
-              entityType: offeringType === "service" ? "SERVICE" : "PRODUCT",
-              specifications: [],
-              certifications: [],
-              operationalBoundaries: [],
-              summaryText: textContent ? textContent.slice(0, 500) : `${doc.name} Technical Document`,
-              rawContent: textContent || `${doc.name} Technical Document`,
-              sourceOrigin: "GOOGLE_DRIVE",
-            });
-
-            await saveOKFDocumentToFirestore(okfDoc);
+          } catch (e) {
+            console.warn("[OfferingCreationWizardModal] Drive document fetch warning:", doc.name, e);
           }
-        } catch (e) {
-          console.warn("[OfferingCreationWizardModal] Background Firestore OKF ingestion:", e);
+
+          const parsedDocText = extractTextFromSpreadsheetOrDoc(doc.name, b64 || undefined, textContent || undefined);
+          const finalContent = parsedDocText || textContent || undefined;
+
+          return {
+            doc,
+            b64: b64 || undefined,
+            textContent: finalContent,
+          };
+        })
+      ).then((resolved) => {
+        const newFiles = resolved.map(({ doc, b64, textContent }) => ({
+          name: doc.name,
+          size: doc.sizeBytes || 1024 * 1024,
+          origin: "GOOGLE_DRIVE" as const,
+          drivePath: doc.url || `Google Drive / ${doc.name}`,
+          url: doc.url,
+          isGroundingSource: true,
+          isDownloadable: true,
+          base64Data: b64,
+          content: textContent,
+        }));
+
+        const newSources: OfferingGroundingSource[] = resolved.map(({ doc, b64, textContent }, i) => ({
+          id: `src-gdrive-${Date.now()}-${i}`,
+          title: doc.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " "),
+          filename: doc.name,
+          fileType: doc.name.split(".").pop()?.toUpperCase() || "PDF",
+          size: doc.sizeBytes ? `${(doc.sizeBytes / 1024 / 1024).toFixed(1)} MB` : "Drive Document",
+          url: doc.url || `https://drive.google.com/file/d/${doc.id}/view`,
+          drivePath: doc.url || `Google Drive / ${doc.name}`,
+          uploadedAt: new Date().toISOString(),
+          sourceConfidence: 100,
+          extractedFieldsCount: 1,
+          syncStatus: "SYNCED",
+          syncEnabled: true,
+          isDownloadableDocument: true,
+          isGroundingSource: true,
+          base64Data: b64,
+          extractedText: textContent,
+          summary: textContent ? textContent.slice(0, 500) : `${doc.name} Technical Document`,
+        }));
+
+        setSourceFilesList((prev) => [
+          ...prev.filter((s) => !newFiles.some((nf) => nf.name === s.name)),
+          ...newFiles,
+        ]);
+        setGroundingSources((prev) => [
+          ...prev.filter((s) => !newSources.some((ns) => ns.filename === s.filename)),
+          ...newSources,
+        ]);
+
+        // If in wizard creation mode, automatically trigger AI extraction!
+        if (isDocumentCreationStep) {
+          handleRunExtraction(newFiles);
         }
       });
     }
@@ -1420,67 +1459,74 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
     const fileArray = Array.from(files);
     if (fileArray.length === 0) return;
 
-    const newFiles: Array<{
-      name: string;
-      size: number;
-      type: string;
-      origin: "COMPUTER";
-      isGroundingSource: boolean;
-      isDownloadable: boolean;
-      base64Data?: string;
-    }> = [];
+    // Immediately show parsing state to eliminate perceived latency
+    _setCurrentStep("PARSING");
+    setParsingProgress(12);
+    setParsingStatusText("Reading document binary into memory...");
 
-    const newSources: OfferingGroundingSource[] = [];
-
-    for (const f of fileArray) {
-      let b64: string | undefined;
-      try {
-        b64 = await readFileAsBase64(f);
-        if (b64) {
-          cachePdfBase64(f.name, b64);
-          cachePdfBase64(f.name.toLowerCase(), b64);
+    // Read all files in parallel
+    const readResults = await Promise.all(
+      fileArray.map(async (f) => {
+        let b64: string | undefined;
+        try {
+          b64 = await readFileAsBase64(f);
+          if (b64) {
+            cachePdfBase64(f.name, b64);
+            cachePdfBase64(f.name.toLowerCase(), b64);
+          }
+        } catch (err) {
+          console.warn("Could not read file base64:", err);
         }
-      } catch (err) {
-        console.warn("Could not read file base64:", err);
-      }
 
-      newFiles.push({
-        name: f.name,
-        size: f.size,
-        type: f.type,
-        origin: "COMPUTER",
-        isGroundingSource: true,
-        isDownloadable: true,
-        base64Data: b64,
-      });
+        const cleanTitle = f.name
+          .replace(/\.[^/.]+$/, "")
+          .replace(/[-_]/g, " ")
+          .replace(/\b\w/g, (c) => c.toUpperCase());
 
-      const cleanTitle = f.name
-        .replace(/\.[^/.]+$/, "")
-        .replace(/[-_]/g, " ")
-        .replace(/\b\w/g, (c) => c.toUpperCase());
+        const extractedText = extractTextFromSpreadsheetOrDoc(f.name, b64);
 
-      newSources.push({
-        id: `src-local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        title: cleanTitle,
-        filename: f.name,
-        fileType: f.name.split(".").pop()?.toUpperCase() || "PDF",
-        size: formatFileSize(f.size),
-        uploadedAt: new Date().toISOString(),
-        sourceConfidence: 100,
-        extractedFieldsCount: 1,
-        syncStatus: "SYNCED",
-        syncEnabled: true,
-        isDownloadableDocument: true,
-        isGroundingSource: true,
-        base64Data: b64,
-      });
-    }
+        const newFile = {
+          name: f.name,
+          size: f.size,
+          type: f.type,
+          origin: "COMPUTER" as const,
+          isGroundingSource: true,
+          isDownloadable: true,
+          base64Data: b64,
+          content: extractedText || undefined,
+        };
+
+        const newSource: OfferingGroundingSource = {
+          id: `src-local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          title: cleanTitle,
+          filename: f.name,
+          fileType: f.name.split(".").pop()?.toUpperCase() || "PDF",
+          size: formatFileSize(f.size),
+          uploadedAt: new Date().toISOString(),
+          sourceConfidence: 100,
+          extractedFieldsCount: 1,
+          syncStatus: "SYNCED",
+          syncEnabled: true,
+          isDownloadableDocument: true,
+          isGroundingSource: true,
+          base64Data: b64,
+        };
+
+        return { newFile, newSource };
+      })
+    );
+
+    const newFiles = readResults.map((r) => r.newFile);
+    const newSources = readResults.map((r) => r.newSource);
 
     setSourceFilesList((prev) => [...prev, ...newFiles]);
     setGroundingSources((prev) => [
       ...prev.filter((s) => !newFiles.some((nf) => nf.name === s.filename)),
       ...newSources,
     ]);
+
+    // Directly trigger AI extraction immediately upon upload
+    handleRunExtraction(newFiles);
   };
 
   // Format file size
@@ -1614,11 +1660,11 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   prev.map((s) =>
                     s.filename === file.name
                       ? {
-                          ...s,
-                          extractedText: fullText,
-                          summary: draft.shortDescription || draft.detailedDescription,
-                          extractedFieldsCount: draft.extractedFieldsCount,
-                        }
+                        ...s,
+                        extractedText: fullText,
+                        summary: draft.shortDescription || draft.detailedDescription,
+                        extractedFieldsCount: draft.extractedFieldsCount,
+                      }
                       : s
                   )
                 );
@@ -1629,6 +1675,22 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     const newSpecsToAdd = draft.specifications.filter((sp) => !existingKeys.has(sp.key.toLowerCase().trim()));
                     return [...prevSpecs, ...newSpecsToAdd];
                   });
+                }
+
+                if (draft.applications && draft.applications.length > 0) {
+                  setApplications((prev) => Array.from(new Set([...prev, ...draft.applications])));
+                }
+                if (draft.certifications && draft.certifications.length > 0) {
+                  setCertifications((prev) => Array.from(new Set([...prev, ...draft.certifications])));
+                }
+                if (draft.standards && draft.standards.length > 0) {
+                  setStandards((prev) => Array.from(new Set([...prev, ...draft.standards])));
+                }
+                if (draft.shortDescription) {
+                  setShortDescription((prev) => (prev ? prev : draft.shortDescription));
+                }
+                if (draft.detailedDescription) {
+                  setDetailedDescription((prev) => (prev ? prev : draft.detailedDescription));
                 }
 
                 if (draft.okfDocument) {
@@ -1723,7 +1785,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
     setMediaList((prev) => {
       const target = prev.find((m) => m.id === id);
       if (target && target.url && target.url.includes("firebasestorage.app")) {
-        deleteFileFromStorage(target.url).catch(() => {});
+        deleteFileFromStorage(target.url).catch(() => { });
       }
       return prev.filter((m) => m.id !== id);
     });
@@ -1801,7 +1863,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
   };
 
   // Save Final Offering
-  const handleFinalSave = (publishStatus: "ACTIVE" | "DRAFT" = "ACTIVE") => {
+  const [isSavingOffering, setIsSavingOffering] = useState(false);
+
+  const handleFinalSave = async (publishStatus: "ACTIVE" | "DRAFT" = "ACTIVE") => {
+    if (isSavingOffering) return;
     setErrorMessage(null);
 
     if (!name.trim()) {
@@ -1810,9 +1875,23 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       return;
     }
 
-    if (publishStatus === "ACTIVE" && !isEditing && activeOfferingsCount >= maxActiveLimit) {
+    const isUnlimited = Boolean(
+      isReservedCompany ||
+      maxActiveLimit >= 999 ||
+      companyId.toLowerCase().includes("demo") ||
+      (initialOffering as any)?.isReserved ||
+      (initialOffering as any)?.isDemo
+    );
+
+    if (!isPassiveMode && publishStatus === "ACTIVE" && !isEditing && !isUnlimited && activeOfferingsCount >= maxActiveLimit) {
       setErrorMessage(
-        `Active offering limit (${maxActiveLimit}) reached. Please save as Draft or archive existing offerings first.`
+        `Active offering limit (${maxActiveLimit}) reached. Please save as Draft, add as a Passive Product, or archive existing offerings first.`
+      );
+      return;
+    }
+    if (isPassiveMode && !isEditing && !isUnlimited && passiveOfferingsCount >= maxPassiveLimit) {
+      setErrorMessage(
+        `Passive product limit (${maxPassiveLimit}) reached for your current plan. Please upgrade your plan to add more passive products.`
       );
       return;
     }
@@ -1915,22 +1994,46 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       },
     });
 
+    const allPhotos = effectiveMediaList
+      .filter((m) => m && m.url && m.type !== "drawing" && !m.url.toLowerCase().includes(".pdf"))
+      .map((m) => m.url);
+    const coverMedia =
+      effectiveMediaList.find((m) => m.isCover && !m.url?.toLowerCase().includes(".pdf")) ||
+      effectiveMediaList.find((m) => m.type !== "drawing" && !m.url?.toLowerCase().includes(".pdf")) ||
+      effectiveMediaList[0];
+    const coverUrl = coverMedia?.url || (allPhotos.length > 0 ? allPhotos[0] : "");
+
+    const offeringId = initialOffering?.id || `${offeringType === "product" ? "prod" : "serv"}-${companyId}-${Date.now()}`;
+    const resolvedDigitalId =
+      (initialOffering?.digitalId && /^mw-\d{6}-[a-z0-9]{4,8}$/i.test(initialOffering.digitalId)
+        ? initialOffering.digitalId.toLowerCase()
+        : generateDeterministicDigitalId(offeringId));
+
     const finalOffering: CompanyOffering = {
-      id: initialOffering?.id || `${offeringType === "product" ? "prod" : "serv"}-${companyId}-${Date.now()}`,
+      id: offeringId,
+      digitalId: resolvedDigitalId,
+      vesselType: (vesselType || undefined) as VesselDigitalIdType | undefined,
+      registeredPort: registeredPort.trim() || undefined,
       companyId,
       name: name.trim(),
       type: offeringType,
       category: category.trim(),
-      code: code.trim() || `MW-${name.slice(0, 3).toUpperCase().replace(/\s/g, "")}-01`,
+      code: code.trim() || undefined,
       sku: code.trim() || undefined,
       shortDescription: shortDescription.trim(),
       detailedDescription: detailedDescription.trim() || shortDescription.trim(),
-      status: publishStatus,
+      status: isPassiveMode ? "PASSIVE" : publishStatus,
+      isPassiveOnly: isPassiveMode,
       specifications: specsRecord,
       technicalBlueprint,
       applications: applications.filter(Boolean),
       certifications: certifications.filter(Boolean),
       standards: standards.filter(Boolean),
+      coverImage: coverUrl || undefined,
+      primaryImage: coverUrl || undefined,
+      imageUrl: coverUrl || undefined,
+      images: allPhotos.length > 0 ? allPhotos : undefined,
+      gallery: allPhotos.length > 0 ? allPhotos : undefined,
       mediaReferences: effectiveMediaList,
       media: effectiveMediaList,
       price: offeringType === "product" ? (price.trim() || undefined) : undefined,
@@ -1951,12 +2054,12 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       googleDriveSync:
         sourceTab === "GOOGLE_DRIVE"
           ? ({
-              folderId: selectedDriveFolderId,
-              folderPath: selectedDriveFolderId ? `/GoogleDrive/Folders/${selectedDriveFolderId}` : "/MarineWorld/Offerings/",
-              autoSyncEnabled: true,
-              lastSyncAt: new Date().toISOString(),
-              fileCount: sourceFilesList.filter((f) => f.origin === "GOOGLE_DRIVE").length,
-            } as any)
+            folderId: selectedDriveFolderId,
+            folderPath: selectedDriveFolderId ? `/GoogleDrive/Folders/${selectedDriveFolderId}` : "/MarineWorld/Offerings/",
+            autoSyncEnabled: true,
+            lastSyncAt: new Date().toISOString(),
+            fileCount: sourceFilesList.filter((f) => f.origin === "GOOGLE_DRIVE").length,
+          } as any)
           : initialOffering?.googleDriveSync,
       aiAdvisorConfig: {
         enabled: true,
@@ -1988,8 +2091,16 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       }
     });
 
-    onSaveOffering(finalOffering);
-    onClose();
+    setIsSavingOffering(true);
+    try {
+      await onSaveOffering(finalOffering);
+      onClose();
+    } catch (err: any) {
+      console.error("[OfferingCreationWizardModal] Error saving offering:", err);
+      setErrorMessage(err?.message || "Failed to save offering.");
+    } finally {
+      setIsSavingOffering(false);
+    }
   };
 
   return (
@@ -2003,7 +2114,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
 
       {/* Main Container */}
       <div className="relative w-full max-w-6xl xl:max-w-7xl h-[94vh] max-h-[96vh] bg-white rounded-2xl border border-line shadow-2xl flex flex-col overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-200">
-        
+
         {/* Header Bar */}
         <div className="px-5 sm:px-6 py-3.5 border-b border-line flex items-center justify-between gap-4 bg-white shrink-0">
           <div className="flex items-center gap-3">
@@ -2044,11 +2155,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     key={s.key}
                     type="button"
                     onClick={() => setCurrentStep(s.key as any)}
-                    className={`px-2.5 py-1 rounded-lg transition font-bold cursor-pointer ${
-                      isActive
-                        ? "bg-royal text-white shadow-2xs"
-                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-                    }`}
+                    className={`px-2.5 py-1 rounded-lg transition font-bold cursor-pointer ${isActive
+                      ? "bg-royal text-white shadow-2xs"
+                      : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                      }`}
                   >
                     {s.label}
                   </button>
@@ -2081,7 +2191,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
 
         {/* Body Area */}
         <div className="flex-1 overflow-y-auto p-6 bg-slate-50/40">
-          
+
           {/* ========================================================================= */}
           {/* STEP 1: METHOD_CHOICE                                                     */}
           {/* ========================================================================= */}
@@ -2102,11 +2212,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   <button
                     type="button"
                     onClick={() => setOfferingType("product")}
-                    className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${
-                      offeringType === "product"
-                        ? "bg-royal text-white shadow-2xs"
-                        : "text-stone hover:text-graphite"
-                    }`}
+                    className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${offeringType === "product"
+                      ? "bg-royal text-white shadow-2xs"
+                      : "text-stone hover:text-graphite"
+                      }`}
                   >
                     <Package className="w-4 h-4" />
                     <span>Commercial Product</span>
@@ -2114,11 +2223,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   <button
                     type="button"
                     onClick={() => setOfferingType("service")}
-                    className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${
-                      offeringType === "service"
-                        ? "bg-royal text-white shadow-2xs"
-                        : "text-stone hover:text-graphite"
-                    }`}
+                    className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${offeringType === "service"
+                      ? "bg-royal text-white shadow-2xs"
+                      : "text-stone hover:text-graphite"
+                      }`}
                   >
                     <Wrench className="w-4 h-4" />
                     <span>Operational Service</span>
@@ -2268,11 +2376,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setSourceTab("COMPUTER")}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${
-                    sourceTab === "COMPUTER"
-                      ? "bg-royal text-white shadow-2xs"
-                      : "text-stone hover:text-graphite hover:bg-slate-100"
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${sourceTab === "COMPUTER"
+                    ? "bg-royal text-white shadow-2xs"
+                    : "text-stone hover:text-graphite hover:bg-slate-100"
+                    }`}
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>UPLOAD FROM COMPUTER</span>
@@ -2281,11 +2388,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setSourceTab("GOOGLE_DRIVE")}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${
-                    sourceTab === "GOOGLE_DRIVE"
-                      ? "bg-royal text-white shadow-2xs"
-                      : "text-stone hover:text-graphite hover:bg-slate-100"
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${sourceTab === "GOOGLE_DRIVE"
+                    ? "bg-royal text-white shadow-2xs"
+                    : "text-stone hover:text-graphite hover:bg-slate-100"
+                    }`}
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
                   <span>GOOGLE DRIVE</span>
@@ -2294,11 +2400,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setSourceTab("URL")}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${
-                    sourceTab === "URL"
-                      ? "bg-royal text-white shadow-2xs"
-                      : "text-stone hover:text-graphite hover:bg-slate-100"
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${sourceTab === "URL"
+                    ? "bg-royal text-white shadow-2xs"
+                    : "text-stone hover:text-graphite hover:bg-slate-100"
+                    }`}
                 >
                   <Globe className="w-3.5 h-3.5" />
                   <span>PASTE FILE URL</span>
@@ -2307,11 +2412,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setSourceTab("PRESETS")}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${
-                    sourceTab === "PRESETS"
-                      ? "bg-royal text-white shadow-2xs"
-                      : "text-stone hover:text-graphite hover:bg-slate-100"
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${sourceTab === "PRESETS"
+                    ? "bg-royal text-white shadow-2xs"
+                    : "text-stone hover:text-graphite hover:bg-slate-100"
+                    }`}
                 >
                   <FileText className="w-3.5 h-3.5" />
                   <span>PRESETS & KNOWLEDGE</span>
@@ -2562,11 +2666,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                               setSelectedKnowledgeDocId(kdoc.id);
                               setSelectedPresetId("");
                             }}
-                            className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2.5 ${
-                              selectedKnowledgeDocId === kdoc.id
-                                ? "border-royal bg-royal/10 shadow-2xs"
-                                : "border-line bg-white hover:border-slate-400"
-                            }`}
+                            className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2.5 ${selectedKnowledgeDocId === kdoc.id
+                              ? "border-royal bg-royal/10 shadow-2xs"
+                              : "border-line bg-white hover:border-slate-400"
+                              }`}
                           >
                             <BookOpen className="w-4 h-4 text-royal shrink-0" />
                             <div className="min-w-0 flex-1">
@@ -2609,7 +2712,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     !selectedPresetId &&
                     !selectedKnowledgeDocId
                   }
-                  onClick={handleRunExtraction}
+                  onClick={() => handleRunExtraction()}
                   className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-royal hover:bg-royal/90 disabled:opacity-50 text-white text-xs font-bold shadow-md cursor-pointer transition uppercase tracking-wider"
                 >
                   <Cpu className="w-4 h-4" />
@@ -2788,17 +2891,90 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                      Catalog Code / SKU
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider flex items-center justify-between">
+                      <span>SKU Code</span>
+                      <span className="text-[10px] font-normal text-stone normal-case">Optional</span>
                     </label>
                     <input
                       type="text"
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
-                      placeholder="e.g. AM-ROV4-X300"
+                      placeholder="e.g. SKU-AM-ROV4-X300 (leave empty to hide)"
                       className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono font-bold text-graphite focus:outline-hidden focus:border-royal"
                     />
                   </div>
+                </div>
+
+                {/* Sovereign Digital ID: Vessel Type (Dynamic UI Heading) & Registered Port */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-blue-200/70 bg-blue-50/30">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider flex items-center justify-between">
+                      <span>Vessel / Asset ID Type</span>
+                      <span className="text-[10px] font-normal text-stone normal-case">Dynamic UI Title</span>
+                    </label>
+                    <select
+                      value={vesselType}
+                      onChange={(e) => setVesselType(e.target.value as VesselDigitalIdType | "")}
+                      className="w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold text-graphite focus:outline-hidden focus:border-royal"
+                    >
+                      <option value="">Auto-detect from Category / Name</option>
+                      <option value="MOTOR_YACHT">MOTOR YACHT ID (Motoryat)</option>
+                      <option value="SAILING_YACHT">SAILING YACHT ID (Yelkenli Yat)</option>
+                      <option value="CATAMARAN">CATAMARAN ID (Katamaran)</option>
+                      <option value="BOAT">BOAT ID (Tekne / Bot)</option>
+                      <option value="VESSEL">VESSEL ID (Genel / Ticari Gemi)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider flex items-center justify-between">
+                      <span>Registered Port / Hub</span>
+                      <span className="text-[10px] font-normal text-stone normal-case">URL Location</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={registeredPort}
+                      onChange={(e) => setRegisteredPort(e.target.value)}
+                      placeholder="e.g. Bodrum, Monaco, Gocek, Istanbul"
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-bold text-graphite focus:outline-hidden focus:border-royal"
+                    />
+                  </div>
+                </div>
+
+                {/* Visibility Toggle: Active vs Passive (Link-Only) */}
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isPassiveMode
+                      ? "bg-indigo-50/70 border-indigo-200"
+                      : "bg-slate-50/70 border-line"
+                  }`}
+                >
+                  <label className={`flex items-start gap-2.5 text-xs ${mustBePassive ? "cursor-not-allowed" : "cursor-pointer"}`}>
+                    <input
+                      type="checkbox"
+                      checked={isPassiveMode}
+                      disabled={mustBePassive}
+                      onChange={(e) => {
+                        if (!mustBePassive) setIsPassiveMode(e.target.checked);
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:cursor-not-allowed"
+                    />
+                    <div>
+                      <div className="font-bold text-graphite flex items-center gap-2 flex-wrap">
+                        <span>Save as Inventory URL Product</span>
+                        {mustBePassive && (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-mono font-bold uppercase">
+                            AUTO INVENTORY URL · ACTIVE LIMIT FULL
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-stone mt-0.5">
+                        {mustBePassive
+                          ? `Your active product limit (${activeOfferingsCount}/${maxActiveLimit}) is full. This item will automatically be added to Inventory URL (${passiveOfferingsCount}/${maxPassiveLimit}) and will be visible only via its copied link.`
+                          : "Hidden on your public company page; accessible only to visitors who open its copied direct URL."}
+                      </p>
+                    </div>
+                  </label>
                 </div>
 
                 <div className="space-y-1">
@@ -2936,11 +3112,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                           key={param}
                           type="button"
                           onClick={() => handleAddSpecWithKey(param)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer flex items-center gap-1 ${
-                            alreadyExists
-                              ? "bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200"
-                              : "bg-mist hover:bg-royal/10 border-line hover:border-royal/30 text-graphite hover:text-royal"
-                          }`}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer flex items-center gap-1 ${alreadyExists
+                            ? "bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200"
+                            : "bg-mist hover:bg-royal/10 border-line hover:border-royal/30 text-graphite hover:text-royal"
+                            }`}
                         >
                           <Plus className="w-3 h-3 text-royal" />
                           <span>{param}</span>
@@ -3127,163 +3302,163 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
               </div>
 
               {/* Form Section 4: Commercial Information */}
-                {/* Form Section 4: Commercial Information & Pricing */}
-                <div className="rounded-2xl border border-line bg-white p-5 space-y-4 shadow-xs">
-                  <div className="flex items-center justify-between border-b border-line pb-2">
-                    <div className="flex items-center gap-2 font-mono text-[11px] font-bold text-graphite uppercase tracking-wider">
-                      <FileBadge className="w-4 h-4 text-royal" />
-                      <span>3. Commercial Information & RFQ Parameters</span>
+              {/* Form Section 4: Commercial Information & Pricing */}
+              <div className="rounded-2xl border border-line bg-white p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between border-b border-line pb-2">
+                  <div className="flex items-center gap-2 font-mono text-[11px] font-bold text-graphite uppercase tracking-wider">
+                    <FileBadge className="w-4 h-4 text-royal" />
+                    <span>3. Commercial Information & RFQ Parameters</span>
+                  </div>
+                  {offeringType === "product" && (
+                    <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      COMMERCIAL PRICING ENABLED
+                    </span>
+                  )}
+                </div>
+
+                {/* Dedicated Product Price Row */}
+                {offeringType === "product" && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-line/80 space-y-3">
+                    <div className="text-xs font-bold text-graphite uppercase tracking-wider flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      <span>Product Pricing & Currency</span>
                     </div>
-                    {offeringType === "product" && (
-                      <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        COMMERCIAL PRICING ENABLED
-                      </span>
-                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {/* 1. Price Amount */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-graphite uppercase tracking-wider flex items-center justify-between">
+                          <span>Price / Unit Price</span>
+                          <span className="text-[10px] text-stone font-normal">e.g. 250.00</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={price}
+                          onChange={(e) => setPrice(e.target.value)}
+                          placeholder="e.g. 250.00 or $250"
+                          className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-semibold text-graphite focus:border-royal focus:ring-1 focus:ring-royal/20"
+                        />
+                      </div>
+
+                      {/* 2. Currency */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-graphite uppercase tracking-wider">
+                          Currency
+                        </label>
+                        <select
+                          value={currency}
+                          onChange={(e) => setCurrency(e.target.value)}
+                          className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-mono font-bold text-graphite focus:border-royal"
+                        >
+                          <option value="USD">USD ($ - US Dollar)</option>
+                          <option value="EUR">EUR (€ - Euro)</option>
+                          <option value="TRY">TRY (₺ - Turkish Lira)</option>
+                          <option value="GBP">GBP (£ - British Pound)</option>
+                          <option value="AED">AED (د.إ - UAE Dirham)</option>
+                          <option value="SGD">SGD (S$ - Singapore Dollar)</option>
+                        </select>
+                      </div>
+
+                      {/* 3. Pricing Model */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-graphite uppercase tracking-wider">
+                          Pricing Model
+                        </label>
+                        <select
+                          value={pricingType}
+                          onChange={(e) => setPricingType(e.target.value)}
+                          className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-bold text-graphite focus:border-royal"
+                        >
+                          <option value="FIXED">Fixed Price (Unit)</option>
+                          <option value="STARTING_FROM">Starting From</option>
+                          <option value="UPON_REQUEST">Upon Request / RFQ</option>
+                          <option value="TIERED">Volume Tiered</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
+                      Pricing Guidance / RFQ Note
+                    </label>
+                    <input
+                      type="text"
+                      value={commercialInfo.pricingGuidance || ""}
+                      onChange={(e) => setCommercialInfo({ ...commercialInfo, pricingGuidance: e.target.value })}
+                      placeholder={offeringType === "product" ? "e.g. Volume discounts available on RFQ" : "e.g. Available upon commercial inquiry"}
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs text-graphite"
+                    />
                   </div>
 
-                  {/* Dedicated Product Price Row */}
-                  {offeringType === "product" && (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-line/80 space-y-3">
-                      <div className="text-xs font-bold text-graphite uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        <span>Product Pricing & Currency</span>
-                      </div>
-                      
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {/* 1. Price Amount */}
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-graphite uppercase tracking-wider flex items-center justify-between">
-                            <span>Price / Unit Price</span>
-                            <span className="text-[10px] text-stone font-normal">e.g. 250.00</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={price}
-                            onChange={(e) => setPrice(e.target.value)}
-                            placeholder="e.g. 250.00 or $250"
-                            className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-semibold text-graphite focus:border-royal focus:ring-1 focus:ring-royal/20"
-                          />
-                        </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
+                      Standard Incoterms
+                    </label>
+                    <input
+                      type="text"
+                      value={commercialInfo.incoterms || ""}
+                      onChange={(e) => setCommercialInfo({ ...commercialInfo, incoterms: e.target.value })}
+                      placeholder="e.g. EXW / FOB Shipyard Gate"
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
+                    />
+                  </div>
 
-                        {/* 2. Currency */}
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-graphite uppercase tracking-wider">
-                            Currency
-                          </label>
-                          <select
-                            value={currency}
-                            onChange={(e) => setCurrency(e.target.value)}
-                            className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-mono font-bold text-graphite focus:border-royal"
-                          >
-                            <option value="USD">USD ($ - US Dollar)</option>
-                            <option value="EUR">EUR (€ - Euro)</option>
-                            <option value="TRY">TRY (₺ - Turkish Lira)</option>
-                            <option value="GBP">GBP (£ - British Pound)</option>
-                            <option value="AED">AED (د.إ - UAE Dirham)</option>
-                            <option value="SGD">SGD (S$ - Singapore Dollar)</option>
-                          </select>
-                        </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
+                      Lead Time
+                    </label>
+                    <input
+                      type="text"
+                      value={commercialInfo.leadTime || ""}
+                      onChange={(e) => setCommercialInfo({ ...commercialInfo, leadTime: e.target.value })}
+                      placeholder="e.g. 4 to 8 Weeks"
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
+                    />
+                  </div>
 
-                        {/* 3. Pricing Model */}
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-graphite uppercase tracking-wider">
-                            Pricing Model
-                          </label>
-                          <select
-                            value={pricingType}
-                            onChange={(e) => setPricingType(e.target.value)}
-                            className="w-full px-3.5 py-2 rounded-xl border border-line bg-white text-xs font-bold text-graphite focus:border-royal"
-                          >
-                            <option value="FIXED">Fixed Price (Unit)</option>
-                            <option value="STARTING_FROM">Starting From</option>
-                            <option value="UPON_REQUEST">Upon Request / RFQ</option>
-                            <option value="TIERED">Volume Tiered</option>
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
+                      Availability Status
+                    </label>
+                    <input
+                      type="text"
+                      value={commercialInfo.availability || ""}
+                      onChange={(e) => setCommercialInfo({ ...commercialInfo, availability: e.target.value })}
+                      placeholder="e.g. IN STOCK / BUILT TO ORDER"
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
+                    />
+                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                        Pricing Guidance / RFQ Note
-                      </label>
-                      <input
-                        type="text"
-                        value={commercialInfo.pricingGuidance || ""}
-                        onChange={(e) => setCommercialInfo({ ...commercialInfo, pricingGuidance: e.target.value })}
-                        placeholder={offeringType === "product" ? "e.g. Volume discounts available on RFQ" : "e.g. Available upon commercial inquiry"}
-                        className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs text-graphite"
-                      />
-                    </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
+                      Minimum Order / Scope
+                    </label>
+                    <input
+                      type="text"
+                      value={commercialInfo.minOrderQty || ""}
+                      onChange={(e) => setCommercialInfo({ ...commercialInfo, minOrderQty: e.target.value })}
+                      placeholder="e.g. 1 Unit / Scope"
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
+                    />
+                  </div>
 
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                        Standard Incoterms
-                      </label>
-                      <input
-                        type="text"
-                        value={commercialInfo.incoterms || ""}
-                        onChange={(e) => setCommercialInfo({ ...commercialInfo, incoterms: e.target.value })}
-                        placeholder="e.g. EXW / FOB Shipyard Gate"
-                        className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                        Lead Time
-                      </label>
-                      <input
-                        type="text"
-                        value={commercialInfo.leadTime || ""}
-                        onChange={(e) => setCommercialInfo({ ...commercialInfo, leadTime: e.target.value })}
-                        placeholder="e.g. 4 to 8 Weeks"
-                        className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                        Availability Status
-                      </label>
-                      <input
-                        type="text"
-                        value={commercialInfo.availability || ""}
-                        onChange={(e) => setCommercialInfo({ ...commercialInfo, availability: e.target.value })}
-                        placeholder="e.g. IN STOCK / BUILT TO ORDER"
-                        className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                        Minimum Order / Scope
-                      </label>
-                      <input
-                        type="text"
-                        value={commercialInfo.minOrderQty || ""}
-                        onChange={(e) => setCommercialInfo({ ...commercialInfo, minOrderQty: e.target.value })}
-                        placeholder="e.g. 1 Unit / Scope"
-                        className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs font-mono text-graphite"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-graphite uppercase tracking-wider">
-                        Warranty Coverage
-                      </label>
-                      <input
-                        type="text"
-                        value={commercialInfo.warranty || ""}
-                        onChange={(e) => setCommercialInfo({ ...commercialInfo, warranty: e.target.value })}
-                        placeholder="e.g. 24-Month Comprehensive Warranty"
-                        className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs text-graphite"
-                      />
-                    </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider">
+                      Warranty Coverage
+                    </label>
+                    <input
+                      type="text"
+                      value={commercialInfo.warranty || ""}
+                      onChange={(e) => setCommercialInfo({ ...commercialInfo, warranty: e.target.value })}
+                      placeholder="e.g. 24-Month Comprehensive Warranty"
+                      className="w-full px-3.5 py-2 rounded-xl border border-line bg-canvas text-xs text-graphite"
+                    />
                   </div>
                 </div>
+              </div>
 
               {/* Navigation Footer */}
               <div className="flex items-center justify-between pt-4 border-t border-line">
@@ -3360,11 +3535,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     <button
                       type="button"
                       onClick={() => setMediaUploadTab("DESKTOP")}
-                      className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer ${
-                        mediaUploadTab === "DESKTOP"
-                          ? "bg-white text-royal shadow-2xs"
-                          : "text-stone hover:text-graphite"
-                      }`}
+                      className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer ${mediaUploadTab === "DESKTOP"
+                        ? "bg-white text-royal shadow-2xs"
+                        : "text-stone hover:text-graphite"
+                        }`}
                     >
                       <HardDrive className="w-3.5 h-3.5" />
                       <span>Upload from Desktop</span>
@@ -3372,11 +3546,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     <button
                       type="button"
                       onClick={() => setMediaUploadTab("URL")}
-                      className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer ${
-                        mediaUploadTab === "URL"
-                          ? "bg-white text-royal shadow-2xs"
-                          : "text-stone hover:text-graphite"
-                      }`}
+                      className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer ${mediaUploadTab === "URL"
+                        ? "bg-white text-royal shadow-2xs"
+                        : "text-stone hover:text-graphite"
+                        }`}
                     >
                       <Globe className="w-3.5 h-3.5" />
                       <span>Paste Web URL</span>
@@ -3394,11 +3567,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     onDragLeave={() => setIsMediaDragActive(false)}
                     onDrop={handleMediaDrop}
                     onClick={() => mediaFileInputRef.current?.click()}
-                    className={`relative p-8 rounded-2xl border-2 border-dashed transition-all cursor-pointer text-center group ${
-                      isMediaDragActive
-                        ? "border-royal bg-royal/10 ring-4 ring-royal/20"
-                        : "border-slate-300 hover:border-royal bg-slate-50/70 hover:bg-slate-50"
-                    }`}
+                    className={`relative p-8 rounded-2xl border-2 border-dashed transition-all cursor-pointer text-center group ${isMediaDragActive
+                      ? "border-royal bg-royal/10 ring-4 ring-royal/20"
+                      : "border-slate-300 hover:border-royal bg-slate-50/70 hover:bg-slate-50"
+                      }`}
                   >
                     <div className="max-w-md mx-auto space-y-3">
                       <div className="w-14 h-14 mx-auto rounded-2xl bg-white shadow-2xs border border-line flex items-center justify-center text-royal group-hover:scale-105 transition-transform">
@@ -3537,11 +3709,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                       return (
                         <div
                           key={item.id}
-                          className={`group relative rounded-2xl border overflow-hidden bg-white shadow-xs transition-all flex flex-col justify-between ${
-                            item.isCover
-                              ? "border-royal ring-2 ring-royal/20"
-                              : "border-line hover:border-slate-400"
-                          }`}
+                          className={`group relative rounded-2xl border overflow-hidden bg-white shadow-xs transition-all flex flex-col justify-between ${item.isCover
+                            ? "border-royal ring-2 ring-royal/20"
+                            : "border-line hover:border-slate-400"
+                            }`}
                         >
                           {/* Image or PDF Canvas */}
                           {item.url?.toLowerCase().includes(".pdf") ? (
@@ -3869,7 +4040,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                     </div>
                     <div className="flex-1 overflow-auto flex flex-col items-center justify-center p-4 bg-slate-950 min-h-[60vh]">
                       {selectedPreviewMedia.url?.toLowerCase().includes(".pdf") ||
-                      selectedPreviewMedia.type === "drawing" ? (
+                        selectedPreviewMedia.type === "drawing" ? (
                         <div className="w-full flex-1 flex flex-col items-center justify-center space-y-3">
                           <iframe
                             src={getEmbeddableDocumentUrl(selectedPreviewMedia.url)}
@@ -3959,15 +4130,13 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                       role="switch"
                       aria-checked={blueprintEnabled}
                       onClick={() => setBlueprintEnabled(!blueprintEnabled)}
-                      className={`relative inline-flex h-5 w-10 items-center rounded-full transition-colors cursor-pointer focus:outline-hidden ${
-                        blueprintEnabled ? "bg-emerald-600" : "bg-slate-300"
-                      }`}
+                      className={`relative inline-flex h-5 w-10 items-center rounded-full transition-colors cursor-pointer focus:outline-hidden ${blueprintEnabled ? "bg-emerald-600" : "bg-slate-300"
+                        }`}
                       title={blueprintEnabled ? "Click to set 3D Blueprint to Passive" : "Click to set 3D Blueprint to Active"}
                     >
                       <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                          blueprintEnabled ? "translate-x-5.5" : "translate-x-1"
-                        }`}
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${blueprintEnabled ? "translate-x-5.5" : "translate-x-1"
+                          }`}
                       />
                     </button>
                   </div>
@@ -4001,15 +4170,13 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setBlueprintSubStep("archetype_dims")}
-                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-                    blueprintSubStep === "archetype_dims"
-                      ? "bg-white text-royal shadow-xs border border-slate-200/80"
-                      : "text-stone hover:text-graphite hover:bg-white/60"
-                  }`}
+                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${blueprintSubStep === "archetype_dims"
+                    ? "bg-white text-royal shadow-xs border border-slate-200/80"
+                    : "text-stone hover:text-graphite hover:bg-white/60"
+                    }`}
                 >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${
-                    blueprintSubStep === "archetype_dims" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
-                  }`}>
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${blueprintSubStep === "archetype_dims" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
+                    }`}>
                     1
                   </span>
                   <span>5.1 Archetype & Dimensions</span>
@@ -4018,15 +4185,13 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setBlueprintSubStep("technical_views")}
-                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-                    blueprintSubStep === "technical_views"
-                      ? "bg-white text-royal shadow-xs border border-slate-200/80"
-                      : "text-stone hover:text-graphite hover:bg-white/60"
-                  }`}
+                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${blueprintSubStep === "technical_views"
+                    ? "bg-white text-royal shadow-xs border border-slate-200/80"
+                    : "text-stone hover:text-graphite hover:bg-white/60"
+                    }`}
                 >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${
-                    blueprintSubStep === "technical_views" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
-                  }`}>
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${blueprintSubStep === "technical_views" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
+                    }`}>
                     2
                   </span>
                   <span>5.2 8 Technical Views & Visuals ({blueprintDrawings.filter((d) => d.fileUrl).length}/8)</span>
@@ -4035,15 +4200,13 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <button
                   type="button"
                   onClick={() => setBlueprintSubStep("preview")}
-                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-                    blueprintSubStep === "preview"
-                      ? "bg-white text-royal shadow-xs border border-slate-200/80"
-                      : "text-stone hover:text-graphite hover:bg-white/60"
-                  }`}
+                  className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${blueprintSubStep === "preview"
+                    ? "bg-white text-royal shadow-xs border border-slate-200/80"
+                    : "text-stone hover:text-graphite hover:bg-white/60"
+                    }`}
                 >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${
-                    blueprintSubStep === "preview" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
-                  }`}>
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${blueprintSubStep === "preview" ? "bg-royal text-white" : "bg-slate-200 text-slate-600"
+                    }`}>
                     3
                   </span>
                   <span>5.3 Live Customer Preview</span>
@@ -4118,17 +4281,15 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                                 setBlueprintActivePreviewMode("cutawayGA");
                               }
                             }}
-                            className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${
-                              isSelected
-                                ? "bg-royal/5 border-royal ring-2 ring-royal/20 shadow-xs"
-                                : "bg-canvas border-line hover:border-royal/50 hover:bg-white"
-                            }`}
+                            className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${isSelected
+                              ? "bg-royal/5 border-royal ring-2 ring-royal/20 shadow-xs"
+                              : "bg-canvas border-line hover:border-royal/50 hover:bg-white"
+                              }`}
                           >
                             <div className="flex items-center justify-between">
                               <div
-                                className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                                  isSelected ? "bg-royal text-white" : "bg-white border border-line text-stone"
-                                }`}
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center ${isSelected ? "bg-royal text-white" : "bg-white border border-line text-stone"
+                                  }`}
                               >
                                 <ArchIcon className="w-4 h-4" />
                               </div>
@@ -4215,7 +4376,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                         <span>3. Parametric Blueprint Dimensions</span>
                       </div>
                       <span className="text-[10px] font-mono text-slate-400">
-                        LIVE CAD BINDING (Müşteri ekranının alt şeridinde görüntülenir)
+                        LIVE CAD BINDING (Displayed in public client viewer strip)
                       </span>
                     </div>
 
@@ -4246,9 +4407,9 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                             setSpecifications((prev) => {
                               const existing = prev.find((s) => s.key.toLowerCase().includes("lbp"));
                               if (existing) {
-                                return prev.map((s) => (s.id === existing.id ? { ...s, value: val } : s));
+                                return prev.map((s) => (s.key.toLowerCase().includes("lbp") ? { ...s, value: val } : s));
                               }
-                              return [...prev, { id: `spec-${Date.now()}`, key: "LBP", value: val }];
+                              return [...prev, { key: "LBP", value: val }];
                             });
                           }}
                           placeholder="139.20 m"
@@ -4289,7 +4450,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-stone uppercase mb-1">
-                          Draft / Su Çekimi (T)
+                          Draft (T)
                         </label>
                         <input
                           type="text"
@@ -4488,17 +4649,15 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                             key={opt.id}
                             type="button"
                             onClick={() => setSelectedDrawingTypeToUpload(opt.id)}
-                            className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 relative ${
-                              isSelected
-                                ? "bg-royal/10 border-royal ring-2 ring-royal/20 shadow-xs"
-                                : "bg-slate-50/70 border-line hover:border-royal/50 hover:bg-white"
-                            }`}
+                            className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 relative ${isSelected
+                              ? "bg-royal/10 border-royal ring-2 ring-royal/20 shadow-xs"
+                              : "bg-slate-50/70 border-line hover:border-royal/50 hover:bg-white"
+                              }`}
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span
-                                className={`text-[11px] font-mono font-bold truncate ${
-                                  isSelected ? "text-royal" : "text-graphite"
-                                }`}
+                                className={`text-[11px] font-mono font-bold truncate ${isSelected ? "text-royal" : "text-graphite"
+                                  }`}
                               >
                                 {opt.label}
                               </span>
@@ -4588,22 +4747,20 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                             <button
                               type="button"
                               onClick={() => setCadUploadTab("DESKTOP")}
-                              className={`px-2 py-0.5 rounded cursor-pointer transition ${
-                                cadUploadTab === "DESKTOP"
-                                  ? "bg-royal text-white font-bold"
-                                  : "bg-slate-100 text-stone hover:text-graphite"
-                              }`}
+                              className={`px-2 py-0.5 rounded cursor-pointer transition ${cadUploadTab === "DESKTOP"
+                                ? "bg-royal text-white font-bold"
+                                : "bg-slate-100 text-stone hover:text-graphite"
+                                }`}
                             >
                               Desktop File
                             </button>
                             <button
                               type="button"
                               onClick={() => setCadUploadTab("URL")}
-                              className={`px-2 py-0.5 rounded cursor-pointer transition ${
-                                cadUploadTab === "URL"
-                                  ? "bg-royal text-white font-bold"
-                                  : "bg-slate-100 text-stone hover:text-graphite"
-                              }`}
+                              className={`px-2 py-0.5 rounded cursor-pointer transition ${cadUploadTab === "URL"
+                                ? "bg-royal text-white font-bold"
+                                : "bg-slate-100 text-stone hover:text-graphite"
+                                }`}
                             >
                               Remote URL
                             </button>
@@ -4615,7 +4772,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">
                             <div className="relative rounded-lg border border-slate-200 bg-white overflow-hidden flex items-center justify-center min-h-[180px] max-h-[220px]">
                               {currentActiveDrawing.fileUrl.match(/\.(png|jpe?g|webp|svg)($|\?)/i) ||
-                              currentActiveDrawing.fileFormat?.match(/(PNG|JPG|JPEG|WEBP|SVG)/i) ? (
+                                currentActiveDrawing.fileFormat?.match(/(PNG|JPG|JPEG|WEBP|SVG)/i) ? (
                                 <img
                                   src={currentActiveDrawing.fileUrl}
                                   alt={currentActiveDrawing.label}
@@ -4671,11 +4828,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                                 handleCadFileUpload(e.dataTransfer.files);
                               }
                             }}
-                            className={`p-6 rounded-xl border-2 border-dashed transition text-center space-y-2 cursor-pointer ${
-                              cadFileDragActive
-                                ? "border-royal bg-royal/5"
-                                : "border-slate-300 hover:border-royal/60 bg-slate-50/70"
-                            }`}
+                            className={`p-6 rounded-xl border-2 border-dashed transition text-center space-y-2 cursor-pointer ${cadFileDragActive
+                              ? "border-royal bg-royal/5"
+                              : "border-slate-300 hover:border-royal/60 bg-slate-50/70"
+                              }`}
                             onClick={() => cadFileInputRef.current?.click()}
                           >
                             <input
@@ -4701,8 +4857,8 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                                 {isUploadingCadFile
                                   ? "Uploading to Firebase Storage..."
                                   : currentActiveDrawing.fileUrl
-                                  ? "Drop New File to Replace Visual"
-                                  : `Drop 3D Visual for ${currentActiveDrawing.label} Here`}
+                                    ? "Drop New File to Replace Visual"
+                                    : `Drop 3D Visual for ${currentActiveDrawing.label} Here`}
                               </p>
                               <p className="text-[10.5px] text-stone mt-0.5 font-mono">
                                 3D Renders (PNG, JPG, WebP), Vector PDF, AutoCAD (.dwg, .dxf), 3D Models (.step, .stl, .obj)
@@ -4782,7 +4938,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                           {/* Page Count */}
                           <div>
                             <label className="block text-[10.5px] font-bold text-stone uppercase mb-1">
-                              Page Count (Sayfa Sayısı)
+                              Page Count
                             </label>
                             <input
                               type="number"
@@ -4948,10 +5104,11 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
+                    disabled={isSavingOffering}
                     onClick={() => handleFinalSave("DRAFT")}
-                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-line bg-white hover:bg-slate-100 text-graphite text-xs font-bold shadow-2xs transition cursor-pointer"
+                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-line bg-white hover:bg-slate-100 disabled:opacity-50 text-graphite text-xs font-bold shadow-2xs transition cursor-pointer"
                   >
-                    Save as Draft
+                    {isSavingOffering ? "Saving..." : "Save as Draft"}
                   </button>
 
                   <button
@@ -5041,11 +5198,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                           key={role}
                           type="button"
                           onClick={() => handleToggleRole(role)}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                            isSelected
-                              ? "bg-royal text-white shadow-2xs"
-                              : "bg-canvas text-stone hover:text-graphite border border-line"
-                          }`}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${isSelected
+                            ? "bg-royal text-white shadow-2xs"
+                            : "bg-canvas text-stone hover:text-graphite border border-line"
+                            }`}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
                           <span>{role}</span>
@@ -5071,11 +5227,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                           key={p}
                           type="button"
                           onClick={() => handleTogglePriority(p)}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                            isSelected
-                              ? "bg-slate-900 text-white shadow-2xs"
-                              : "bg-canvas text-stone hover:text-graphite border border-line"
-                          }`}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${isSelected
+                            ? "bg-slate-900 text-white shadow-2xs"
+                            : "bg-canvas text-stone hover:text-graphite border border-line"
+                            }`}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
                           <span>{p}</span>
@@ -5101,11 +5256,10 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
                           key={style}
                           type="button"
                           onClick={() => handleToggleStyle(style)}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                            isSelected
-                              ? "bg-royal text-white shadow-2xs"
-                              : "bg-canvas text-stone hover:text-graphite border border-line"
-                          }`}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${isSelected
+                            ? "bg-royal text-white shadow-2xs"
+                            : "bg-canvas text-stone hover:text-graphite border border-line"
+                            }`}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
                           <span>{style}</span>
@@ -5201,20 +5355,31 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
 
                   <button
                     type="button"
+                    disabled={isSavingOffering}
                     onClick={() => handleFinalSave("DRAFT")}
-                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-line bg-white hover:bg-slate-100 text-graphite text-xs font-bold shadow-2xs transition"
+                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-line bg-white hover:bg-slate-100 disabled:opacity-50 text-graphite text-xs font-bold shadow-2xs transition cursor-pointer"
                   >
-                    Save as Draft
+                    {isSavingOffering ? "Saving..." : "Save as Draft"}
                   </button>
 
                   <button
                     type="button"
                     id="btn-publish-offering-final"
+                    disabled={isSavingOffering}
                     onClick={() => handleFinalSave("ACTIVE")}
-                    className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-xs font-bold shadow-md transition uppercase tracking-wider cursor-pointer"
+                    className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold shadow-md transition uppercase tracking-wider cursor-pointer"
                   >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <span>Publish Live Offering</span>
+                    {isSavingOffering ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <span>Publish Live Offering</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

@@ -277,11 +277,11 @@ export function MyInquiriesWorkspaceModule({
       {/* 1. MODULE HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-line">
         <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-graphite tracking-tight flex items-center gap-2.5">
+          <h1 className="text-[24px] leading-[32px] font-semibold text-graphite tracking-tight flex items-center gap-2.5">
             <MessageSquare className="w-6 h-6 text-royal shrink-0" />
             <span>My Inquiries</span>
           </h1>
-          <p className="text-xs sm:text-sm text-stone mt-1">
+          <p className="text-[12px] leading-[16px] font-normal text-stone mt-1">
             Track your commercial inquiries, company replies, and offer requests in one place.
           </p>
         </div>
@@ -315,8 +315,8 @@ export function MyInquiriesWorkspaceModule({
           }`}
         >
           <div className="text-[11px] font-mono font-bold text-stone uppercase tracking-wider">Active</div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-graphite mt-1">{metrics.active}</div>
-          <div className="text-[10px] text-stone mt-0.5">Open & in-progress inquiries</div>
+          <div className="text-[24px] leading-[28px] font-semibold text-graphite mt-1">{metrics.active}</div>
+          <div className="text-[12px] leading-[16px] font-normal text-stone mt-0.5">Open & in-progress inquiries</div>
         </div>
 
         <div
@@ -325,8 +325,8 @@ export function MyInquiriesWorkspaceModule({
           className="p-4 rounded-xl bg-white border border-line hover:border-slate-300 transition cursor-pointer"
         >
           <div className="text-[11px] font-mono font-bold text-stone uppercase tracking-wider">Waiting for Company</div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-royal mt-1">{metrics.waitingForCompany}</div>
-          <div className="text-[10px] text-stone mt-0.5">Under review by commercial desk</div>
+          <div className="text-[24px] leading-[28px] font-semibold text-royal mt-1">{metrics.waitingForCompany}</div>
+          <div className="text-[12px] leading-[16px] font-normal text-stone mt-0.5">Under review by commercial desk</div>
         </div>
 
         <div
@@ -344,8 +344,8 @@ export function MyInquiriesWorkspaceModule({
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
             )}
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-amber-950 mt-1">{metrics.waitingForMe}</div>
-          <div className="text-[10px] text-amber-800 mt-0.5">Replies requiring your follow-up</div>
+          <div className="text-[24px] leading-[28px] font-semibold text-amber-950 mt-1">{metrics.waitingForMe}</div>
+          <div className="text-[12px] leading-[16px] font-normal text-amber-800 mt-0.5">Replies requiring your follow-up</div>
         </div>
 
         <div
@@ -358,8 +358,8 @@ export function MyInquiriesWorkspaceModule({
           }`}
         >
           <div className="text-[11px] font-mono font-bold text-stone uppercase tracking-wider">Closed</div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-700 mt-1">{metrics.closed}</div>
-          <div className="text-[10px] text-stone mt-0.5">Resolved or completed deals</div>
+          <div className="text-[24px] leading-[28px] font-semibold text-slate-700 mt-1">{metrics.closed}</div>
+          <div className="text-[12px] leading-[16px] font-normal text-stone mt-0.5">Resolved or completed deals</div>
         </div>
       </div>
 
@@ -370,7 +370,7 @@ export function MyInquiriesWorkspaceModule({
             [
               { id: "ALL", label: `All (${inquiries.length})` },
               { id: "ACTIVE", label: `Active (${metrics.active + metrics.waitingForCompany})` },
-              { id: "WAITING_FOR_ME", label: `Waiting for Me (${metrics.waitingForMe})` },
+              { id: "WAITING_FOR_ME", label: `Waiting For Me (${metrics.waitingForMe})` },
               { id: "CLOSED", label: `Closed (${metrics.closed})` },
             ] as const
           ).map((tab) => {
@@ -381,10 +381,10 @@ export function MyInquiriesWorkspaceModule({
                 id={`btn-filter-inquiries-${tab.id.toLowerCase()}`}
                 type="button"
                 onClick={() => setFilterTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                   isActive
                     ? "bg-slate-900 text-white shadow-2xs"
-                    : "text-stone hover:text-graphite hover:bg-slate-100"
+                    : "text-slate-600 hover:text-graphite hover:bg-slate-100"
                 }`}
               >
                 {tab.label}
@@ -477,18 +477,19 @@ export function MyInquiriesWorkspaceModule({
                 onClick={() => handleOpenDetail(inq)}
                 className="bg-white border border-line hover:border-royal/50 hover:shadow-sm rounded-xl p-4 sm:p-5 transition cursor-pointer space-y-3 group"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  {/* Company & Offering Identity */}
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap text-xs">
-                      <span className="font-mono text-[11px] font-bold text-stone">COMPANY:</span>
-                      <strong className="font-bold text-graphite hover:text-royal transition">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                  {/* Offering Title (Primary) & Company Identity (Secondary) */}
+                  <div className="space-y-1.5 min-w-0">
+                    <h3 className="text-[18px] leading-[24px] font-semibold text-slate-900 group-hover:text-royal transition truncate">
+                      {offeringName}
+                    </h3>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <strong className="text-[14px] leading-[20px] font-semibold text-slate-800 hover:text-royal transition">
                         {inq.companyName || inq.companySlug || "Verified Maritime Supplier"}
                       </strong>
 
-                      <span className="text-slate-300 hidden sm:inline">•</span>
-
-                      <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 border border-line text-slate-700 uppercase">
+                      <span className="inline-flex items-center gap-1 font-mono text-[12px] leading-[16px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-line text-slate-700 uppercase">
                         {isService ? (
                           <>
                             <Layers className="w-3 h-3 text-royal" /> Service
@@ -501,58 +502,54 @@ export function MyInquiriesWorkspaceModule({
                       </span>
 
                       {isOfferRequest && (
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-royal/5 text-royal border border-royal/20 uppercase">
-                          <FileText className="w-3 h-3 text-royal" /> OFFICIAL OFFER REQUESTED
+                        <span className="inline-flex items-center gap-1 font-mono text-[12px] leading-[16px] font-semibold px-2 py-0.5 rounded bg-royal/5 text-royal border border-royal/20 uppercase">
+                          <FileText className="w-3 h-3 text-royal" /> Official Offer Requested
                         </span>
                       )}
-
-                      {hasUnreadCompanyReply && (
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 animate-pulse uppercase">
-                          <MessageSquare className="w-3 h-3 text-emerald-600" /> NEW REPLY
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] text-stone">OFFERING:</span>
-                      <h3 className="font-extrabold text-sm text-graphite group-hover:text-royal transition truncate">
-                        {offeringName}
-                      </h3>
                     </div>
                   </div>
 
-                  {/* Status & Reference Header Right */}
-                  <div className="flex items-center gap-2.5 sm:self-start shrink-0">
-                    <span className={`px-2.5 py-1 rounded font-mono text-[10.5px] font-bold border ${statusBadge.bg}`}>
+                  {/* Status & New Reply Badges Grouped Top-Right */}
+                  <div className="flex items-center gap-2 sm:self-start shrink-0 flex-wrap">
+                    <span className={`px-2.5 py-1 rounded text-[12px] leading-[16px] font-semibold border ${statusBadge.bg}`}>
                       {statusBadge.label}
                     </span>
+
+                    {hasUnreadCompanyReply && (
+                      <span className="inline-flex items-center gap-1.5 text-[12px] leading-[16px] font-semibold px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
+                        <MessageSquare className="w-3 h-3 text-emerald-600" />
+                        <span>NEW REPLY</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                {/* Bottom Row: Reference, Last Activity, Open Action */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-line/60 text-xs text-stone">
+                {/* Bottom Row: Reference, Last Activity, Open Conversation Action */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-line/60 text-[12px] leading-[16px] font-normal text-stone">
                   <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
-                    <div className="flex items-center gap-1 font-mono text-[11px]">
+                    <div className="flex items-center gap-1 font-mono text-[12px] leading-[16px] font-normal">
                       <span className="text-mute">REF:</span>
-                      <span className="font-bold text-graphite bg-slate-50 px-1.5 py-0.5 rounded border border-line">
+                      <span className="font-medium text-graphite bg-slate-50 px-1.5 py-0.5 rounded border border-line">
                         {inq.id.toUpperCase()}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1 text-[11px]">
-                      <Clock className="w-3.5 h-3.5 text-stone" />
-                      <span>Activity: {formatTimestamp(inq.updatedAt || inq.createdAt)}</span>
+                    <div className="flex items-center gap-1.5 text-[12px] leading-[16px] font-normal text-slate-600">
+                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                      <span>{formatTimestamp(inq.updatedAt || inq.createdAt)}</span>
                     </div>
 
                     {inq.messages && (
-                      <div className="flex items-center gap-1 text-[11px] font-mono">
-                        <MessageSquare className="w-3 h-3 text-stone" />
-                        <span>{inq.messages.length} msg{inq.messages.length === 1 ? "" : "s"}</span>
+                      <div className="flex items-center gap-1.5 text-[12px] leading-[16px] font-normal text-slate-600">
+                        <MessageSquare className="w-3.5 h-3.5 text-slate-400" />
+                        <span>
+                          {inq.messages.length} {inq.messages.length === 1 ? "message" : "messages"}
+                        </span>
                       </div>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       id={`btn-view-offering-${inq.id}`}
@@ -560,10 +557,10 @@ export function MyInquiriesWorkspaceModule({
                         e.stopPropagation();
                         handleNavigateToOffering(inq);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition shadow-2xs cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 text-slate-800 text-[13px] leading-[18px] font-semibold transition shadow-2xs cursor-pointer"
                       title="View product/service"
                     >
-                      <ExternalLink className="w-3 h-3 text-royal" />
+                      <ExternalLink className="w-3.5 h-3.5 text-royal" />
                       <span className="hidden sm:inline">Offering</span>
                     </button>
 
@@ -574,10 +571,10 @@ export function MyInquiriesWorkspaceModule({
                         e.stopPropagation();
                         handleNavigateToCompany(inq);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition shadow-2xs cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 text-slate-800 text-[13px] leading-[18px] font-semibold transition shadow-2xs cursor-pointer"
                       title="View company profile"
                     >
-                      <Building2 className="w-3 h-3 text-slate-500" />
+                      <Building2 className="w-3.5 h-3.5 text-slate-500" />
                       <span className="hidden sm:inline">Company</span>
                     </button>
 
@@ -588,9 +585,9 @@ export function MyInquiriesWorkspaceModule({
                         e.stopPropagation();
                         handleOpenDetail(inq);
                       }}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-royal hover:bg-royal-dark text-white font-bold text-xs uppercase tracking-wider transition shadow-2xs cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0f356c] hover:bg-[#0b2852] text-white text-[13px] leading-[18px] font-semibold transition shadow-2xs cursor-pointer"
                     >
-                      <span>ROOM</span>
+                      <span>Open conversation</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -613,159 +610,147 @@ export function MyInquiriesWorkspaceModule({
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
         >
           <div
-            className="relative w-full max-w-3xl bg-white rounded-card-md sm:rounded-card-lg border border-line shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200"
+            className="relative w-full max-w-3xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200"
             role="dialog"
             aria-modal="true"
           >
-            {/* Top Workspace Return Bar */}
-            <div className="bg-slate-900 text-white px-5 py-2.5 flex items-center justify-between gap-3 shrink-0">
+            {/* Top Clean White Return Bar */}
+            <div className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-3 shrink-0">
               <button
                 type="button"
                 id="btn-return-workspace-top"
                 onClick={() => setSelectedInquiryId(null)}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-white hover:text-royal-light transition cursor-pointer"
+                className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 hover:text-[#0f356c] transition cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>← Return to My Workspace Inquiries</span>
+                <span>Back to My Inquiries</span>
               </button>
 
-              <span className="text-[11px] font-mono text-slate-400">
-                Esc to close
-              </span>
+              <button
+                type="button"
+                id="btn-close-inquiry-detail"
+                onClick={() => setSelectedInquiryId(null)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                title="Close (Esc)"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Context Header */}
-            <div className="bg-canvas border-b border-line px-5 py-4 flex flex-col gap-3 shrink-0">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono text-xs font-bold text-royal bg-white px-2 py-0.5 rounded border border-line">
-                    REF: {selectedInquiry.id.toUpperCase()}
-                  </span>
+            {/* Offering & Company Context Header */}
+            <div className="bg-white px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h2 className="text-[22px] leading-[28px] font-semibold text-slate-900 tracking-tight truncate">
+                    {selectedInquiry.productName || selectedInquiry.serviceName || selectedInquiry.offeringReference || "Commercial Offering"}
+                  </h2>
                   <span
-                    className={`px-2.5 py-0.5 rounded font-mono text-[11px] font-bold border ${
+                    className={`px-2.5 py-0.5 rounded text-[12px] leading-[16px] font-semibold border ${
                       getStatusBadge(selectedInquiry.status).bg
                     }`}
                   >
                     {getStatusBadge(selectedInquiry.status).label}
                   </span>
                   {selectedInquiry.inquiryKind === "OFFICIAL_OFFER" && (
-                    <span className="px-2 py-0.5 rounded bg-royal/5 text-royal border border-royal/20 font-mono text-[10.5px] font-bold uppercase">
-                      OFFICIAL OFFER REQUEST
+                    <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0f356c] border border-blue-200 text-[12px] leading-[16px] font-semibold uppercase">
+                      Official Offer
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="text-[14px] leading-[20px] font-medium text-slate-600 flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    id="btn-close-inquiry-detail"
-                    onClick={() => setSelectedInquiryId(null)}
-                    className="p-1.5 text-stone hover:text-graphite hover:bg-white rounded-md transition cursor-pointer"
-                    title="Close room (Esc)"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Company & Offering Binding */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <div className="space-y-0.5">
-                  <div className="text-xs text-stone flex items-center gap-1.5 flex-wrap">
-                    <span>Company:</span>
-                    <button
-                      type="button"
-                      onClick={() => handleNavigateToCompany(selectedInquiry)}
-                      className="text-graphite font-bold hover:text-royal hover:underline transition cursor-pointer inline-flex items-center gap-1"
-                    >
-                      <span>{selectedInquiry.companyName || selectedInquiry.companySlug}</span>
-                      <ExternalLink className="w-3 h-3 text-royal" />
-                    </button>
-                    {selectedInquiry.sectorCityId && (
-                      <span className="text-stone font-mono">• {selectedInquiry.sectorCityId.toUpperCase()}</span>
-                    )}
-                  </div>
-                  <h2 className="text-base sm:text-lg font-extrabold text-graphite tracking-tight">
-                    {selectedInquiry.productName || selectedInquiry.serviceName || selectedInquiry.offeringReference || "Commercial Offering"}
-                  </h2>
-                </div>
-
-                {/* Actions to open canonical offering or company */}
-                <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto flex-wrap">
-                  <button
-                    type="button"
-                    id="btn-view-company-profile-room"
                     onClick={() => handleNavigateToCompany(selectedInquiry)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 text-graphite text-xs font-bold transition shadow-2xs uppercase tracking-wider cursor-pointer"
+                    className="text-slate-900 text-[14px] leading-[20px] font-semibold hover:text-[#0f356c] hover:underline transition cursor-pointer"
                   >
-                    <Building2 className="w-3.5 h-3.5 text-slate-500" />
-                    <span>VIEW COMPANY</span>
+                    {selectedInquiry.companyName || selectedInquiry.companySlug}
                   </button>
-
-                  <button
-                    type="button"
-                    id="btn-open-canonical-offering"
-                    onClick={() => handleNavigateToOffering(selectedInquiry)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-royal/30 bg-royal hover:bg-royal-dark text-white text-xs font-bold transition shadow-2xs uppercase tracking-wider cursor-pointer"
-                  >
-                    <span>OPEN OFFERING</span>
-                    <ExternalLink className="w-3.5 h-3.5 text-white" />
-                  </button>
+                  {selectedInquiry.sectorCityId && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-600 font-medium">
+                        {selectedInquiry.sectorCityId
+                          .replace(/\.city$/i, "")
+                          .replace(/[-_]+/g, " ")
+                          .replace(/\b\w/g, (c) => c.toUpperCase())}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Canonical URL Reference */}
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-stone pt-2 border-t border-line/60">
-                <div className="truncate">
-                  <span className="text-mute">Canonical URI: </span>
-                  <span className="text-royal underline cursor-pointer" onClick={() => handleNavigateToOffering(selectedInquiry)}>
-                    {getOfferingUrl(selectedInquiry)}
-                  </span>
-                </div>
-                <div className="shrink-0 text-mute">
-                  Created: {formatTimestamp(selectedInquiry.createdAt)}
-                </div>
+              {/* Actions to open company or canonical offering */}
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto flex-wrap">
+                <button
+                  type="button"
+                  id="btn-view-company-profile-room"
+                  onClick={() => handleNavigateToCompany(selectedInquiry)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 text-[13px] leading-[18px] font-semibold transition shadow-2xs uppercase tracking-wider cursor-pointer"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>VIEW COMPANY</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-open-canonical-offering"
+                  onClick={() => handleNavigateToOffering(selectedInquiry)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 text-[13px] leading-[18px] font-semibold transition shadow-2xs uppercase tracking-wider cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-slate-600" />
+                  <span>OPEN OFFERING</span>
+                </button>
               </div>
             </div>
 
+            {/* Subtle Reference & Created Date Strip */}
+            <div className="bg-slate-50/80 border-y border-slate-200/80 px-6 py-2.5 flex items-center gap-2.5 flex-wrap text-[12px] leading-[16px] font-normal font-mono text-slate-500 shrink-0">
+              <span>
+                REF: <strong className="font-medium text-slate-800">{selectedInquiry.id.toUpperCase()}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>Created: {formatTimestamp(selectedInquiry.createdAt)}</span>
+            </div>
+
             {/* Scrollable Body: Official Offer Specs & Conversation Thread */}
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
               {/* If Official Offer Request, display commercial parameters */}
               {(selectedInquiry.inquiryKind === "OFFICIAL_OFFER" || selectedInquiry.incoterms || selectedInquiry.deliveryPort) && (
-                <div className="p-4 rounded-xl bg-royal/5/70 border border-royal/20 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-bold text-royal-dark uppercase tracking-wider">
-                    <ShieldCheck className="w-4 h-4 text-royal" />
-                    <span>Official Commercial Terms Package</span>
+                <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                    <ShieldCheck className="w-4 h-4 text-[#0f356c]" />
+                    <span>Official Commercial Terms</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                     {selectedInquiry.incoterms && (
-                      <div className="p-2 bg-white rounded-lg border border-royal/10">
-                        <span className="text-stone font-mono text-[10px] block uppercase">Incoterms</span>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200/80">
+                        <span className="text-slate-500 text-[11px] block">Incoterms</span>
                         <strong className="text-slate-900 font-bold">{selectedInquiry.incoterms}</strong>
                       </div>
                     )}
                     {selectedInquiry.deliveryPort && (
-                      <div className="p-2 bg-white rounded-lg border border-royal/10">
-                        <span className="text-stone font-mono text-[10px] block uppercase">Delivery Port / Hub</span>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200/80">
+                        <span className="text-slate-500 text-[11px] block">Delivery Location</span>
                         <strong className="text-slate-900 font-bold">{selectedInquiry.deliveryPort}</strong>
                       </div>
                     )}
                     {selectedInquiry.quantityOrScope && (
-                      <div className="p-2 bg-white rounded-lg border border-royal/10">
-                        <span className="text-stone font-mono text-[10px] block uppercase">Quantity / Scope</span>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200/80">
+                        <span className="text-slate-500 text-[11px] block">Quantity / Scope</span>
                         <strong className="text-slate-900 font-bold">{selectedInquiry.quantityOrScope}</strong>
                       </div>
                     )}
                     {selectedInquiry.deliveryTimeline && (
-                      <div className="p-2 bg-white rounded-lg border border-royal/10">
-                        <span className="text-stone font-mono text-[10px] block uppercase">Target Lead Time</span>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200/80">
+                        <span className="text-slate-500 text-[11px] block">Target Timeline</span>
                         <strong className="text-slate-900 font-bold">{selectedInquiry.deliveryTimeline}</strong>
                       </div>
                     )}
                   </div>
                   {selectedInquiry.engineeringRequirements && (
-                    <div className="p-2.5 bg-white rounded-lg border border-royal/10 text-xs">
-                      <span className="text-stone font-mono text-[10px] block uppercase">Engineering & Class Specs</span>
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200/80 text-xs">
+                      <span className="text-slate-500 text-[11px] block">Technical / Operational Requirements</span>
                       <p className="text-slate-800 font-medium mt-0.5">{selectedInquiry.engineeringRequirements}</p>
                     </div>
                   )}
@@ -774,12 +759,12 @@ export function MyInquiriesWorkspaceModule({
 
               {/* CONVERSATION THREAD */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs font-bold text-stone uppercase tracking-wider pb-1 border-b border-line">
-                  <span className="flex items-center gap-1.5">
-                    <MessageSquare className="w-3.5 h-3.5 text-royal" />
-                    <span>Communication Thread ({selectedInquiry.messages?.length || 1})</span>
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200/80">
+                  <span className="flex items-center gap-2 text-[14px] leading-[20px] font-semibold text-slate-900">
+                    <MessageSquare className="w-4 h-4 text-[#0f356c]" />
+                    <span>Conversation ({selectedInquiry.messages?.length || 1})</span>
                   </span>
-                  <span className="font-mono text-[10.5px]">P2P Commercial Thread</span>
+                  <span className="text-[12px] leading-[16px] font-normal text-slate-500">P2P commercial thread</span>
                 </div>
 
                 <div className="space-y-3">
@@ -790,36 +775,36 @@ export function MyInquiriesWorkspaceModule({
                         <div
                           key={msg.id || index}
                           id={`msg-thread-item-${msg.id || index}`}
-                          className={`p-4 rounded-xl border text-xs space-y-2 transition ${
+                          className={`p-4 rounded-xl border space-y-2 transition ${
                             isCompany
-                              ? "bg-slate-50/90 border-slate-300 ml-2 sm:ml-6"
-                              : "bg-white border-line mr-2 sm:mr-6"
+                              ? "bg-slate-50/70 border-slate-200/90"
+                              : "bg-white border-slate-200"
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2.5">
                               <div
-                                className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] ${
+                                className={`w-7 h-7 rounded-full flex items-center justify-center font-semibold text-[11px] shrink-0 ${
                                   isCompany
-                                    ? "bg-royal text-white"
+                                    ? "bg-[#0f356c] text-white"
                                     : "bg-slate-200 text-slate-800"
                                 }`}
                               >
                                 {isCompany ? "CO" : "YOU"}
                               </div>
-                              <div>
-                                <span className="font-bold text-graphite">{msg.senderName}</span>
-                                <span className="text-[10px] font-mono text-stone ml-2 px-1.5 py-0.5 rounded bg-white border border-line">
-                                  {isCompany ? "COMPANY REPRESENTATIVE" : "YOU (REQUESTER)"}
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[14px] leading-[20px] font-semibold text-slate-900">{msg.senderName}</span>
+                                <span className="text-[12px] leading-[16px] font-medium text-slate-600 px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                                  {isCompany ? "Company representative" : "You"}
                                 </span>
                               </div>
                             </div>
-                            <span className="text-[10.5px] text-stone font-mono">
+                            <span className="text-[12px] leading-[16px] font-normal text-slate-500">
                               {formatTimestamp(msg.createdAt)}
                             </span>
                           </div>
 
-                          <div className="text-graphite font-sans leading-relaxed whitespace-pre-wrap pl-8">
+                          <div className="text-[15px] leading-[23px] font-normal text-slate-800 whitespace-pre-wrap pl-9">
                             {msg.body}
                           </div>
                         </div>
@@ -827,12 +812,12 @@ export function MyInquiriesWorkspaceModule({
                     })
                   ) : (
                     /* Fallback to primary inquiry message */
-                    <div className="p-4 rounded-xl bg-white border border-line text-xs space-y-2">
+                    <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-graphite">{selectedInquiry.requesterName} (YOU)</span>
-                        <span className="text-[10.5px] text-stone font-mono">{formatTimestamp(selectedInquiry.createdAt)}</span>
+                        <span className="text-[14px] leading-[20px] font-semibold text-slate-900">{selectedInquiry.requesterName} (You)</span>
+                        <span className="text-[12px] leading-[16px] font-normal text-slate-500">{formatTimestamp(selectedInquiry.createdAt)}</span>
                       </div>
-                      <p className="text-slate-800 leading-relaxed">{selectedInquiry.message}</p>
+                      <p className="text-[15px] leading-[23px] font-normal text-slate-800">{selectedInquiry.message}</p>
                     </div>
                   )}
                 </div>
@@ -840,36 +825,38 @@ export function MyInquiriesWorkspaceModule({
             </div>
 
             {/* Response Footer */}
-            <div className="bg-canvas border-t border-line p-4 shrink-0">
+            <div className="bg-white border-t border-slate-200 px-6 py-4 shrink-0">
               {selectedInquiry.status === "CLOSED" || selectedInquiry.status === "ARCHIVED" ? (
-                <div className="p-3 bg-slate-100 rounded-xl border border-line text-center text-xs text-stone">
+                <div className="p-3 bg-slate-100 rounded-xl border border-slate-200 text-center text-[12px] leading-[16px] font-normal text-slate-600">
                   This commercial inquiry is marked as <strong>{selectedInquiry.status}</strong>. To reopen or start a new inquiry, visit the offering page.
                 </div>
               ) : (
-                <form onSubmit={handleSendReply} className="space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-stone">
-                    <span className="font-semibold text-graphite">Reply to company...</span>
-                    <span className="text-[11px] font-mono">Status will update to WAITING FOR COMPANY</span>
+                <form onSubmit={handleSendReply} className="space-y-2">
+                  <div className="text-[14px] leading-[20px] font-semibold text-slate-900">
+                    Reply to {selectedInquiry.companyName || selectedInquiry.companySlug || "company"}
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-3">
                     <textarea
                       id="input-inquiry-reply"
                       rows={2}
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
-                      placeholder="Type your follow-up, technical clarification, or commercial terms response..."
-                      className="flex-1 px-3 py-2 bg-white border border-line rounded-xl text-xs font-medium text-graphite placeholder:text-stone focus:outline-none focus:border-royal transition resize-none"
+                      placeholder="Write your reply..."
+                      className="flex-1 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-[15px] leading-[23px] font-normal text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f356c] transition resize-none"
                     />
                     <button
                       type="submit"
                       id="btn-send-inquiry-reply"
                       disabled={!replyText.trim() || isSendingReply}
-                      className="px-4 py-2 bg-royal hover:bg-royal-dark disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                      className="px-5 py-3 bg-[#0f356c] hover:bg-[#0b2852] disabled:bg-slate-400/70 disabled:cursor-not-allowed text-white text-[13px] leading-[18px] font-semibold uppercase tracking-wider rounded-xl transition shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{isSendingReply ? "SENDING..." : "SEND REPLY"}</span>
                     </button>
                   </div>
+                  <p className="text-[12px] leading-[16px] font-normal text-slate-500">
+                    After you reply, the status changes to Waiting for company.
+                  </p>
                 </form>
               )}
             </div>

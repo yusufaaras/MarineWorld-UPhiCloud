@@ -133,6 +133,7 @@ export interface OKFDocument {
   deliveryModel?: string;
 
   // Content Representation
+  language?: "en" | "tr" | string;
   summaryText: string;
   rawMarkdownBody: string;
   fullOkfMarkdown: string; // Complete YAML Frontmatter + Structured Markdown Body

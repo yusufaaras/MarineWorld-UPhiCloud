@@ -317,10 +317,24 @@ export interface GoogleDriveOfferingSync {
   pendingChangesCount?: number;
 }
 
+export type VesselDigitalIdType =
+  | "MOTOR_YACHT"
+  | "SAILING_YACHT"
+  | "CATAMARAN"
+  | "BOAT"
+  | "VESSEL";
+
 export interface CompanyOffering {
   id: string;
   offeringId?: string; // Canonical alias for id
   entityId?: string; // Canonical entity identifier
+  digitalId?: string; // Independent permanent Digital ID & security key (e.g. mw-857942-x9k2p)
+  vesselType?: VesselDigitalIdType; // Dynamic UI label type (MOTOR YACHT ID, SAILING YACHT ID, CATAMARAN ID, BOAT ID, VESSEL ID)
+  registeredPort?: string; // Registered port / location hub (e.g. Bodrum, Monaco)
+  operatorRef?: string; // Optional regional operator attribution code
+  charterEnabled?: boolean; // 2nd Tier: 1-click syndication to GO·CHARTER | {PORT} & CHARTER.CITY (zero data re-entry)
+  brokerageEnabled?: boolean; // 3rd Tier: 1-click syndication to CO·BROKERAGE | {PORT} & YACHTSALES.CITY / BROKERAGE.CITY
+  brokerageVisibility?: "PUBLIC" | "BROKER_NETWORK"; // Public showcase or Broker MLS network only
   companyId: string;
   companySlug?: string; // Authoritative Company slug in canonical URL
   name: string;
@@ -331,7 +345,8 @@ export interface CompanyOffering {
   category: string;
   shortDescription: string;
   detailedDescription?: string;
-  status?: "AVAILABLE" | "ACTIVE" | "SPECIFICATION" | "PUBLISHED" | "READY" | "DRAFT" | "ARCHIVED" | EntityStatus;
+  status?: "AVAILABLE" | "ACTIVE" | "PASSIVE" | "SPECIFICATION" | "PUBLISHED" | "READY" | "DRAFT" | "ARCHIVED" | EntityStatus;
+  isPassiveOnly?: boolean; // Unlisted / passive product accessible only via direct shared URL
   publishState?: "DRAFT" | "READY" | "PUBLISHED" | "ARCHIVED";
   code?: string;
   sku?: string;
@@ -347,6 +362,11 @@ export interface CompanyOffering {
   standards?: string[];
   mediaReferences?: OfferingMediaItem[];
   media?: OfferingMediaItem[];
+  coverImage?: string;
+  primaryImage?: string;
+  imageUrl?: string;
+  images?: string[];
+  gallery?: string[];
   price?: string;
   currency?: string;
   commercialInformation?: OfferingCommercialInfo;
@@ -364,7 +384,7 @@ export interface CompanyOffering {
   googleDriveSync?: GoogleDriveOfferingSync;
   pendingAiUpdate?: boolean;
   sectorCityReferences?: string[];
-  isPublic?: boolean;
+  sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -660,6 +680,16 @@ export interface CompanyProfile {
   enrolledOrganizationCountry?: string;
   enrolledOrganizationType?: string;
   enrolledOrganizationDiscount?: number;
+  ecosystemEnrollmentDate?: string;
+  enrollmentApprovalStatus?: "PENDING" | "APPROVED" | "REJECTED";
+  pendingOrganizationId?: string;
+  pendingOrganizationName?: string;
+  pendingOrganizationCode?: string;
+  pendingOrganizationCountry?: string;
+  pendingOrganizationType?: string;
+  pendingOrganizationDiscount?: number;
+  enrollmentRequestedAt?: string;
+  enrollmentApprovedAt?: string;
   ecosystemAffiliations?: Array<{
     organizationId: string;
     organizationName: string;
@@ -1451,6 +1481,16 @@ export interface CompanyEntity {
   enrolledOrganizationCountry?: string;
   enrolledOrganizationType?: string;
   enrolledOrganizationDiscount?: number;
+  ecosystemEnrollmentDate?: string;
+  enrollmentApprovalStatus?: "PENDING" | "APPROVED" | "REJECTED";
+  pendingOrganizationId?: string;
+  pendingOrganizationName?: string;
+  pendingOrganizationCode?: string;
+  pendingOrganizationCountry?: string;
+  pendingOrganizationType?: string;
+  pendingOrganizationDiscount?: number;
+  enrollmentRequestedAt?: string;
+  enrollmentApprovedAt?: string;
   // Commercial Digital Property & Flagship / Anchor Registry Status (Portable Across Platform)
   presenceTier?: "FLAGSHIP" | "ENTERPRISE" | "STANDARD";
   isFlagship?: boolean;
@@ -1460,6 +1500,14 @@ export interface CompanyEntity {
   isAnchor?: boolean;
   anchorSectorCityId?: string;
   anchorRegisteredAt?: string;
+  name?: string;
+  isReserved?: boolean;
+  reservationCode?: string;
+  claimUrl?: string;
+  businessTwinUrl?: string;
+  reservationStatus?: "RESERVED" | "CLAIMED" | "EXPIRED" | string;
+  claimedAt?: string;
+  claimedByEmail?: string;
   // Cloud Billing & Marketplace fields (Phase 4.15)
   cloudBillingAccountId?: string;
   cloudBillingOrganizationId?: string;
@@ -2191,11 +2239,22 @@ export type CompanyCapability =
   | "EXTERNAL_CONNECTORS"
   | "FUTURE_AI_AGENTS";
 
-export type PlanCode = "FREE" | "STARTER" | "GROWTH" | "ENTERPRISE";
+export type PlanCode =
+  | "FREE"
+  | "STARTER"
+  | "GROWTH"
+  | "ENTERPRISE"
+  | "PLAN_12"
+  | "PLAN_24"
+  | "PLAN_36"
+  | "PLAN_48"
+  | "PLAN_60";
 
 export interface PlanLimits {
   maxProducts: number;
+  maxPassiveProducts?: number;
   maxServices: number;
+  maxCombinedOfferings?: number;
   maxMembers: number;
   monthlyAiQueries: number;
   storageMb: number;
@@ -2438,7 +2497,8 @@ export type StudioNavigationModule =
   | "ANALYTICS"
   | "SUBSCRIPTION"
   | "BILLING"
-  | "AUDIT";
+  | "AUDIT"
+  | "ECOSYSTEM";
 
 export interface StudioNavItem {
   id: StudioNavigationModule;

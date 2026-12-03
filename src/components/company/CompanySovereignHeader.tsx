@@ -132,8 +132,17 @@ export function CompanySovereignHeader({
   const companyHref = `/companies/${company.slug ?? company.id}`;
   const displayName = company.displayName || company.name || "Company";
   const legalName = company.legalName || company.name || displayName;
-  const headquartersCity = company.headquartersCity || "International Maritime Hub";
-  const country = company.country || "Global";
+  const headquartersCity =
+    company.headquartersCity ||
+    company.city ||
+    company.registeredHeadquarters?.city ||
+    company.physicalFacilities?.[0]?.city ||
+    "International Maritime Hub";
+  const country =
+    company.country ||
+    company.registeredHeadquarters?.country ||
+    company.physicalFacilities?.[0]?.country ||
+    "Global";
   const logoSrc = company.logoUrl || (company as any).logo || null;
   const companyShortName = displayName.toUpperCase();
   const isVerified = String(company.verificationStatus || "VERIFIED").toLowerCase().includes("verified");
@@ -155,7 +164,6 @@ export function CompanySovereignHeader({
   const totalSignalsCount = trustSignals.length || 4;
 
   const industryDomainName = company.industry || parentDomain?.name || "Marine & Maritime";
-  const establishedYear = company.foundedYear || twin?.identity?.foundedYear || "1875";
 
   const moduleLabelMap: Record<string, string> = {
     overview: "OVERVIEW",
@@ -230,20 +238,15 @@ export function CompanySovereignHeader({
   ];
 
   return (
-    <header className="sticky top-0 z-50 font-sans shadow-xs">
+    <header className="relative lg:sticky lg:top-0 z-40 font-sans shadow-xs w-full max-w-full overflow-x-clip">
       {/* ========================================================================= */}
       {/* ECOSYSTEM HUB RETURN BANNER (Admin return control when coming from Hub)   */}
       {/* ========================================================================= */}
-      {(isFromHub ||
-        accessContext.contextType === "ECOSYSTEM_ORGANIZATION" ||
-        (activeOrg &&
-          ["ASSOCIATION", "CHAMBER", "FEDERATION", "INSTITUTION", "PUBLIC_ORGANIZATION"].includes(
-            (activeOrg as any).organizationType
-          ))) && (
-          <div className="bg-slate-900 text-white px-4 py-2 border-b border-slate-800 shadow-xs flex items-center justify-between font-sans z-50">
-            <div className="flex items-center gap-2 text-xs font-bold truncate">
-              <Building2 className="w-4 h-4 text-slate-300 shrink-0" />
-              <span className="text-slate-300">ECOSYSTEM MEMBER PREVIEW:</span>
+      {isFromHub && (
+          <div className="bg-slate-900 text-white px-3 sm:px-4 py-2 border-b border-slate-800 shadow-xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 font-sans z-50">
+            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-bold min-w-0 truncate">
+              <Building2 className="w-3.5 sm:w-4 h-3.5 sm:h-4 text-slate-300 shrink-0" />
+              <span className="text-slate-300 hidden xs:inline">ECOSYSTEM MEMBER PREVIEW:</span>
               <span className="text-white truncate">Viewing {displayName}</span>
               <span className="text-slate-400 font-normal hidden sm:inline">
                 as {(activeOrg as any)?.organizationName || (activeOrg as any)?.displayName || enrolledOrg?.name || "Ecosystem Representative"}
@@ -253,10 +256,11 @@ export function CompanySovereignHeader({
             <a
               id="btn-top-return-to-ecosystem"
               href={returnUrl}
-              className="px-3.5 py-1.5 rounded-lg bg-royal hover:bg-royal-light text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
+              className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-lg bg-royal hover:bg-royal-light text-white text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to Ecosystem Hub ({returnTab})</span>
+              <ArrowLeft className="w-3 sm:w-3.5 h-3 sm:h-3.5" />
+              <span className="hidden sm:inline">Return to Ecosystem Hub ({returnTab})</span>
+              <span className="sm:hidden">Ecosystem Hub</span>
             </a>
           </div>
         )}
@@ -267,23 +271,20 @@ export function CompanySovereignHeader({
       {/* ========================================================================= */}
       <div className="border-b border-slate-200/80 bg-slate-50/95 backdrop-blur-md">
         <DigiContainer>
-          <div className="flex h-10 sm:h-11 items-center justify-between gap-3">
+          <div className="flex h-10 sm:h-11 items-center justify-between gap-2 sm:gap-3">
 
             {/* Left: Back to City & Platform Network Provenance Breadcrumb */}
-            <div className="flex items-center gap-2 sm:gap-3 overflow-hidden py-1">
-              {(accessContext.contextType === "ECOSYSTEM_ORGANIZATION" ||
-                (activeOrg &&
-                  ["ASSOCIATION", "CHAMBER", "FEDERATION", "INSTITUTION", "PUBLIC_ORGANIZATION"].includes(
-                    (activeOrg as any).organizationType
-                  ))) && (
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1 overflow-hidden py-1">
+              {isFromHub && (
                   <a
                     id="btn-sovereign-back-to-ecosystem"
                     href="/ecosystem/dashboard?tab=members"
-                    className="inline-flex items-center gap-1 rounded-md border border-royal/30 bg-royal/5 hover:bg-royal/10 px-2.5 py-0.5 text-[10.5px] font-sans font-bold text-royal-dark transition shrink-0 shadow-2xs"
+                    className="inline-flex items-center gap-1 rounded-md border border-royal/30 bg-royal/5 hover:bg-royal/10 px-2 sm:px-2.5 py-0.5 text-[10px] sm:text-[10.5px] font-sans font-bold text-royal-dark transition shrink-0 shadow-2xs"
                     title="Return to Ecosystem Hub Members"
                   >
                     <ArrowLeft className="w-3 h-3 text-royal shrink-0" />
-                    <span>Return to Ecosystem Hub</span>
+                    <span className="hidden sm:inline">Return to Ecosystem Hub</span>
+                    <span className="sm:hidden">Hub</span>
                   </a>
                 )}
 
@@ -300,7 +301,7 @@ export function CompanySovereignHeader({
 
               <span className="hidden sm:inline-block h-3 w-px bg-slate-200 shrink-0" />
 
-              <nav aria-label="MarineWorld Network Breadcrumb" className="flex items-center gap-1 sm:gap-1.5 font-sans text-[10.5px] sm:text-[11px] text-stone overflow-x-auto no-scrollbar">
+              <nav aria-label="MarineWorld Network Breadcrumb" className="flex items-center gap-1 sm:gap-1.5 font-sans text-[10px] sm:text-[11px] text-stone overflow-x-auto no-scrollbar min-w-0">
                 {breadcrumbs.map((item, idx) => (
                   <span key={item.label + idx} className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                     {idx > 0 && <span className="text-slate-300">/</span>}
@@ -339,7 +340,7 @@ export function CompanySovereignHeader({
                   <a
                     id="btn-sovereign-header-signin"
                     href="/login/personal"
-                    className="inline-flex h-7 sm:h-7.5 items-center justify-center gap-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-royal/40 px-2.5 sm:px-3 text-[11px] font-semibold text-slate-800 shadow-2xs transition-all duration-200"
+                    className="hidden sm:inline-flex h-7 sm:h-7.5 items-center justify-center gap-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-royal/40 px-2.5 sm:px-3 text-[11px] font-semibold text-slate-800 shadow-2xs transition-all duration-200"
                   >
                     <User className="w-3 h-3 text-slate-500" />
                     <span>Sign In</span>
@@ -403,11 +404,7 @@ export function CompanySovereignHeader({
                       </div>
 
                       <div className="pt-2 border-t border-line/60 space-y-1">
-                        {(accessContext.contextType === "ECOSYSTEM_ORGANIZATION" ||
-                          (activeOrg &&
-                            ["ASSOCIATION", "CHAMBER", "FEDERATION", "INSTITUTION", "PUBLIC_ORGANIZATION"].includes(
-                              (activeOrg as any).organizationType
-                            ))) && (
+                        {isFromHub && (
                             <a
                               href="/ecosystem/dashboard?tab=members"
                               onClick={() => setDropdownOpen(false)}
@@ -540,45 +537,37 @@ export function CompanySovereignHeader({
       {/* ========================================================================= */}
       <div className="border-b border-line bg-canvas">
         <DigiContainer>
-          <div className="py-4 sm:py-5">
+          <div className="py-3 sm:py-5">
 
             {/* Block 1: Contained Identity Card */}
-            <div className="rounded-card-lg border border-line bg-white p-4 sm:p-5 md:p-6 shadow-xs">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-6">
+            <div className="rounded-card-lg border border-line bg-white p-3.5 sm:p-5 md:p-6 shadow-xs">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 lg:gap-6">
 
                 {/* Left Identity: Medallion Logo + Kicker + Name + Inline Verification + Metadata Line */}
                 <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 md:gap-5 min-w-0 flex-1">
 
-                  {/* 1. Medallion Verification Seal Logo Frame (Double Ring) */}
+                  {/* 1. Rounded-Square Logo Badge (Matching Private Registered Entity in CompanyCorporateModule) */}
                   <a
                     href={companyHref}
                     title={`View ${displayName} Profile`}
-                    className="relative flex h-14 w-14 sm:h-16 sm:w-16 md:h-[60px] md:w-[60px] shrink-0 items-center justify-center rounded-full border border-royal p-[2.5px] bg-white hover:opacity-95 hover:scale-105 transition-all group cursor-pointer"
+                    className="flex h-14 w-14 sm:h-16 sm:w-16 shrink-0 items-center justify-center rounded-card-md border border-line bg-white overflow-hidden shadow-xs hover:opacity-95 transition-all group cursor-pointer"
                   >
-                    <div className="flex h-full w-full items-center justify-center rounded-full border border-line bg-canvas overflow-hidden font-sans text-sm sm:text-base font-bold text-graphite">
-                      {logoSrc && !logoError ? (
-                        <img
-                          src={logoSrc}
-                          alt={displayName}
-                          className="h-full w-full object-contain p-1 rounded-full"
-                          onError={() => setLogoError(true)}
-                        />
-                      ) : (
-                        <span>{company.initials || displayName.slice(0, 2).toUpperCase()}</span>
-                      )}
-                    </div>
+                    {logoSrc && !logoError ? (
+                      <img
+                        src={logoSrc}
+                        alt={displayName}
+                        className="h-full w-full object-contain p-1.5"
+                        onError={() => setLogoError(true)}
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-slate-950 text-[18px] sm:text-[20px] font-extrabold font-sans text-white">
+                        {company.initials || displayName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
                   </a>
 
-                  {/* 2. Dominant Formal Name + Kicker + Inline Seal Verification + Supporting Line */}
+                  {/* 2. Dominant Formal Name + Inline Seal Verification + Supporting Line */}
                   <div className="space-y-1 min-w-0 flex-1">
-
-                    {/* Kicker line: Est. [Year] if present */}
-                    {establishedYear ? (
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-stone flex items-center gap-1.5 whitespace-nowrap overflow-hidden text-ellipsis">
-                        <span>EST. {establishedYear}</span>
-                      </div>
-                    ) : null}
-
                     {/* Dominant Company Name & Inline Verification */}
                     <div className="flex flex-wrap items-baseline sm:items-center gap-x-2.5 gap-y-1">
                       <h1 className="text-xl sm:text-2xl md:text-[26px] font-semibold text-graphite tracking-tight leading-tight font-sans break-words">
@@ -605,14 +594,14 @@ export function CompanySovereignHeader({
                     </div>
 
                     {/* 3. Clean Metadata Line: legal entity name + country, followed by flagship/anchor seal & optional enrolling org badge */}
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-sans text-xs sm:text-[12.5px] text-stone">
-                      <span className="text-slate-700 font-medium">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-sans text-[11px] xs:text-xs sm:text-[12.5px] text-stone">
+                      <span className="text-slate-700 font-medium break-words">
                         {legalName} · {country}
                       </span>
                       {isAnchor ? (
                         <span
                           id="seal-anchor-registrant"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold font-sans bg-slate-100 text-slate-800 border border-slate-300 whitespace-nowrap shrink-0 shadow-2xs"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold font-sans bg-slate-100 text-slate-800 border border-slate-300 whitespace-nowrap shrink-0 shadow-2xs"
                           title={`Accredited Landmark Anchor within the ${formattedSectorCity} Registry`}
                         >
                           <Radio className="w-3 h-3 text-slate-700 shrink-0" />
@@ -621,7 +610,7 @@ export function CompanySovereignHeader({
                       ) : isFlagship ? (
                         <span
                           id="seal-flagship-registrant"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold font-sans bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0 shadow-2xs"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold font-sans bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0 shadow-2xs"
                           title={`Accredited Flagship Registrant within the ${formattedSectorCity} Registry`}
                         >
                           <Radio className="w-3 h-3 text-amber-700 shrink-0" />
@@ -629,15 +618,20 @@ export function CompanySovereignHeader({
                         </span>
                       ) : null}
                       {enrolledOrg && (
-                        <a
-                          id="link-sovereign-enrolled-org"
-                          href={`/companies/${enrolledOrg.slug || enrolledOrg.id}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-royal/5 text-royal-dark border border-royal/20/90 hover:bg-royal/10 transition whitespace-nowrap shrink-0 shadow-2xs"
-                          title={`Public organization profile for ${enrolledOrg.name}`}
-                        >
-                          <Building2 className="w-3 h-3 text-royal shrink-0" />
-                          <span>Member of {enrolledOrg.name}</span>
-                        </a>
+                        <div className="w-full sm:w-auto flex items-center justify-center sm:justify-start pt-1 sm:pt-0">
+                          <a
+                            id="link-sovereign-enrolled-org"
+                            href={`/companies/${enrolledOrg.slug || enrolledOrg.id}`}
+                            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 sm:py-0.5 rounded-full text-[9.5px] xs:text-[10.5px] sm:text-[11px] font-bold bg-royal/5 text-royal-dark border border-royal/20 hover:bg-royal/10 transition shadow-2xs group max-w-full text-center"
+                            title={`Public organization profile for ${enrolledOrg.name}`}
+                          >
+                            <Building2 className="w-3 h-3 text-royal shrink-0" />
+                            <span className="truncate max-w-[240px] xs:max-w-[300px] sm:max-w-[400px] md:max-w-none">
+                              Member of {enrolledOrg.name}
+                            </span>
+                            <ArrowRight className="w-3 h-3 text-royal shrink-0 group-hover:translate-x-0.5 transition-transform" />
+                          </a>
+                        </div>
                       )}
                     </div>
 
@@ -646,19 +640,19 @@ export function CompanySovereignHeader({
                 </div>
 
                 {/* Right Side: Primary Action Buttons */}
-                <div className="flex flex-col lg:items-end justify-center gap-2.5 shrink-0 self-stretch lg:self-auto">
+                <div className="flex flex-col lg:items-end justify-center gap-2.5 shrink-0 self-stretch lg:self-auto pt-1 lg:pt-0 border-t border-slate-100 lg:border-t-0">
                   {/* Action Buttons Row */}
-                  <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap lg:flex-nowrap">
+                  <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap lg:flex-nowrap w-full lg:w-auto">
 
                     {/* Prominent Explore Sector City Action */}
                     <button
                       type="button"
                       id="btn-header-explore-sector-city"
                       onClick={() => setIsAdvisorOpen(true)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-full border border-royal/30 bg-royal/5 hover:bg-royal/10 text-royal px-4 py-2 text-xs font-bold tracking-normal transition-all cursor-pointer font-sans min-h-[36px] shrink-0 shadow-2xs hover:border-royal/50 hover:shadow-xs group"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-full border border-royal/30 bg-royal/5 hover:bg-royal/10 text-royal px-3.5 sm:px-4 py-2 text-xs font-bold tracking-normal transition-all cursor-pointer font-sans min-h-[36px] shrink-0 shadow-2xs hover:border-royal/50 hover:shadow-xs group"
                       title={`Explore ${formattedSectorCity} Guide & AI Advisor`}
                     >
-                      <span>Explore {formattedSectorCity}</span>
+                      <span className="truncate">Explore {formattedSectorCity}</span>
                       <ArrowRight className="w-3.5 h-3.5 text-royal group-hover:translate-x-0.5 transition-transform shrink-0" />
                     </button>
 
@@ -667,10 +661,10 @@ export function CompanySovereignHeader({
                         type="button"
                         id="btn-header-twin"
                         onClick={onOpenTwinModal}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-full border border-line bg-white hover:bg-slate-50 px-3.5 sm:px-4 py-2 text-xs font-semibold text-graphite transition-colors cursor-pointer font-sans min-h-[36px] shrink-0"
+                        className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-full border border-line bg-white hover:bg-slate-50 px-3 sm:px-4 py-2 text-xs font-semibold text-graphite transition-colors cursor-pointer font-sans min-h-[36px] shrink-0"
                         title="Open Company AI"
                       >
-                        <Cpu className="w-3.5 h-3.5 text-royal" />
+                        <Cpu className="w-3.5 h-3.5 text-royal shrink-0" />
                         <span>COMPANY AI</span>
                       </button>
                     )}
@@ -680,9 +674,9 @@ export function CompanySovereignHeader({
                         type="button"
                         id="btn-header-connect"
                         onClick={onOpenConnectModal}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-full bg-royal hover:bg-royal-dark text-white px-4 sm:px-5 py-2 text-xs font-semibold tracking-wider transition-colors cursor-pointer font-sans min-h-[36px] shrink-0"
+                        className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-full bg-royal hover:bg-royal-dark text-white px-3.5 sm:px-5 py-2 text-xs font-semibold tracking-wider transition-colors cursor-pointer font-sans min-h-[36px] shrink-0"
                       >
-                        <Link2 className="w-3.5 h-3.5 text-white" />
+                        <Link2 className="w-3.5 h-3.5 text-white shrink-0" />
                         <span>CONNECT</span>
                       </button>
                     )}
@@ -707,8 +701,8 @@ export function CompanySovereignHeader({
 
             {/* Divider & Company Tab Navigation */}
             {onSelectModule && (
-              <div className="border-b border-line pt-2 flex items-center justify-between gap-4">
-                <nav aria-label="Company Workspace Navigation" className="flex items-center gap-4 sm:gap-6 md:gap-8 overflow-x-auto no-scrollbar py-0.5">
+              <div className="border-b border-line pt-2 flex items-center justify-between gap-4 w-full max-w-full overflow-hidden">
+                <nav aria-label="Company Workspace Navigation" className="flex items-center gap-4 sm:gap-6 md:gap-8 overflow-x-auto no-scrollbar py-0.5 w-full">
                   {navItems.map((item) => {
                     const active = isModuleActive(item.id);
                     const Icon = item.icon;
@@ -716,7 +710,14 @@ export function CompanySovereignHeader({
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => onSelectModule(item.id)}
+                        onClick={() => {
+                          onSelectModule(item.id);
+                          if (typeof window !== "undefined") {
+                            window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+                            document.documentElement.scrollTop = 0;
+                            document.body.scrollTop = 0;
+                          }
+                        }}
                         className={`
                           group relative flex items-center gap-1.5 sm:gap-2 py-3 text-xs font-bold tracking-wider uppercase whitespace-nowrap transition-colors cursor-pointer min-h-[44px]
                           ${active ? "text-royal" : "text-stone hover:text-graphite"}

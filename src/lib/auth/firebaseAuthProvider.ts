@@ -131,27 +131,32 @@ export class FirebaseAuthProvider implements AuthProviderInterface {
     }
     try {
       this.unsubscribeNative = fbOnAuthStateChanged(auth, (user) => {
-        if (user) {
+        const cached = loadCachedSession();
+        if (
+          cached &&
+          cached.uid &&
+          (cached.isDevelopmentSession ||
+            cached.uid.startsWith("usr-eco-") ||
+            cached.email?.startsWith("setup."))
+        ) {
+          this.currentUser = cached;
+        } else if (user) {
           this.currentUser = mapFirebaseUserToAuthContext(user);
           saveCachedSession(this.currentUser);
+        } else if (cached && cached.uid) {
+          this.currentUser = cached;
         } else {
-          // If native Firebase user is null, check if we have a valid corporate/company session cached in localStorage
-          const cached = loadCachedSession();
-          if (cached && cached.uid) {
-            this.currentUser = cached;
-          } else {
-            this.currentUser = {
-              uid: null,
-              email: undefined,
-              displayName: undefined,
-              photoURL: undefined,
-              emailVerified: false,
-              isAnonymous: false,
-              isDevelopmentSession: false,
-              providerId: undefined,
-            };
-            saveCachedSession(null);
-          }
+          this.currentUser = {
+            uid: null,
+            email: undefined,
+            displayName: undefined,
+            photoURL: undefined,
+            emailVerified: false,
+            isAnonymous: false,
+            isDevelopmentSession: false,
+            providerId: undefined,
+          };
+          saveCachedSession(null);
         }
         if (!this.isInitialized) {
           this.isInitialized = true;
@@ -218,6 +223,11 @@ export class FirebaseAuthProvider implements AuthProviderInterface {
       providerId: undefined,
     };
     saveCachedSession(null);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("marineworld_ecosystem_session_token_v1");
+      } catch {}
+    }
     this.notifyListeners();
   }
 

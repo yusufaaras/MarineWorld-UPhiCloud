@@ -2,7 +2,11 @@ import { useState } from "react";
 import type { CompanyProfile, SectorCity, IndustryDomainEntity, SectorConfig, SectorRegion, PhysicalFacility } from "@/lib/types";
 import { EmptyState } from "@/components/foundation/EmptyState";
 import { getCityBySlug, getIndustryDomainById } from "@/lib/registry";
-import { getPhysicalFacilities, getRegisteredHeadquarters } from "@/lib/services/companyService";
+import {
+   getPhysicalFacilities,
+  getRegisteredHeadquarters,
+  sanitizeFacilityLocationText,
+} from "@/lib/services/companyService";
 import {
   Building2,
   MapPin,
@@ -14,7 +18,40 @@ import {
   Layers,
   ArrowRight,
   RotateCw,
+  ExternalLink,
 } from "lucide-react";
+
+/**
+ * Builds a direct Google Maps search URL from the exact Studio-configured location
+ * without appending unconfigured suffixes or duplicate location tokens.
+ */
+function buildGoogleMapsUrl(location: {
+  address?: string;
+  city?: string;
+  country?: string;
+  geoCoordinates?: { latitude?: number; longitude?: number };
+  googleMapsUrl?: string;
+  mapsUrl?: string;
+}): string {
+  if (location.googleMapsUrl) return location.googleMapsUrl;
+  if (location.mapsUrl) return location.mapsUrl;
+  if (location.geoCoordinates?.latitude && location.geoCoordinates?.longitude) {
+    return `https://www.google.com/maps/search/?api=1&query=${location.geoCoordinates.latitude},${location.geoCoordinates.longitude}`;
+  }
+  const cleanAddress = sanitizeFacilityLocationText(location.address);
+  const cleanCity = sanitizeFacilityLocationText(location.city);
+  const cleanCountry = sanitizeFacilityLocationText(location.country);
+
+  const hasDistinctAddress =
+    Boolean(cleanAddress) &&
+    cleanAddress.toLowerCase() !== cleanCity.toLowerCase();
+
+  const query = hasDistinctAddress
+    ? cleanAddress
+    : [cleanCity, cleanCountry].filter(Boolean).join(", ");
+
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
 
 /* ------------------------------------------------------------
    LOADING SKELETON
@@ -304,14 +341,57 @@ export function CompanyPresenceModule({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                      <div className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-royal shrink-0" />
-                        <span>Physical Address</span>
-                      </div>
-                      <div className="font-medium text-graphite pt-0.5">{registeredHQ.address || "Havenlaan 100"}</div>
-                      <div className="text-slate-500">{registeredHQ.city || headquartersCity}, {registeredHQ.country || countryName}</div>
-                    </div>
+                    {(() => {
+                      const cleanHqAddress = sanitizeFacilityLocationText(registeredHQ.address);
+                      const cleanHqCity = sanitizeFacilityLocationText(registeredHQ.city || headquartersCity);
+                      const cleanHqCountry = sanitizeFacilityLocationText(registeredHQ.country || countryName);
+                      const hasDistinctHqAddress =
+                        Boolean(cleanHqAddress) &&
+                        cleanHqAddress.toLowerCase() !== cleanHqCity.toLowerCase();
+                      const hqMapUrl = buildGoogleMapsUrl({
+                        address: hasDistinctHqAddress ? cleanHqAddress : "",
+                        city: cleanHqCity,
+                        country: cleanHqCountry,
+                        geoCoordinates: registeredHQ.geoCoordinates,
+                      });
+
+                      return (
+                        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                          <div className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider flex items-center justify-between">
+                            <span className="flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-royal shrink-0" />
+                              <span>Physical Address</span>
+                            </span>
+                            <a
+                              href={hqMapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[10.5px] font-mono text-royal hover:underline cursor-pointer"
+                              title="Open Headquarters in Google Maps"
+                            >
+                              <span>Open Maps</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          </div>
+                          <a
+                            href={hqMapUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group/hqloc block cursor-pointer"
+                            title="Open Headquarters in Google Maps"
+                          >
+                            {hasDistinctHqAddress && (
+                              <div className="font-medium text-graphite group-hover/hqloc:text-royal group-hover/hqloc:underline transition-colors pt-0.5">
+                                {cleanHqAddress}
+                              </div>
+                            )}
+                            <div className={`${hasDistinctHqAddress ? "text-slate-500 group-hover/hqloc:text-slate-700" : "font-medium text-graphite group-hover/hqloc:text-royal group-hover/hqloc:underline pt-0.5"} transition-colors`}>
+                              {[cleanHqCity, cleanHqCountry].filter(Boolean).join(", ")}
+                            </div>
+                          </a>
+                        </div>
+                      );
+                    })()}
 
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                       <div className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider flex items-center gap-1.5">
@@ -445,20 +525,56 @@ export function CompanyPresenceModule({
                   </div>
 
                   <div className="pt-2 border-t border-slate-200/80 space-y-1 text-xs">
-                    <div className="flex items-center justify-between text-slate-600">
-                      <span className="flex items-center gap-1 font-medium text-slate-800">
-                        <MapPin className="w-3.5 h-3.5 text-royal shrink-0" />
-                        <span>{facility.city}, {facility.country}</span>
-                      </span>
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {facility.visibility === "PUBLIC" ? "Public Facility" : "Network Node"}
-                      </span>
-                    </div>
-                    {facility.address && (
-                      <p className="text-[11.5px] text-slate-500 truncate pl-4.5">
-                        {facility.address}
-                      </p>
-                    )}
+                    {(() => {
+                      const cleanAddress = sanitizeFacilityLocationText(facility.address);
+                      const cleanCity = sanitizeFacilityLocationText(facility.city);
+                      const cleanCountry = sanitizeFacilityLocationText(facility.country);
+                      const hasDistinctAddress =
+                        Boolean(cleanAddress) &&
+                        cleanAddress.toLowerCase() !== cleanCity.toLowerCase();
+                      const facMapUrl = buildGoogleMapsUrl({
+                        ...facility,
+                        address: hasDistinctAddress ? cleanAddress : "",
+                        city: cleanCity,
+                        country: cleanCountry,
+                      });
+
+                      return (
+                        <>
+                          <div className="flex items-center justify-between text-slate-600 gap-2">
+                            <a
+                              href={facMapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-slate-800 hover:text-royal transition-colors group/maploc cursor-pointer max-w-[70%]"
+                              title="Open facility location in Google Maps"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <MapPin className="w-3.5 h-3.5 text-royal shrink-0 group-hover/maploc:scale-110 transition-transform" />
+                              <span className="truncate group-hover/maploc:underline decoration-royal/40 underline-offset-2">
+                                {[cleanCity, cleanCountry].filter(Boolean).join(", ")}
+                              </span>
+                              <ExternalLink className="w-3 h-3 text-slate-400 group-hover/maploc:text-royal transition-colors shrink-0 ml-0.5" />
+                            </a>
+                            <span className="text-[11px] text-slate-500 font-medium shrink-0">
+                              {facility.visibility === "PUBLIC" ? "Public Facility" : "Network Node"}
+                            </span>
+                          </div>
+                          {hasDistinctAddress && (
+                            <a
+                              href={facMapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11.5px] text-slate-500 hover:text-royal transition-colors truncate pl-4.5 block cursor-pointer hover:underline decoration-royal/30"
+                              title="Open address in Google Maps"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {cleanAddress}
+                            </a>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               );

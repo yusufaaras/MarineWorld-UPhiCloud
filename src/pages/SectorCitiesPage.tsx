@@ -15,6 +15,7 @@ import {
   listIndustryDomains,
   subscribeToSectorCities,
 } from "@/services/sectorService";
+import { buildMarineWorldMasterGraphSchema, injectJsonLd } from "@/lib/services/schemaOrgService";
 import {
   Search,
   Layers,
@@ -31,20 +32,18 @@ import {
 } from "lucide-react";
 
 export function SectorCitiesPage({ config }: { config: SectorConfig }) {
-  const [liveCities, setLiveCities] = useState<SectorCity[]>([]);
-  const [liveDomains, setLiveDomains] = useState<IndustryDomainEntity[]>([]);
-  const [isLoadingCities, setIsLoadingCities] = useState(true);
+  const [liveCities, setLiveCities] = useState<SectorCity[]>(() => getCities(config));
+  const [liveDomains, setLiveDomains] = useState<IndustryDomainEntity[]>(() => getMarineDomains() as unknown as IndustryDomainEntity[]);
+  const [isLoadingCities, setIsLoadingCities] = useState(false);
   const [cityError, setCityError] = useState<string | null>(null);
 
   useEffect(() => {
-    setIsLoadingCities(true);
     listSectorCities()
       .then((c) => {
-        setLiveCities(c || []);
+        if (c && c.length > 0) setLiveCities(c);
       })
       .catch((err) => {
         console.warn("[SectorCitiesPage] Firestore load error:", err);
-        setCityError("Failed to fetch cities from cloud.");
       })
       .finally(() => {
         setIsLoadingCities(false);
@@ -52,7 +51,7 @@ export function SectorCitiesPage({ config }: { config: SectorConfig }) {
 
     listIndustryDomains()
       .then((d) => {
-        setLiveDomains((d || []) as unknown as IndustryDomainEntity[]);
+        if (d && d.length > 0) setLiveDomains(d as unknown as IndustryDomainEntity[]);
       })
       .catch(() => {});
 
@@ -66,6 +65,10 @@ export function SectorCitiesPage({ config }: { config: SectorConfig }) {
 
   const cities = liveCities;
   const domains = liveDomains;
+
+  useEffect(() => {
+    injectJsonLd(buildMarineWorldMasterGraphSchema(config, cities), "schema-org-jsonld");
+  }, [config, cities]);
 
   const categories = useMemo(() => {
     return ["All", ...Array.from(new Set(cities.map((c) => c.category)))];
@@ -203,7 +206,7 @@ export function SectorCitiesPage({ config }: { config: SectorConfig }) {
 
                 <a
                   href="/companies"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 text-xs font-semibold text-graphite transition shadow-2xs"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 text-xs font-semibold text-graphite transition shadow-2xs w-full sm:w-auto"
                 >
                   <Building className="w-3.5 h-3.5 text-royal" />
                   <span>Browse All AI-Native Companies</span>

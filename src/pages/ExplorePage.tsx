@@ -231,7 +231,7 @@ export function ExplorePage({ config }: { config: SectorConfig }) {
                 </div>
 
                 {/* TABS */}
-                <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 font-mono text-[11px]">
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-1 sm:pb-0 font-mono text-[11px] max-w-full">
                   {(
                     [
                       { id: "all", label: "ALL" },
@@ -364,7 +364,7 @@ export function ExplorePage({ config }: { config: SectorConfig }) {
                     Dedicated digital operating environments across key maritime commercial segments.
                   </p>
                 </div>
-                <DigiButton href="/cities" variant="secondary" size="sm" icon="arrowRight">
+                <DigiButton href="/cities" variant="secondary" size="sm" icon="arrowRight" className="w-full sm:w-auto shrink-0">
                   View All {cities.length} Cities
                 </DigiButton>
               </div>
@@ -405,7 +405,7 @@ export function ExplorePage({ config }: { config: SectorConfig }) {
                     Verified maritime commercial entities operating sovereign business twins.
                   </p>
                 </div>
-                <DigiButton href="/companies" variant="secondary" size="sm" icon="arrowRight">
+                <DigiButton href="/companies" variant="secondary" size="sm" icon="arrowRight" className="w-full sm:w-auto shrink-0">
                   View All Companies
                 </DigiButton>
               </div>

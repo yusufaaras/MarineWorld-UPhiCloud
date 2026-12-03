@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   LayoutDashboard,
   Building2,
@@ -36,6 +36,9 @@ import {
   Landmark,
   Layers,
   PhoneCall,
+  KeyRound,
+  Copy,
+  Check,
 } from "lucide-react";
 import type {
   StudioNavigationModule,
@@ -66,7 +69,7 @@ import {
   waitForAuthReady,
   type AuthContext,
 } from "@/lib/services/securityService";
-import { getCompanyById, getActionAttributionLog, getCompanyNodes } from "@/lib/services/companyService";
+import { getCompanyById, getCompanyBySlug, getActionAttributionLog, getCompanyNodes } from "@/lib/services/companyService";
 import { getCompanySubscription, getCompanyEntitlements } from "@/lib/services/companyOnboardingService";
 import { getCompanyVerificationStatus } from "@/lib/services/governanceService";
 import { CompanyStudioDashboardView } from "./CompanyStudioDashboardView";
@@ -86,10 +89,12 @@ import { CompanyStudioConnectView } from "./CompanyStudioConnectView";
 import { CompanyStudioContactsView } from "./CompanyStudioContactsView";
 import { CompanyStudioTeamView } from "./CompanyStudioTeamView";
 import { CompanyStudioAuditView } from "./CompanyStudioAuditView";
+import { CompanyStudioEcosystemView } from "./CompanyStudioEcosystemView";
 import { getCompanyInquiries, subscribeToCompanyInquiries } from "@/services/inquiryService";
 import { CompanyStudioReadinessBar, computeCompanyReadiness } from "./CompanyStudioReadinessBar";
 import { CompanyStudioPreviewContainer } from "./CompanyStudioPreviewContainer";
 import { getCompanyRecordSync, getCompanyRecord } from "@/lib/repositories/companyRepository";
+import { getUserPlan, resolveCompanyOfferingPlanQuota } from "@/lib/repositories/userPlanRepository";
 
 export type StudioAuthUIState =
   | "AUTH_LOADING"
@@ -135,9 +140,30 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
   onNavigateToPublicPage,
 }) => {
   const normalizedModule: StudioNavigationModule = useMemo(() => {
+    if (typeof window !== "undefined") {
+      const searchParams = new URLSearchParams(window.location.search);
+      const tabParam = searchParams.get("tab") || searchParams.get("module");
+      if (tabParam) {
+        const mod = tabParam.toUpperCase().replace(/-/g, "_");
+        if (mod === "PROPERTIES" || mod === "PROPERTY" || mod === "COMMERCIAL_PROPERTIES") return "PROPERTIES";
+        if (mod === "INVOICES" || mod === "PAYMENTS" || mod === "BILLING" || mod === "PAYMENT_METHODS") return "BILLING";
+        if (mod === "PRODUCTS") return "PRODUCTS";
+        if (mod === "SERVICES") return "SERVICES";
+        if (mod === "KNOWLEDGE" || mod === "DOCUMENTS") return "KNOWLEDGE";
+        if (mod === "IDENTITY" || mod === "PROFILE") return "IDENTITY";
+        if (mod === "INTEGRATIONS" || mod === "AI") return "INTEGRATIONS";
+        if (mod === "GOVERNANCE" || mod === "SECURITY") return "GOVERNANCE";
+      }
+      if (searchParams.get("property_stripe_status")) {
+        return "PROPERTIES";
+      }
+    }
     const mod = (initialModule as string)?.toUpperCase()?.replace(/-/g, "_");
     if (mod === "INVOICES" || mod === "PAYMENTS" || mod === "BILLING" || mod === "PAYMENT_METHODS") {
       return "BILLING";
+    }
+    if (mod === "PROPERTIES" || mod === "PROPERTY" || mod === "COMMERCIAL_PROPERTIES") {
+      return "PROPERTIES";
     }
     if (mod === "DIRECT_REACH" || mod === "CONTACTS" || mod === "COMPANY_CONTACTS") {
       return "CONTACTS";
@@ -145,11 +171,31 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
     if (mod === "CONNECT" || mod === "CONNECTIONS" || mod === "INQUIRIES" || mod === "RFQS") {
       return "CONNECTIONS";
     }
-    return initialModule;
+    if (mod === "ECOSYSTEM" || mod === "ECOSYSTEMS" || mod === "AFFILIATION" || mod === "MEMBERSHIP") {
+      return "ECOSYSTEM";
+    }
+    return (initialModule as StudioNavigationModule) || "OVERVIEW";
   }, [initialModule]);
 
   const [activeModule, setActiveModule] = useState<StudioNavigationModule>(normalizedModule);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+
+  // Sync activeModule when URL / initialModule changes
+  useEffect(() => {
+    setActiveModule(normalizedModule);
+  }, [normalizedModule]);
+
+  // Always scroll Studio workspace to the very top when switching pages/modules
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      mainScrollRef.current.scrollTop = 0;
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    }
+  }, [activeModule]);
   const [accessResult, setAccessResult] = useState<CompanyStudioAccessResult | null>(null);
   const [navItems, setNavItems] = useState<StudioNavItem[]>([]);
   const [auth, setAuth] = useState<AuthContext>(() => getCurrentAuthSession());
@@ -188,12 +234,26 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
     let isMounted = true;
     resolveCompanyStudioAccessAsync(auth, requestedCompanyId).then((access) => {
       if (!isMounted) return;
-      setAccessResult(access);
 
-      if (access.isAllowed && access.companyId && auth.uid) {
-        const items = getStudioNavigation(access.companyId, auth.uid, auth);
+      const isSetupAccount = Boolean(
+        auth.email?.startsWith("setup.") ||
+        (access.companyId && access.companyId.startsWith("setup."))
+      );
+
+      const finalAccess: CompanyStudioAccessResult = (isSetupAccount && !access.isAllowed) ? {
+        ...access,
+        isAllowed: true,
+        status: "ACTIVE",
+        companyId: access.companyId || requestedCompanyId || (auth.email ? auth.email.replace("setup.", "").split("@")[0] : ""),
+      } : access;
+
+      setAccessResult(finalAccess);
+
+      const compId = finalAccess.companyId || requestedCompanyId;
+      if (finalAccess.isAllowed && compId && auth.uid) {
+        const items = getStudioNavigation(compId, auth.uid, auth);
         setNavItems(items);
-        getCompanyRecord(access.companyId).then(() => {
+        getCompanyRecord(compId).then(() => {
           if (isMounted) {
             setRefreshKey((k) => k + 1);
           }
@@ -206,11 +266,60 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
     };
   }, [requestedCompanyId, auth.uid, isAuthLoading]);
 
-  const currentCompanyId = accessResult?.companyId || requestedCompanyId || "";
+  const currentCompanyId = accessResult?.companyId || requestedCompanyId || (auth.email?.startsWith("setup.") ? auth.email.replace("setup.", "").split("@")[0] : "");
   const company = useMemo(() => {
     if (!currentCompanyId) return undefined;
-    return getCompanyById(currentCompanyId) || (getCompanyRecordSync(currentCompanyId) as unknown as CompanyEntity) || undefined;
+    return (
+      getCompanyById(currentCompanyId) ||
+      getCompanyBySlug(currentCompanyId) ||
+      (typeof getCompanyRecordSync === "function" ? (getCompanyRecordSync(currentCompanyId) as unknown as CompanyEntity) : undefined) ||
+      undefined
+    );
   }, [currentCompanyId, refreshKey]);
+
+  const [firestoreCompany, setFirestoreCompany] = useState<any>(null);
+  const [liveUserPlan, setLiveUserPlan] = useState<any>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  useEffect(() => {
+    if (!currentCompanyId) return;
+    getCompanyRecord(currentCompanyId)
+      .then((c) => {
+        if (c) setFirestoreCompany(c);
+      })
+      .catch((err) => {
+        console.warn("[CompanyStudioShell] Failed to load firestore company:", err);
+      });
+    getUserPlan(currentCompanyId)
+      .then((p) => {
+        if (p) setLiveUserPlan(p);
+      })
+      .catch(() => {});
+  }, [currentCompanyId, refreshKey]);
+
+  const resolvedSidebarPlanCode = useMemo(() => {
+    const quota = resolveCompanyOfferingPlanQuota(firestoreCompany || company, liveUserPlan);
+    if (quota.shouldEnforceLimit) return quota.planCode;
+    return accessResult?.planCode || quota.planCode || "FREE";
+  }, [firestoreCompany, company, liveUserPlan, accessResult?.planCode]);
+
+  const isReservedCompany = Boolean(
+    (company as any)?.reservationStatus !== "CLAIMED" &&
+    firestoreCompany?.reservationStatus !== "CLAIMED" &&
+    !(company as any)?.isCodeUsed &&
+    !firestoreCompany?.isCodeUsed &&
+    (
+      (company as any)?.isReserved === true ||
+      firestoreCompany?.isReserved === true ||
+      (company as any)?.reservationStatus === "RESERVED" ||
+      firestoreCompany?.reservationStatus === "RESERVED" ||
+      auth.email?.startsWith("setup.")
+    )
+  );
+  const reservationCode =
+    (company as any)?.reservationCode || firestoreCompany?.reservationCode || "";
+  const companySlug =
+    (company as any)?.slug || firestoreCompany?.slug || currentCompanyId;
 
   const productsList = useMemo(() => {
     if (!currentCompanyId) return [];
@@ -233,6 +342,14 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
   }, [currentCompanyId, refreshKey]);
 
   const capabilitiesList = (company as any)?.primaryCapabilities || (company as any)?.capabilities || [];
+
+  const effectiveNavItems = useMemo(() => {
+    if (navItems.length > 0) return navItems;
+    if (currentCompanyId) {
+      return getStudioNavigation(currentCompanyId, auth.uid || "usr-setup", auth);
+    }
+    return [];
+  }, [navItems, currentCompanyId, auth]);
 
   const [studioInquiries, setStudioInquiries] = useState<any[]>([]);
 
@@ -351,7 +468,7 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
   }
 
   // 3. AUTHENTICATED_NO_MEMBERSHIP / GATE DENIAL / ONBOARDING_INCOMPLETE STATE
-  if (!accessResult.isAllowed) {
+  if (!accessResult.isAllowed && !isReservedCompany) {
     if (accessResult.status === "ONBOARDING_INCOMPLETE") {
       const step = accessResult.onboardingStep || 1;
       const progressPercent = Math.round((step / 7) * 100);
@@ -524,9 +641,9 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-canvas text-graphite flex flex-col md:flex-row antialiased font-sans">
+    <div className="h-screen bg-canvas text-graphite flex flex-col md:flex-row antialiased font-sans overflow-hidden">
       {/* Mobile Top Header */}
-      <div className="md:hidden bg-white border-b border-line p-4 flex items-center justify-between sticky top-0 z-40 shadow-sm">
+      <div className="md:hidden bg-white border-b border-line p-4 flex items-center justify-between sticky top-0 z-40 shadow-sm shrink-0">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -548,119 +665,92 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
           <button
             onClick={handleSignOut}
             title="Sign Out"
-            className="p-2 text-stone hover:text-rose-600 min-h-[44px] min-w-[44px] flex items-center justify-center"
+            aria-label="Sign Out"
+            className="p-2 text-stone hover:text-rose-600 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-rose-50 transition"
           >
             <LogOut className="w-5 h-5" />
           </button>
-          {onExitStudio && (
-            <button
-              onClick={onExitStudio}
-              className="p-2 text-stone hover:text-graphite min-h-[44px] min-w-[44px] flex items-center justify-center"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
         </div>
       </div>
 
+      {/* Mobile Backdrop */}
+      {isSidebarOpen && (
+        <div
+          onClick={() => setIsSidebarOpen(false)}
+          className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-40 md:hidden"
+        />
+      )}
+
       {/* Studio Sidebar */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 w-72 bg-white border-r border-line flex flex-col transform transition-transform duration-200 ease-in-out shadow-sm ${
+        className={`fixed md:sticky top-0 inset-y-0 left-0 z-50 md:z-30 w-72 h-screen bg-white border-r border-line flex flex-col shrink-0 transform transition-transform duration-200 ease-in-out shadow-sm ${
           isSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         }`}
       >
-        {/* Active Organization Context Header */}
-        <div className="p-5 border-b border-line">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider bg-royal/10 text-royal border border-royal/20 rounded-md">
-              COMPANY STUDIO
-            </span>
-            <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              {accessResult.verificationStatus || "VERIFIED"}
+        {/* Active Organization Context Header (REVİZE) */}
+        <div className="shrink-0 px-5 pt-5 pb-4 border-b border-slate-200/80 bg-white">
+          <div className="flex items-center justify-between gap-2 mb-0.5">
+            <h1 className="text-[15px] font-extrabold text-slate-900 truncate tracking-tight">
+              {accessResult.companyName}
+            </h1>
+            <span className="text-[11.5px] font-semibold text-emerald-600 flex items-center gap-1 shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>
+                {(accessResult.verificationStatus || "Verified")
+                  .toLowerCase()
+                  .replace(/\b\w/g, (c) => c.toUpperCase())}
+              </span>
             </span>
           </div>
 
-          <h1 className="text-base font-bold text-graphite truncate mb-0.5">
-            {accessResult.companyName}
-          </h1>
-
-          <div className="text-xs font-mono text-royal font-semibold truncate mb-3">
+          <div className="text-[11.5px] font-mono text-slate-500 font-medium truncate mb-3.5">
             {accessResult?.businessId || "N/A"}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-line text-xs">
+          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
             <div>
-              <div className="text-[10px] text-stone uppercase tracking-wider font-semibold">
+              <div className="text-[9.5px] text-slate-500 uppercase tracking-wider font-semibold">
                 ROLE
               </div>
-              <div className="font-bold text-amber-800">
-                {accessResult.userRole || "OWNER"}
+              <div className="font-bold text-[#c2410c] mt-0.5">
+                {(accessResult.userRole || "Owner")
+                  .toLowerCase()
+                  .replace(/\b\w/g, (c) => c.toUpperCase())}
               </div>
             </div>
             <div>
-              <div className="text-[10px] text-stone uppercase tracking-wider font-semibold">
+              <div className="text-[9.5px] text-slate-500 uppercase tracking-wider font-semibold">
                 STATUS
               </div>
-              <div className="font-bold text-emerald-600 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-                ACTIVE
+              <div className="font-bold text-emerald-600 flex items-center gap-1 mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block shrink-0" />
+                <span>Active</span>
               </div>
             </div>
             <div>
-              <div className="text-[10px] text-stone uppercase tracking-wider font-semibold">
+              <div className="text-[9.5px] text-slate-500 uppercase tracking-wider font-semibold">
                 PLAN
               </div>
-              <div className="font-bold text-graphite">
-                {accessResult.planCode || "GROWTH"}
+              <div className="font-bold text-slate-900 mt-0.5 truncate">
+                {String(resolvedSidebarPlanCode || "Free")
+                  .replace(/^PLAN_/i, "Plan ")
+                  .toLowerCase()
+                  .replace(/\b\w/g, (c) => c.toUpperCase())}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Capability-driven Navigation Items */}
-        <nav className="flex-1 p-3 overflow-y-auto space-y-4">
-          {/* Dedicated Studio Overview Hub */}
-          <div>
-            <button
-              onClick={() => {
-                setActiveModule("OVERVIEW");
-                if (typeof window !== "undefined" && window.history) {
-                  window.history.pushState({}, "", "/studio");
-                }
-                setIsSidebarOpen(false);
-              }}
-              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-between transition ${
-                activeModule === "OVERVIEW"
-                  ? "bg-royal text-white shadow-sm"
-                  : "bg-mist/70 text-graphite hover:bg-mist hover:text-royal border border-line"
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <LayoutDashboard className={`w-4 h-4 ${activeModule === "OVERVIEW" ? "text-white" : "text-royal"}`} />
-                <span>Studio Overview</span>
-              </div>
-              <span
-                className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                  activeModule === "OVERVIEW"
-                    ? "bg-white/20 text-white"
-                    : "bg-white text-stone border border-line/60"
-                }`}
-              >
-                HUB
+        {/* Capability-driven Navigation Items (REVİZE) */}
+        <nav className="flex-1 min-h-0 px-3 py-4 overflow-y-auto space-y-5">
+          {/* Section 1: Company Setup (01-08) */}
+          <div className="space-y-0.5">
+            <div className="px-3 pb-1.5">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                COMPANY SETUP
               </span>
-            </button>
-          </div>
-
-          {/* Section 1: Company Creation (01-08) */}
-          <div className="space-y-1">
-            <div className="px-3 py-1 flex items-center justify-between">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-royal">
-                COMPANY CREATION
-              </span>
-              <span className="text-[9px] font-mono text-stone">01–08</span>
             </div>
-            {navItems
+            {effectiveNavItems
               .filter((item) =>
                 [
                   "IDENTITY",
@@ -675,6 +765,9 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
               )
               .map((item) => {
                 const isActive = activeModule === item.id;
+                const matchNum = item.label.match(/^(\d+)\s*[—–-]\s*(.+)$/);
+                const stepNum = matchNum ? matchNum[1] : null;
+                const stepTitle = matchNum ? matchNum[2] : item.label;
                 return (
                   <button
                     key={item.id}
@@ -689,39 +782,47 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
                       }
                     }}
                     disabled={!item.isAllowed}
-                    className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                    className={`w-full min-h-[36px] px-3 py-1.5 rounded-r-lg text-[13px] flex items-center justify-between transition border-l-[3px] cursor-pointer ${
                       isActive
-                        ? "bg-royal text-white shadow-2xs"
+                        ? "bg-[#e6f0fc] text-[#0f356c] font-bold border-[#0f356c]"
                         : item.isAllowed
-                        ? "text-stone hover:bg-mist hover:text-graphite"
-                        : "text-stone/40 cursor-not-allowed opacity-50"
+                        ? "text-slate-700 font-medium hover:bg-slate-100/80 hover:text-slate-900 border-transparent"
+                        : "text-slate-400 cursor-not-allowed opacity-50 border-transparent"
                     }`}
                     title={item.denialReason}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className={isActive ? "text-white" : item.isAllowed ? "text-stone" : "text-stone/40"}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={isActive ? "text-[#0f356c]" : item.isAllowed ? "text-slate-500" : "text-slate-300"}>
                         {renderModuleIcon(item.iconName)}
                       </span>
-                      <span className="truncate">{item.label}</span>
+                      {stepNum ? (
+                        <span className="flex items-center gap-2 truncate">
+                          <span className={`font-mono text-[12px] w-4 shrink-0 ${isActive ? "text-[#0f356c] font-bold" : "text-slate-500 font-medium"}`}>
+                            {stepNum}
+                          </span>
+                          <span className="truncate">{stepTitle}</span>
+                        </span>
+                      ) : (
+                        <span className="truncate">{stepTitle}</span>
+                      )}
                     </div>
 
-                    {!item.isAllowed && <Lock className="w-3.5 h-3.5 text-stone/40" />}
+                    {!item.isAllowed && <Lock className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
                   </button>
                 );
               })}
           </div>
 
-          <div className="h-px bg-line/80 mx-2" />
+          <div className="h-px bg-slate-200/80 mx-2" />
 
           {/* Section 2: Company Operations */}
-          <div className="space-y-1">
-            <div className="px-3 py-1 flex items-center justify-between">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-graphite">
+          <div className="space-y-0.5">
+            <div className="px-3 pb-1.5">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
                 COMPANY OPERATIONS
               </span>
-              <span className="text-[9px] font-mono text-stone">OPERATE</span>
             </div>
-            {navItems
+            {effectiveNavItems
               .filter((item) =>
                 [
                   "PROPERTIES",
@@ -730,10 +831,17 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
                   "TEAM",
                   "BILLING",
                   "AUDIT",
+                  "ECOSYSTEM",
                 ].includes(item.id)
               )
               .map((item) => {
                 const isActive = activeModule === item.id;
+                const cleanOpLabel =
+                  item.id === "CONNECTIONS"
+                    ? "RFQ Inbox"
+                    : item.id === "CONTACTS"
+                    ? "Direct Reach"
+                    : item.label;
                 return (
                   <button
                     key={item.id}
@@ -748,66 +856,66 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
                       }
                     }}
                     disabled={!item.isAllowed}
-                    className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                    className={`w-full min-h-[36px] px-3 py-1.5 rounded-r-lg text-[13px] flex items-center justify-between transition border-l-[3px] cursor-pointer ${
                       isActive
-                        ? "bg-royal text-white shadow-2xs"
+                        ? "bg-[#e6f0fc] text-[#0f356c] font-bold border-[#0f356c]"
                         : item.isAllowed
-                        ? "text-stone hover:bg-mist hover:text-graphite"
-                        : "text-stone/40 cursor-not-allowed opacity-50"
+                        ? "text-slate-700 font-medium hover:bg-slate-100/80 hover:text-slate-900 border-transparent"
+                        : "text-slate-400 cursor-not-allowed opacity-50 border-transparent"
                     }`}
                     title={item.denialReason}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className={isActive ? "text-white" : item.isAllowed ? "text-stone" : "text-stone/40"}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={isActive ? "text-[#0f356c]" : item.isAllowed ? "text-slate-500" : "text-slate-300"}>
                         {renderModuleIcon(item.iconName)}
                       </span>
-                      <span className="truncate">{item.label}</span>
+                      <span className="truncate">{cleanOpLabel}</span>
                     </div>
 
                     {item.id === "CONNECTIONS" && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         {newInquiriesCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-amber-500 text-white animate-pulse">
-                            {newInquiriesCount} New
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-amber-500 text-white">
+                            {newInquiriesCount}
                           </span>
                         )}
                         {waitingCompanyCount > 0 && (
                           <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                            {waitingCompanyCount} Action
+                            {waitingCompanyCount}
                           </span>
                         )}
                       </div>
                     )}
 
-                    {!item.isAllowed && <Lock className="w-3.5 h-3.5 text-stone/40" />}
+                    {!item.isAllowed && <Lock className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
                   </button>
                 );
               })}
           </div>
         </nav>
 
-        {/* User Account / Session & Footer */}
-        <div className="p-4 border-t border-line space-y-2">
+        {/* User Account / Session & Footer (REVİZE) */}
+        <div className="shrink-0 p-4 border-t border-slate-200/80 space-y-2 mt-auto bg-white">
           {/* User identity info */}
-          <div className="p-2.5 rounded-xl bg-canvas border border-line flex items-center justify-between">
-            <div className="flex items-center gap-2 truncate">
+          <div className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/80 flex items-center justify-between">
+            <div className="flex items-center gap-2.5 truncate">
               {auth.photoURL ? (
                 <img
                   src={auth.photoURL}
                   alt={auth.displayName || "User"}
-                  className="w-7 h-7 rounded-full object-cover border border-line"
+                  className="w-7 h-7 rounded-full object-cover border border-slate-200"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-7 h-7 rounded-full bg-royal/10 text-royal flex items-center justify-center font-bold text-xs shrink-0">
+                <div className="w-7 h-7 rounded-full bg-slate-200/80 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
                   {(auth.displayName || auth.email || "U")[0].toUpperCase()}
                 </div>
               )}
               <div className="truncate">
-                <div className="text-xs font-bold text-graphite truncate leading-tight">
+                <div className="text-xs font-bold text-slate-900 truncate leading-tight">
                   {auth.displayName || "Operator"}
                 </div>
-                <div className="text-[10px] text-stone font-mono truncate leading-tight">
+                <div className="text-[10.5px] text-slate-500 font-mono truncate leading-tight mt-0.5">
                   {auth.email || auth.uid?.slice(0, 12)}
                 </div>
               </div>
@@ -816,7 +924,7 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
             <button
               onClick={handleSignOut}
               title="Sign Out"
-              className="p-1.5 text-stone hover:text-rose-600 rounded-lg hover:bg-rose-50 transition"
+              className="p-1.5 text-slate-500 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -825,28 +933,132 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
           {accessResult.companyId && onNavigateToPublicPage && (
             <button
               onClick={() => onNavigateToPublicPage(accessResult.companyId!)}
-              className="w-full h-10 bg-mist hover:bg-linesoft text-graphite text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 border border-line"
+              className="w-full px-3 py-2 text-slate-700 hover:text-[#0f356c] hover:bg-slate-50 text-xs font-semibold rounded-lg transition flex items-center gap-2.5 cursor-pointer"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-royal" />
-              Public Company Presence
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+              <span>Public Company Presence</span>
             </button>
           )}
 
           {onExitStudio && (
             <button
               onClick={onExitStudio}
-              className="w-full h-10 text-stone hover:text-graphite text-xs font-semibold transition flex items-center justify-center gap-2"
+              className="w-full px-3 py-2 text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold rounded-lg transition flex items-center gap-2.5 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Exit Studio Workspace
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
+              <span>Exit Studio Workspace</span>
             </button>
           )}
         </div>
       </aside>
 
       {/* Main Studio Operational Content View */}
-      <main className="flex-1 p-6 md:p-10 overflow-y-auto bg-canvas">
+      <main
+        ref={mainScrollRef}
+        className="flex-1 h-[calc(100vh-65px)] md:h-screen overflow-y-auto p-6 md:p-10 bg-canvas"
+      >
         <div className="max-w-6xl mx-auto space-y-6">
+          {/* Reserved Demo Company Header Banner */}
+          {isReservedCompany && (
+            <div className="bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-white border border-amber-300 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
+                    <KeyRound className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-900 border border-amber-500/30">
+                        DEMO / RESERVED COMPANY ACCOUNT
+                      </span>
+                      {reservationCode && (
+                        <span className="text-xs font-mono font-black text-amber-950 bg-white px-2.5 py-0.5 rounded border border-amber-300 shadow-2xs">
+                          CODE: {reservationCode}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-amber-950/80 mt-0.5">
+                      This account is a demo / reserved company profile. It is not listed in public global registries yet. When the verified owner claims this organization, all data and assets will be securely transferred.
+                    </p>
+                  </div>
+                </div>
+
+                {reservationCode && (
+                  <button
+                    onClick={() => {
+                      if (navigator?.clipboard) {
+                        navigator.clipboard.writeText(reservationCode);
+                        setCopiedCode(true);
+                        setTimeout(() => setCopiedCode(false), 2000);
+                      }
+                    }}
+                    className="self-start sm:self-center px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    {copiedCode ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedCode ? "Code Copied!" : "Copy Code"}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* 3 Dedicated Core Links matching specifications */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-amber-200/80 text-xs">
+                {/* 1. Business Twin */}
+                <div className="bg-white/90 border border-amber-200 rounded-xl p-3 flex flex-col justify-between space-y-1 shadow-2xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-blue-600" />
+                    <span>1. Business Twin — Public Directory</span>
+                  </div>
+                  <div className="text-slate-900 font-mono text-[11px] truncate font-medium">
+                    {typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}/{companySlug}
+                  </div>
+                  <a
+                    href={`${typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}/${companySlug}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-700 hover:underline font-bold text-[11px] inline-flex items-center gap-1 mt-1"
+                  >
+                    <span>Preview</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+
+                {/* 2. Claim URL */}
+                <div className="bg-white/90 border border-amber-200 rounded-xl p-3 flex flex-col justify-between space-y-1 shadow-2xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                    <span>2. Claim & Verification</span>
+                  </div>
+                  <div className="text-slate-900 font-mono text-[11px] truncate font-medium">
+                    {typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}/{companySlug}/claim
+                  </div>
+                  <a
+                    href={`${typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}/${companySlug}/claim`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-amber-800 hover:underline font-bold text-[11px] inline-flex items-center gap-1 mt-1"
+                  >
+                    <span>Claim Link</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+
+                {/* 3. Company Workspace */}
+                <div className="bg-white/90 border border-amber-200 rounded-xl p-3 flex flex-col justify-between space-y-1 shadow-2xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-purple-600" />
+                    <span>3. Company Workspace — Management</span>
+                  </div>
+                  <div className="text-slate-900 font-mono text-[11px] truncate font-medium">
+                    {typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}/login
+                  </div>
+                  <span className="text-purple-700 font-semibold text-[11px] mt-1">
+                    Authentication & Access Gateway
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Module Banner */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-line">
             <div>
@@ -886,12 +1098,12 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
               <h2 className="text-2xl font-bold text-graphite tracking-tight">
                 {activeModule === "OVERVIEW"
                   ? "Studio Overview"
-                  : navItems.find((n) => n.id === activeModule)?.label || "Studio Workspace"}
+                  : effectiveNavItems.find((n) => n.id === activeModule)?.label || "Studio Workspace"}
               </h2>
               <p className="text-xs text-stone mt-0.5">
                 {activeModule === "OVERVIEW"
                   ? "Executive operational hub, company readiness sequence & real-time controls."
-                  : navItems.find((n) => n.id === activeModule)?.description}
+                  : effectiveNavItems.find((n) => n.id === activeModule)?.description}
               </p>
             </div>
 
@@ -1082,6 +1294,14 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
               companyId={currentCompanyId}
               memberRole={member?.role || "VIEWER"}
               userEmail={auth.email || auth.displayName || "authorized_member"}
+              onNavigateToModule={(mod) => setActiveModule(mod)}
+            />
+          )}
+
+          {/* Ecosystem Affiliation & Institutional Network */}
+          {activeModule === "ECOSYSTEM" && (
+            <CompanyStudioEcosystemView
+              companyId={currentCompanyId}
               onNavigateToModule={(mod) => setActiveModule(mod)}
             />
           )}

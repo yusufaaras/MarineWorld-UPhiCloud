@@ -1,5 +1,5 @@
 import type { ProductEntity } from "@/lib/types";
-import { db } from "@/lib/firebase";
+import { db, cleanFirestorePayload } from "@/lib/firebase";
 import {
   collection,
   doc,
@@ -52,7 +52,7 @@ export async function saveProduct(product: ProductEntity): Promise<ProductEntity
   if (product.companyId && product.id) {
     try {
       const docRef = doc(db, "companies", product.companyId, "products", product.id);
-      await setDoc(docRef, payload, { merge: true });
+      await setDoc(docRef, cleanFirestorePayload(payload), { merge: true });
     } catch (err) {
       console.warn(`[ProductRepository] Firestore saveProduct error for ${product.id}:`, err);
     }

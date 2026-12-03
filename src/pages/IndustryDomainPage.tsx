@@ -63,15 +63,21 @@ export function IndustryDomainPage({
       });
   }, [domain.id, domain.slug, domain.name]);
 
-  const citiesInDomain = liveCities;
-  const domainCityIds = citiesInDomain.map((c) => c.id);
-  const allComps: any[] = liveCompanies;
-  const companiesInDomain = allComps.filter(
-    (comp) =>
-      ((comp.cityIds && comp.cityIds.some((cId: string) => domainCityIds.includes(cId))) ||
-        (comp.sectorCityIds && comp.sectorCityIds.some((cId: string) => domainCityIds.includes(cId)))) ||
-      (comp.industry && comp.industry.toLowerCase().includes(domain.name.toLowerCase().split(" ")[0]))
-  );
+  const citiesInDomain = Array.isArray(liveCities) ? liveCities.filter(Boolean) : [];
+  const domainCityIds = citiesInDomain.map((c) => c.id).filter(Boolean);
+  const allComps: any[] = Array.isArray(liveCompanies) ? liveCompanies.filter(Boolean) : [];
+  const domainKeyword = (domain.name || "").toLowerCase().split(" ")[0] || "";
+  const companiesInDomain = allComps.filter((comp) => {
+    if (!comp) return false;
+    const hasMatchingCityId =
+      (Array.isArray(comp.cityIds) && comp.cityIds.some((cId: string) => domainCityIds.includes(cId))) ||
+      (Array.isArray(comp.sectorCityIds) && comp.sectorCityIds.some((cId: string) => domainCityIds.includes(cId)));
+    if (hasMatchingCityId) return true;
+    if (domainKeyword && typeof comp.industry === "string" && comp.industry.toLowerCase().includes(domainKeyword)) {
+      return true;
+    }
+    return false;
+  });
 
   const breadcrumbs = [
     { label: "MARINEWORLD", href: "/" },

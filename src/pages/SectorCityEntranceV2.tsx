@@ -15,6 +15,7 @@ import {
 } from "@/lib/registry";
 import { getSectorCityById } from "@/services/sectorService";
 import { listCompanies } from "@/services/companyService";
+import { injectJsonLd } from "@/lib/services/schemaOrgService";
 import {
   CANONICAL_CITY_REGIONS,
   resolveRegionEdition,
@@ -112,19 +113,25 @@ export function SectorCityEntranceV2({
   regionSlug?: string;
   previewCreativeOverride?: SectorCityEntrancePreviewOverride;
 }) {
-  const [city, setCity] = useState<SectorCity | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [city, setCity] = useState<SectorCity | null>(() => getCityBySlug(config, citySlug) || null);
+  const [isLoading, setIsLoading] = useState(() => !getCityBySlug(config, citySlug));
   const [liveCompanies, setLiveCompanies] = useState<any[]>([]);
 
   useEffect(() => {
-    setIsLoading(true);
+    const fallbackCity = getCityBySlug(config, citySlug) || null;
+    if (fallbackCity) {
+      setCity(fallbackCity);
+      setIsLoading(false);
+    } else {
+      setIsLoading(true);
+    }
     getSectorCityById(citySlug)
       .then((c) => {
-        setCity(c || null);
+        setCity(c || fallbackCity);
       })
       .catch((err) => {
         console.warn("[SectorCityEntranceV2] Error loading city:", err);
-        setCity(null);
+        setCity(fallbackCity);
       })
       .finally(() => {
         setIsLoading(false);
@@ -135,7 +142,38 @@ export function SectorCityEntranceV2({
         if (comps && comps.length > 0) setLiveCompanies(comps);
       })
       .catch(() => {});
-  }, [citySlug]);
+  }, [citySlug, config]);
+
+  useEffect(() => {
+    if (!city) return;
+    const slug = (city.slug || city.id).toLowerCase();
+    const domain = `${slug}.city.marineworld.city`;
+    injectJsonLd(
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": `https://${domain}/#organization`,
+            identifier: city.code,
+            name: city.domain,
+            url: `https://${domain}/`,
+            sameAs: `https://marineworld.city/cities/${slug}`,
+            description: city.description,
+            department: city.category,
+            knowsAbout: city.scope,
+            parentOrganization: {
+              "@type": "Organization",
+              "@id": "https://marineworld.city/#organization",
+              name: "MarineWorld.City",
+              url: "https://marineworld.city/",
+            },
+          },
+        ],
+      },
+      "schema-org-jsonld"
+    );
+  }, [city]);
 
   const parentDomain = city ? getIndustryDomainById(city.industryDomainId) : undefined;
   const parentDomainName = parentDomain?.name ?? city?.category ?? "Sector";
@@ -249,10 +287,17 @@ export function SectorCityEntranceV2({
     [config, city?.id, activeRegionEdition.regionCode]
   );
 
-  const allCityCompanies = useMemo(
-    () => (city ? getCompaniesInCity(config, city.id) : []),
-    [config, city?.id]
-  );
+  const allCityCompanies = useMemo(() => {
+    if (!city) return [];
+    const comps = getCompaniesInCity(config, city.id);
+    return (comps || []).filter((c: any) => {
+      const isUnclaimed =
+        c.isReserved === true ||
+        c.reservationStatus === "RESERVED" ||
+        (Boolean(c.reservationCode) && c.reservationStatus !== "CLAIMED");
+      return !isUnclaimed;
+    });
+  }, [config, city?.id]);
 
   const breadcrumbs = [
     { label: "MarineWorld.City", href: "/" },

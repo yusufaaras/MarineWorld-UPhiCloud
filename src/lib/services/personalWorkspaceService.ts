@@ -14,6 +14,8 @@ import type {
   SectorCity,
 } from "@/lib/types";
 import { getCompanyById as getCompanyByIdFromService, generateBusinessId } from "@/lib/services/companyService";
+import { getCompanyRecord } from "@/lib/repositories/companyRepository";
+import { getCompanyOfferings } from "@/lib/services/offeringEntityService";
 import { getProduct, listProducts } from "@/lib/services/productService";
 import { getService, listServices } from "@/lib/services/serviceService";
 import {
@@ -349,6 +351,32 @@ export function resolveCanonicalCompanySync(
   return null;
 }
 
+export async function resolveCanonicalCompany(
+  companyId: string
+): Promise<(CompanyProfile & { displayName?: string }) | null> {
+  const sync = resolveCanonicalCompanySync(companyId);
+  if (sync) return sync;
+
+  try {
+    const fromRepo = await getCompanyRecord(companyId);
+    if (fromRepo) {
+      return {
+        id: fromRepo.id,
+        name: fromRepo.displayName || fromRepo.brandName || fromRepo.legalName || (fromRepo as any).name || fromRepo.id,
+        displayName: fromRepo.displayName || (fromRepo as any).name,
+        slug: fromRepo.slug || fromRepo.id,
+        shortDescription: fromRepo.shortDescription,
+        description: fromRepo.description,
+        industry: fromRepo.sectorId || (fromRepo as any).industry || "Marine",
+        location: fromRepo.city || "Global",
+        ...fromRepo,
+      } as any;
+    }
+  } catch {}
+
+  return null;
+}
+
 export async function getSavedCompanies(userId: string): Promise<
   Array<{
     reference: SavedCompanyReference;
@@ -359,14 +387,16 @@ export async function getSavedCompanies(userId: string): Promise<
   if (!userId) return [];
   const userSaves = getOrHydrateCompanies(userId);
 
-  return userSaves.map((ref) => {
-    const entity = resolveCanonicalCompanySync(ref.companyId);
-    return {
-      reference: ref,
-      entity,
-      isAvailable: entity !== null,
-    };
-  });
+  return Promise.all(
+    userSaves.map(async (ref) => {
+      const entity = await resolveCanonicalCompany(ref.companyId);
+      return {
+        reference: ref,
+        entity,
+        isAvailable: entity !== null,
+      };
+    })
+  );
 }
 
 /* ====================================================================
@@ -636,6 +666,32 @@ export function resolveCanonicalProductSync(
     if (found) return found;
   }
 
+  // Also check canonical offerings store for this company
+  if (companyId) {
+    const offerings = getCompanyOfferings(companyId);
+    const foundOff = offerings.find((o) => o.id === productId || o.slug === productId);
+    if (foundOff) {
+      return {
+        ...foundOff,
+        id: foundOff.id,
+        slug: foundOff.slug || foundOff.id,
+        name: foundOff.name,
+        companyId: foundOff.companyId || companyId,
+        shortDescription: foundOff.shortDescription,
+        description: foundOff.detailedDescription || foundOff.shortDescription,
+        category: foundOff.category || "Marine Products",
+        status: (foundOff.status as any) || "ACTIVE",
+        visibility: "PUBLIC",
+        availability: "AVAILABLE",
+        specifications: foundOff.specifications,
+        primaryImage: foundOff.primaryImage || foundOff.coverImage || foundOff.imageUrl,
+        coverImage: foundOff.coverImage || foundOff.primaryImage || foundOff.imageUrl,
+        imageUrl: foundOff.imageUrl || foundOff.coverImage || foundOff.primaryImage,
+        images: foundOff.images,
+      } as unknown as ProductEntity;
+    }
+  }
+
   const allComps = getCompanies();
   for (const comp of allComps) {
     const prods = getCompanyProducts(comp);
@@ -656,6 +712,17 @@ export async function resolveCanonicalProduct(
   try {
     const fromProdService = await getProduct(companyId, productId);
     if (fromProdService) return fromProdService;
+  } catch (e) {
+    // fallback
+  }
+
+  try {
+    const compRecord = await getCompanyRecord(companyId);
+    if (compRecord) {
+      const prods = getCompanyProducts(compRecord as unknown as CompanyProfile);
+      const found = prods.find((p) => p.id === productId || p.slug === productId);
+      if (found) return found;
+    }
   } catch (e) {
     // fallback
   }

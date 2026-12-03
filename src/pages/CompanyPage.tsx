@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import type { SectorConfig, CompanyEntity, CompanyProfile } from "@/lib/types";
 import { PageMetadata } from "@/components/foundation/PageMetadata";
 import { CompanyOperatingShell } from "@/components/company/CompanyOperatingShell";
@@ -15,6 +15,7 @@ import {
   getCompanyById as getFirestoreCompanyById,
   getCompanyWithFullDetails,
 } from "@/services/companyService";
+import { getCompanyRecordSync, saveInMemoryCompany } from "@/lib/repositories/companyRepository";
 import { getCurrentAuthSession } from "@/lib/services/securityService";
 import {
   recordCompanyView,
@@ -31,15 +32,41 @@ import {
 } from "@/lib/services/schemaOrgService";
 import {
   getEcosystemOrganizationById,
+  getEcosystemOrganizationByIdAsync,
   isInstitutionalOrganization,
+  subscribeEcosystemOrganizationsRegistry,
   type EcosystemOrganizationSummary,
 } from "@/lib/services/ecosystemOrganizationService";
 import { PublicOrganizationProfile } from "@/components/organization/PublicOrganizationProfile";
+import { NotFoundPage } from "@/pages/NotFoundPage";
+
+function preloadCompanyCriticalMedia(comp?: CompanyEntity | CompanyProfile | null) {
+  if (!comp || typeof window === "undefined") return;
+  const urls = new Set<string>();
+  const addUrl = (u?: any) => {
+    if (typeof u === "string" && u.startsWith("http") && !u.toLowerCase().includes(".pdf")) {
+      urls.add(u);
+    }
+  };
+  addUrl((comp as any).logoUrl || (comp as any).logo);
+  addUrl((comp as any).coverImage || (comp as any).heroImageUrl);
+  const fac = (comp as any).registeredHeadquarters || (comp as any).physicalFacilities?.[0];
+  addUrl(fac?.media?.[0]?.url || fac?.media?.[0]?.image);
+  const offs = Array.isArray((comp as any).offerings) ? (comp as any).offerings : [];
+  offs.slice(0, 6).forEach((o: any) => {
+    addUrl(o?.coverImage || o?.primaryImage || o?.imageUrl || o?.mediaReferences?.[0]?.url);
+  });
+  urls.forEach((url) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+  });
+}
 
 export function CompanyPage({
   config,
   companySlug,
-  initialModule = "company",
+  initialModule,
   initialProductSlug,
   initialServiceSlug,
 }: {
@@ -49,30 +76,133 @@ export function CompanyPage({
   initialProductSlug?: string;
   initialServiceSlug?: string;
 }) {
-  const [activeModule, setActiveModule] = useState(initialModule);
+  const [activeModule, setActiveModule] = useState(initialModule || "overview");
   const [selectedProductSlug, setSelectedProductSlug] = useState<string | undefined>(initialProductSlug);
   const [selectedServiceSlug, setSelectedServiceSlug] = useState<string | undefined>(initialServiceSlug);
 
   useEffect(() => {
-    setActiveModule(initialModule);
+    setActiveModule(initialModule || "overview");
     setSelectedProductSlug(initialProductSlug);
     setSelectedServiceSlug(initialServiceSlug);
   }, [initialModule, initialProductSlug, initialServiceSlug]);
 
+  // Reset scroll position to top whenever activeModule or tab changes
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+      });
+    }
+  }, [activeModule]);
+
   // Extract slug from URL if not passed explicitly
-  let resolvedSlug = companySlug;
+  let resolvedSlug = companySlug ? companySlug.split("?")[0].split("#")[0].trim() : undefined;
   if (!resolvedSlug && typeof window !== "undefined") {
     const parts = window.location.pathname.split("/").filter(Boolean);
-    if (parts[0] === "company" && parts[1]) {
-      resolvedSlug = parts[1];
+    if ((parts[0] === "company" || parts[0] === "companies") && parts[1]) {
+      resolvedSlug = parts[1].split("?")[0].split("#")[0].trim();
     }
   }
 
-  const [liveCompany, setLiveCompany] = useState<CompanyEntity | null>(null);
-  const [isLoadingCompany, setIsLoadingCompany] = useState(Boolean(resolvedSlug));
+  // Synchronous immediate resolution on frame 0 to avoid ANY loading flash (strictly silent, no listener notifications during render)
+  const initialSyncCompany = useMemo<CompanyEntity | null>(() => {
+    if (!resolvedSlug) return null;
+    const clean = resolvedSlug.toLowerCase().trim();
+    if (typeof window !== "undefined" && (window as any).__MW_PRELOADED_COMPANY__) {
+      const pre = (window as any).__MW_PRELOADED_COMPANY__;
+      if (
+        String(pre.slug || "").toLowerCase() === clean ||
+        String(pre.id || "").toLowerCase() === clean
+      ) {
+        saveInMemoryCompany(pre as CompanyEntity, false);
+        return pre as CompanyEntity;
+      }
+    }
+    const fromSync = getCompanyRecordSync(resolvedSlug) || getCompanyRecordSync(clean);
+    if (fromSync) return fromSync;
+    const fromRegistry = getCompanyBySlug(config, resolvedSlug);
+    if (fromRegistry) return fromRegistry as unknown as CompanyEntity;
+    return null;
+  }, [resolvedSlug, config]);
+
+  const [liveCompany, setLiveCompany] = useState<CompanyEntity | null>(initialSyncCompany);
+  const [liveInstitutionalOrg, setLiveInstitutionalOrg] = useState<EcosystemOrganizationSummary | null>(
+    () => getEcosystemOrganizationById(resolvedSlug || companySlug || "") || null
+  );
+  const [isLoadingCompany, setIsLoadingCompany] = useState(!initialSyncCompany && Boolean(resolvedSlug));
   const [companyFetchError, setCompanyFetchError] = useState<string | null>(null);
 
-  // Asynchronously resolve company from Firestore with fallback to registry
+  // Resolve company strictly from verified sources (Live Firestore state -> Sync Cache -> Registry)
+  // Never fabricate a fake profile for non-existent slugs so unknown URLs properly trigger 404.
+  const realCompany =
+    (liveCompany as unknown as CompanyProfile) ||
+    (resolvedSlug ? (getCompanyRecordSync(resolvedSlug) as unknown as CompanyProfile) : undefined) ||
+    (resolvedSlug ? getCompanyBySlug(config, resolvedSlug) : undefined);
+
+  const company = realCompany;
+
+  // Check if target entity is an institutional organization or ecosystem organization
+  const institutionalOrg =
+    liveInstitutionalOrg || getEcosystemOrganizationById(resolvedSlug || companySlug || "");
+
+  const effectiveIsInstitutional = Boolean(
+    (institutionalOrg &&
+      institutionalOrg.organizationType &&
+      institutionalOrg.organizationType !== "COMPANY") ||
+    isInstitutionalOrganization(resolvedSlug || companySlug || "")
+  );
+
+  // A commercial company is strictly NOT an ecosystem organization
+  const isRealCommercialCompany = Boolean(
+    !effectiveIsInstitutional &&
+      realCompany &&
+      (realCompany.organizationType === "COMPANY" ||
+        !["ASSOCIATION", "CHAMBER", "FEDERATION", "INSTITUTION", "PUBLIC_ORGANIZATION", "CLUSTER"].includes(
+          String(realCompany.organizationType || "").toUpperCase()
+        ))
+  );
+
+  const orgData: EcosystemOrganizationSummary | undefined = effectiveIsInstitutional
+    ? institutionalOrg
+    : undefined;
+
+  useEffect(() => {
+    const targetKey = resolvedSlug || companySlug || "";
+    if (!targetKey) return;
+    if (!isInstitutionalOrganization(targetKey) && !getEcosystemOrganizationById(targetKey)) {
+      return;
+    }
+    const syncFromRegistry = () => {
+      const found = getEcosystemOrganizationById(targetKey);
+      if (found) setLiveInstitutionalOrg(found);
+    };
+    syncFromRegistry();
+    return subscribeEcosystemOrganizationsRegistry(syncFromRegistry);
+  }, [resolvedSlug, companySlug]);
+
+  // Normalize URL to human-readable clean slug if user entered via an ID (e.g. org-1795721183303 -> clean-slug)
+  useEffect(() => {
+    if (typeof window !== "undefined" && resolvedSlug) {
+      const isNumOrOrgId = resolvedSlug.startsWith("org-") || /^\d+$/.test(resolvedSlug);
+      if (isNumOrOrgId) {
+        const targetCleanSlug = orgData?.slug || liveInstitutionalOrg?.slug || realCompany?.slug;
+        if (targetCleanSlug && !targetCleanSlug.startsWith("org-") && !/^\d+$/.test(targetCleanSlug)) {
+          const currentPath = window.location.pathname;
+          const newPath = currentPath.replace(new RegExp(`/companies/${resolvedSlug}\\b`), `/companies/${targetCleanSlug}`);
+          if (newPath !== currentPath) {
+            window.history.replaceState(null, "", `${newPath}${window.location.search || ""}${window.location.hash || ""}`);
+          }
+        }
+      }
+    }
+  }, [resolvedSlug, orgData?.slug, liveInstitutionalOrg?.slug, realCompany?.slug]);
+
+  // Asynchronously resolve company from Firestore in parallel with fast first-frame hydration
   useEffect(() => {
     let isMounted = true;
     if (!resolvedSlug) {
@@ -80,16 +210,41 @@ export function CompanyPage({
       return;
     }
 
+    if (initialSyncCompany) {
+      preloadCompanyCriticalMedia(initialSyncCompany);
+    }
+
     async function loadCompany() {
-      setIsLoadingCompany(true);
+      if (!liveCompany && !initialSyncCompany) {
+        setIsLoadingCompany(true);
+      }
       setCompanyFetchError(null);
       try {
-        const found =
-          (await getCompanyWithFullDetails(resolvedSlug!)) ||
-          (await getFirestoreCompanyBySlug(resolvedSlug!)) ||
-          (await getFirestoreCompanyById(resolvedSlug!));
+        const shouldCheckEcosystemOrg =
+          isInstitutionalOrganization(resolvedSlug) ||
+          Boolean(getEcosystemOrganizationById(resolvedSlug!));
+
+        const [asyncOrg, found] = await Promise.all([
+          shouldCheckEcosystemOrg
+            ? getEcosystemOrganizationByIdAsync(resolvedSlug!).catch(() => null)
+            : Promise.resolve(null),
+          getCompanyWithFullDetails(resolvedSlug!, (fastComp) => {
+            if (isMounted && fastComp) {
+              setLiveCompany(fastComp);
+              saveInMemoryCompany(fastComp);
+              setIsLoadingCompany(false);
+              preloadCompanyCriticalMedia(fastComp);
+            }
+          }),
+        ]);
+
+        if (isMounted && asyncOrg) {
+          setLiveInstitutionalOrg(asyncOrg);
+        }
         if (isMounted && found) {
           setLiveCompany(found);
+          saveInMemoryCompany(found);
+          preloadCompanyCriticalMedia(found);
           fetchCompanyOfferingsAsync(found.id).catch(() => {});
         }
       } catch (err: any) {
@@ -108,60 +263,6 @@ export function CompanyPage({
       isMounted = false;
     };
   }, [resolvedSlug]);
-
-  // Check if target entity is an institutional organization
-  const institutionalOrg = getEcosystemOrganizationById(resolvedSlug || companySlug || "");
-  const isInstitutional =
-    Boolean(institutionalOrg) ||
-    isInstitutionalOrganization(resolvedSlug) ||
-    isInstitutionalOrganization(companySlug);
-
-  // Resolve company dynamically from live Firestore state
-  const company =
-    (liveCompany as unknown as CompanyProfile) ||
-    (resolvedSlug ? getCompanyBySlug(config, resolvedSlug) : undefined);
-
-  const effectiveIsInstitutional =
-    isInstitutional ||
-    (company && isInstitutionalOrganization(company));
-
-  const orgData: EcosystemOrganizationSummary | undefined = effectiveIsInstitutional
-    ? institutionalOrg ||
-      (company
-        ? ({
-            id: company.id || company.slug,
-            name: company.displayName || company.name,
-            legalName: company.legalName || company.name,
-            slug: company.slug || company.id,
-            organizationType: (company.organizationType as any) || "ASSOCIATION",
-            businessId: company.businessId || `MW-BUS-${company.companyId6Digit || "ORG"}`,
-            verificationStatus: "VERIFIED",
-            status: "HUB_ACTIVE",
-            hubStatus: "ACTIVE",
-            activationCode: "MW-ORG-2026",
-            enrollmentCode: `MW-${String(company.slug || company.id).slice(0, 4).toUpperCase()}-2026`,
-            ecosystemHubId: `hub-${company.slug || company.id}`,
-            country: company.country || "Netherlands",
-            registrationNumber: company.registrationNumber || (company as any).registrationNumber || "NL-89201144",
-            officialWebsite: company.website || `https://www.${company.slug}.org`,
-            principalAuthorityUserId: "usr-authority-lead",
-            principalAuthorityName: "Executive Secretariat",
-            principalAuthorityRole: "Institutional Director",
-            officialEmailDomain: `${company.slug}.org`,
-            officialContactEmail: company.officialEmail || `secretariat@${company.slug}.org`,
-            discountPercentage: 20,
-            totalMembersCount: (company as any).totalMembersCount || 500,
-            activatedMembersCount: 380,
-            verifiedMembersCount: 320,
-            activeSectorCitiesCount: (company as any).activeSectorCitiesCount || (company.sectorCityIds?.length || 10),
-            memberCompanyIds: [],
-            aboutDescription: company.description || company.corporateDescription || "Institutional organization operating in the global marine ecosystem.",
-            capabilities: company.capabilities || ["Institutional Governance", "Standards Accreditation", "Industry Collaboration"],
-            knowledgeArticlesCount: 42,
-            publicationsCount: 18,
-          } as EcosystemOrganizationSummary)
-        : undefined)
-    : undefined;
 
   // Record personal visitor view activity (unconditional hook)
   useEffect(() => {
@@ -195,53 +296,87 @@ export function CompanyPage({
 
   // Runtime JSON-LD Schema injection for external AI & machine discoverability (unconditional hook)
   useEffect(() => {
-    if (effectiveIsInstitutional || !company) return;
-    if (selectedProduct) {
-      injectJsonLd(buildProductSchema(selectedProduct as any, company as unknown as CompanyEntity), "company-entity-jsonld");
-    } else if (selectedService) {
-      injectJsonLd(buildServiceSchema(selectedService as any, company as unknown as CompanyEntity), "company-entity-jsonld");
-    } else {
-      injectJsonLd(buildCompanySchema(company as unknown as CompanyEntity, undefined, company.products as any, company.services as any), "company-entity-jsonld");
+    if (effectiveIsInstitutional || !realCompany) return;
+    const existingScript = typeof document !== "undefined" ? document.getElementById("schema-org-jsonld") : null;
+    if (existingScript && existingScript.textContent && existingScript.textContent.length > 1500 && !selectedProduct && !selectedService) {
+      // Preserve rich pre-rendered A-to-Z Schema.org JSON-LD graph if already present for this company
+      if (existingScript.textContent.includes(realCompany.slug || realCompany.id)) {
+        return;
+      }
     }
-  }, [company, selectedProduct, selectedService, canonicalSectorCity, effectiveIsInstitutional]);
+    if (selectedProduct) {
+      injectJsonLd(buildProductSchema(selectedProduct as any, realCompany as unknown as CompanyEntity), "schema-org-jsonld");
+    } else if (selectedService) {
+      injectJsonLd(buildServiceSchema(selectedService as any, realCompany as unknown as CompanyEntity), "schema-org-jsonld");
+    } else {
+      injectJsonLd(
+        buildCompanySchema(
+          realCompany as unknown as CompanyEntity,
+          undefined,
+          ((realCompany as any).offerings || realCompany.products) as any,
+          realCompany.services as any
+        ),
+        "schema-org-jsonld"
+      );
+    }
+  }, [realCompany, selectedProduct, selectedService, canonicalSectorCity, effectiveIsInstitutional]);
 
-  // ALL HOOKS HAVE BEEN EXECUTED UNCONDITIONALLY. NOW WE CAN SAFELY BRANCH RENDER OUTPUT.
+  // Redirect URL to /404 once loading completes and company is confirmed non-existent
+  useEffect(() => {
+    if (!isLoadingCompany && !company && !effectiveIsInstitutional && typeof window !== "undefined") {
+      if (window.location.pathname !== "/404") {
+        window.history.replaceState(
+          { from: window.location.pathname, requestedSlug: resolvedSlug || companySlug },
+          "",
+          "/404"
+        );
+      }
+    }
+  }, [isLoadingCompany, company, effectiveIsInstitutional, resolvedSlug, companySlug]);
 
-  if (isLoadingCompany) {
-    return (
-      <div className="min-h-screen bg-canvas font-sans flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-12 h-12 rounded-full bg-soft flex items-center justify-center text-royal mb-3 animate-pulse">
-          <Icon name="building" className="w-6 h-6" />
-        </div>
-        <h2 className="text-lg font-bold text-graphite">Loading Company Profile...</h2>
-        <p className="text-xs text-stone mt-1">Verifying Sovereign Business Twin data via Firestore.</p>
-      </div>
-    );
-  }
-
+  // Institutional check
   if (effectiveIsInstitutional && orgData) {
     return (
       <PublicOrganizationProfile
         organization={orgData}
         config={config}
-        initialTab={activeModule}
+        initialTab={initialModule || "members"}
       />
     );
   }
 
+  // Smooth matching skeleton shell ONLY if company data is truly not available yet
   if (isLoadingCompany && !company) {
-    const fallbackTitle = resolvedSlug
-      ? `${resolvedSlug.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())} | MarineWorld.City`
-      : "Loading Company | MarineWorld.City";
+    const formattedName = resolvedSlug
+      ? resolvedSlug.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())
+      : "Maritime Enterprise";
     return (
-      <div className="min-h-screen bg-canvas font-sans text-graphite py-20 flex items-center justify-center">
+      <div className="min-h-screen bg-canvas font-sans text-graphite overflow-x-clip w-full max-w-full">
         <PageMetadata
-          title={fallbackTitle}
-          description="Loading verified maritime enterprise operating environment..."
+          title={`${formattedName} | MarineWorld.City`}
+          description={`Verified maritime enterprise operating environment for ${formattedName}.`}
         />
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-royal/30 border-t-royal rounded-full animate-spin" />
-          <div className="text-sm font-semibold text-slate-500">Loading company profile...</div>
+        <div className="border-b border-slate-200/80 bg-slate-50/95 h-10 sm:h-11" />
+        <div className="border-b border-line bg-canvas">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-5">
+            <div className="rounded-2xl border border-line bg-white p-4 sm:p-5 md:p-6 shadow-xs">
+              <div className="flex items-center gap-4">
+                <div className="h-14 w-14 sm:h-16 sm:w-16 rounded-full bg-slate-100 animate-pulse shrink-0" />
+                <div className="space-y-2 flex-1">
+                  <div className="h-6 w-48 bg-slate-100 rounded animate-pulse" />
+                  <div className="h-4 w-64 bg-slate-50 rounded animate-pulse" />
+                </div>
+              </div>
+            </div>
+            <div className="h-11 pt-2" />
+          </div>
+        </div>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="h-48 rounded-2xl bg-white border border-line p-6 animate-pulse" />
+            <div className="h-48 rounded-2xl bg-white border border-line p-6 animate-pulse" />
+            <div className="h-48 rounded-2xl bg-white border border-line p-6 animate-pulse" />
+          </div>
         </div>
       </div>
     );
@@ -249,20 +384,10 @@ export function CompanyPage({
 
   if (!company) {
     return (
-      <div className="min-h-screen bg-canvas font-sans text-graphite py-20">
-        <PageMetadata
-          title="Company Not Found | MarineWorld.City"
-          description="The requested company operating environment could not be found in the registry."
-        />
-        <div className="mx-auto max-w-4xl px-4">
-          <EmptyState
-            icon="building"
-            title="Company Operating Environment Not Found"
-            description={`No company registered with slug "${companySlug}" in the MarineWorld registry.`}
-            action={{ label: "Return to Companies Registry", href: "/#network" }}
-          />
-        </div>
-      </div>
+      <NotFoundPage
+        requestedSlug={resolvedSlug || companySlug}
+        entityType="company"
+      />
     );
   }
 
@@ -276,6 +401,16 @@ export function CompanyPage({
     }
     const newPath = `/companies/${company.slug ?? company.id}/${moduleSlug}`;
     window.history.pushState({}, "", newPath);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+      });
+    }
   };
 
   const handleSelectProduct = (productSlug: string | undefined) => {
@@ -352,7 +487,7 @@ export function CompanyPage({
     : companyCanonicalUrl;
 
   return (
-    <div className="min-h-screen bg-canvas font-sans text-graphite">
+    <div className="min-h-screen bg-canvas font-sans text-graphite overflow-x-clip w-full max-w-full">
       <PageMetadata
         title={pageTitle}
         description={pageDescription}

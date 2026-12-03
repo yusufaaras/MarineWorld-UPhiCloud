@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { CompanyProfile, SectorCity, IndustryDomainEntity, SectorConfig } from "@/lib/types";
 import { getCompanyProductBySlug, getCompanyServiceBySlug } from "@/lib/registry";
 import { CompanySovereignHeader } from "./CompanySovereignHeader";
@@ -52,6 +52,20 @@ export function CompanyOperatingShell({
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isTwinModalOpen, setIsTwinModalOpen] = useState(false);
+
+  // Automatically scroll to the top of the workspace whenever activeModule changes
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+      });
+    }
+  }, [activeModule]);
 
   const totalOfferings = (company.offerings?.length ?? 0) ||
     ((company.products?.length ?? 0) + (company.services?.length ?? 0));
@@ -164,7 +178,7 @@ export function CompanyOperatingShell({
   };
 
   return (
-    <div className="min-h-screen bg-canvas pb-24 font-sans">
+    <div className="min-h-screen bg-canvas pb-24 font-sans overflow-x-clip w-full max-w-full">
       {/* 01. Two-Layer Sovereign Navigation (Platform Chrome + Company Shell with persistent identity strip & tabs) */}
       <CompanySovereignHeader
         company={company}
@@ -182,8 +196,8 @@ export function CompanyOperatingShell({
       />
 
       {/* 02. Main Company Operating Workspace Shell */}
-      <div className="py-6 sm:py-8 md:py-10">
-        <DigiContainer>
+      <div className="py-6 sm:py-8 md:py-10 w-full max-w-full overflow-hidden">
+        <DigiContainer className="w-full max-w-full overflow-hidden">
           <main aria-label="Company Active Module" className="w-full">
             {renderActiveModule()}
           </main>

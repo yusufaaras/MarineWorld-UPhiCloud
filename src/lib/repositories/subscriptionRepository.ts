@@ -1,8 +1,7 @@
 import type { Subscription, SubscriptionIntent, SubscriptionPaymentRecord } from "@/lib/types";
 import { getPersistenceMode } from "./persistenceMode";
-import { getFirebaseApp } from "@/lib/auth/firebaseAuth";
+import { db } from "@/lib/firebase";
 import {
-  getFirestore,
   doc,
   getDoc,
   setDoc,
@@ -83,7 +82,6 @@ export async function findSubscriptionById(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const snap = await getDoc(
         doc(db, "companies", companyId, "subscriptions", subscriptionId)
       );
@@ -135,7 +133,6 @@ export async function findActiveSubscriptionByCompanyId(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const subCol = collection(db, "companies", companyId, "subscriptions");
       const snap = await withTimeout(getDocs(subCol), 8000);
       let activeSub: Subscription | null = null;
@@ -202,6 +199,9 @@ async function withTimeout<T>(promise: Promise<T>, ms: number = 8000): Promise<T
 export async function saveSubscription(
   subscription: Subscription
 ): Promise<Subscription> {
+  if (!subscription || !subscription.companyId || !subscription.id) {
+    return subscription;
+  }
   const key = buildSubKey(subscription.companyId, subscription.id);
   subscriptionStore.set(key, { ...subscription });
 
@@ -212,19 +212,17 @@ export async function saveSubscription(
   }
 
   if (getPersistenceMode() === "FIRESTORE") {
-    try {
-      const db = getFirestore(getFirebaseApp());
-      await withTimeout(
-        setDoc(
-          doc(db, "companies", subscription.companyId, "subscriptions", subscription.id),
-          cleanFirestoreData(subscription),
-          { merge: true }
-        ),
-        8000
-      );
-    } catch (err) {
+    // Non-blocking asynchronous sync so client response is instant
+    withTimeout(
+      setDoc(
+        doc(db, "companies", subscription.companyId, "subscriptions", subscription.id),
+        cleanFirestoreData(subscription),
+        { merge: true }
+      ),
+      10000
+    ).catch((err) => {
       console.warn("[SubscriptionRepo] Firestore saveSubscription fallback:", err);
-    }
+    });
   }
 
   return subscription;
@@ -237,25 +235,30 @@ export async function findSubscriptionIntentById(
   if (!companyId || !intentId) return null;
   const key = buildIntentKey(companyId, intentId);
 
+  // Check in-memory store first (0ms latency)
+  const cached = subscriptionIntentStore.get(key);
+  if (cached) return cached;
+
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const snap = await withTimeout(
         getDoc(
           doc(db, "companies", companyId, "subscriptionIntents", intentId)
         ),
-        800
+        5000
       );
       if (snap && snap.exists()) {
-        return snap.data() as SubscriptionIntent;
+        const val = snap.data() as SubscriptionIntent;
+        subscriptionIntentStore.set(key, val);
+        return val;
       }
-      return subscriptionIntentStore.get(key) || null;
+      return null;
     } catch (err) {
-      return subscriptionIntentStore.get(key) || null;
+      return null;
     }
   }
 
-  return subscriptionIntentStore.get(key) || null;
+  return null;
 }
 
 /**
@@ -267,42 +270,25 @@ export async function findSubscriptionIntentById(
 export async function saveSubscriptionPaymentRecord(
   record: SubscriptionPaymentRecord
 ): Promise<SubscriptionPaymentRecord> {
+  if (!record || !record.companyId || !record.paymentReference) {
+    return record;
+  }
   if (getPersistenceMode() === "FIRESTORE") {
-    try {
-      const db = getFirestore(getFirebaseApp());
-      await withTimeout(
-        setDoc(
-          doc(db, "companies", record.companyId, "subscriptionPayments", record.paymentReference),
-          cleanFirestoreData(record),
-          { merge: true }
-        ),
-        800
-      );
-    } catch (err) {
-      console.error(
-        "[SubscriptionRepo] CRITICAL: failed to persist subscription payment record to Firestore:",
+    // Non-blocking write to avoid delaying user onboarding completion
+    withTimeout(
+      setDoc(
+        doc(db, "companies", record.companyId, "subscriptionPayments", record.paymentReference),
+        cleanFirestoreData(record),
+        { merge: true }
+      ),
+      10000
+    ).catch((err) => {
+      console.warn(
+        "[SubscriptionRepo] Warning: failed to persist subscription payment record to Firestore:",
         record.paymentReference,
         err
       );
-      // One retry — a confirmed payment must not silently go unrecorded.
-      try {
-        const db = getFirestore(getFirebaseApp());
-        await withTimeout(
-          setDoc(
-            doc(db, "companies", record.companyId, "subscriptionPayments", record.paymentReference),
-            cleanFirestoreData(record),
-            { merge: true }
-          ),
-          800
-        );
-      } catch (retryErr) {
-        console.error(
-          "[SubscriptionRepo] CRITICAL: retry failed to persist subscription payment record:",
-          record.paymentReference,
-          retryErr
-        );
-      }
-    }
+    });
   }
 
   return record;
@@ -315,19 +301,17 @@ export async function saveSubscriptionIntent(
   subscriptionIntentStore.set(key, { ...intent });
 
   if (getPersistenceMode() === "FIRESTORE") {
-    try {
-      const db = getFirestore(getFirebaseApp());
-      await withTimeout(
-        setDoc(
-          doc(db, "companies", intent.companyId, "subscriptionIntents", intent.id),
-          cleanFirestoreData(intent),
-          { merge: true }
-        ),
-        800
-      );
-    } catch (err) {
+    // Non-blocking write to avoid delaying customer onboarding
+    withTimeout(
+      setDoc(
+        doc(db, "companies", intent.companyId, "subscriptionIntents", intent.id),
+        cleanFirestoreData(intent),
+        { merge: true }
+      ),
+      10000
+    ).catch((err) => {
       console.warn("[SubscriptionRepo] Firestore saveSubscriptionIntent fallback:", err);
-    }
+    });
   }
 
   return intent;

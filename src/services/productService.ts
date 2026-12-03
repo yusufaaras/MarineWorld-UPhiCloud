@@ -11,7 +11,7 @@ import {
   onSnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, cleanFirestorePayload } from "@/lib/firebase";
 import type { ProductEntity } from "@/lib/types";
 
 /**
@@ -54,7 +54,7 @@ export async function saveProduct(companyId: string, product: Partial<ProductEnt
     updatedAt: new Date().toISOString(),
     createdAt: product.createdAt || new Date().toISOString(),
   } as ProductEntity;
-  await setDoc(docRef, payload, { merge: true });
+  await setDoc(docRef, cleanFirestorePayload(payload), { merge: true });
   return payload;
 }
 
@@ -63,10 +63,10 @@ export async function saveProduct(companyId: string, product: Partial<ProductEnt
  */
 export async function updateProduct(companyId: string, productId: string, updates: Partial<ProductEntity>): Promise<void> {
   const docRef = doc(db, "companies", companyId, "products", productId);
-  await updateDoc(docRef, {
+  await updateDoc(docRef, cleanFirestorePayload({
     ...updates,
     updatedAt: new Date().toISOString(),
-  });
+  }));
 }
 
 /**

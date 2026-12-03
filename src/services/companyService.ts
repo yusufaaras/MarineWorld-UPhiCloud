@@ -19,6 +19,21 @@ import type { CompanyEntity, CompanyProfile } from "@/lib/types";
 
 const COLLECTION_NAME = "companies";
 
+const companyDetailsCache = new Map<string, { data: CompanyEntity; ts: number }>();
+const inFlightDetailsMap = new Map<string, Promise<CompanyEntity | null>>();
+const DETAILS_CACHE_TTL_MS = 30_000;
+
+export function invalidateCompanyDetailsCache(idOrSlug?: string): void {
+  if (!idOrSlug) {
+    companyDetailsCache.clear();
+    inFlightDetailsMap.clear();
+    return;
+  }
+  const clean = idOrSlug.toLowerCase().trim();
+  companyDetailsCache.delete(clean);
+  inFlightDetailsMap.delete(clean);
+}
+
 /**
  * Get a company document by ID
  */
@@ -54,101 +69,184 @@ export async function getCompanyBySlug(slug: string): Promise<CompanyEntity | nu
  * Get a company with its full details including subcollections:
  * products, services, offerings, contacts package, and members.
  */
-export async function getCompanyWithFullDetails(idOrSlug: string): Promise<CompanyEntity | null> {
+export async function getCompanyWithFullDetails(
+  idOrSlug: string,
+  onFastResolved?: (fastCompany: CompanyEntity) => void
+): Promise<CompanyEntity | null> {
   if (!idOrSlug) return null;
+  const cacheKey = idOrSlug.toLowerCase().trim();
 
-  // 1. Resolve company document by ID or slug
-  let comp: CompanyEntity | null = await getCompanyById(idOrSlug);
-  if (!comp) {
-    comp = await getCompanyBySlug(idOrSlug);
-  }
-  if (!comp) return null;
-  if (!comp.name) {
-    comp.name = comp.displayName || (comp as any).brandName || comp.legalName || comp.id;
+  const cached = companyDetailsCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < DETAILS_CACHE_TTL_MS) {
+    if (onFastResolved) onFastResolved(cached.data);
+    return cached.data;
   }
 
-  const compId = comp.id;
+  const existingFlight = inFlightDetailsMap.get(cacheKey);
+  if (existingFlight) {
+    return existingFlight.then((res) => {
+      if (res && onFastResolved) onFastResolved(res);
+      return res;
+    });
+  }
 
-  // 2. Fetch subcollections in parallel
-  try {
-    const [productsSnap, servicesSnap, offeringsSnap, contactsDoc, membersSnap] = await Promise.all([
-      getDocs(collection(db, COLLECTION_NAME, compId, "products")).catch(() => null),
-      getDocs(collection(db, COLLECTION_NAME, compId, "services")).catch(() => null),
-      getDocs(collection(db, COLLECTION_NAME, compId, "offerings")).catch(() => null),
-      getDoc(doc(db, COLLECTION_NAME, compId, "contacts", "package")).catch(() => null),
-      getDocs(collection(db, COLLECTION_NAME, compId, "members")).catch(() => null),
+  const loadPromise = (async (): Promise<CompanyEntity | null> => {
+    // 1. Resolve company document by ID and slug in parallel for minimum latency
+    const [byId, bySlug] = await Promise.all([
+      getCompanyById(idOrSlug).catch(() => null),
+      getCompanyBySlug(idOrSlug).catch(() => null),
     ]);
-
-    const productsMap = new Map<string, any>();
-    if (Array.isArray(comp.products)) {
-      comp.products.forEach((p: any) => p?.id && productsMap.set(p.id, p));
-    }
-    if (productsSnap) {
-      productsSnap.forEach((d) => productsMap.set(d.id, { id: d.id, ...d.data() }));
-    }
-    if (offeringsSnap) {
-      offeringsSnap.forEach((d) => {
-        if (!productsMap.has(d.id)) {
-          productsMap.set(d.id, { id: d.id, ...d.data() });
-        }
-      });
+    const comp: CompanyEntity | null = byId || bySlug;
+    if (!comp) return null;
+    if (!comp.name) {
+      comp.name = comp.displayName || (comp as any).brandName || comp.legalName || comp.id;
     }
 
-    const servicesMap = new Map<string, any>();
-    if (Array.isArray(comp.services)) {
-      comp.services.forEach((s: any) => s?.id && servicesMap.set(s.id, s));
-    }
-    if (servicesSnap) {
-      servicesSnap.forEach((d) => servicesMap.set(d.id, { id: d.id, ...d.data() }));
-    }
-
-    const teamMembersMap = new Map<string, any>();
-    if (Array.isArray((comp as any).teamMembers)) {
-      (comp as any).teamMembers.forEach((m: any) => (m?.email || m?.name) && teamMembersMap.set(m.email || m.name, m));
+    // Immediately notify caller with root document so UI & images render right away
+    if (onFastResolved) {
+      try {
+        onFastResolved(comp);
+      } catch {}
     }
 
-    if (contactsDoc && contactsDoc.exists()) {
-      const cData = contactsDoc.data();
-      if (cData.generalContacts) {
-        (comp as any).contacts = { ...((comp as any).contacts || {}), ...cData.generalContacts };
-        if (cData.generalContacts.phoneHq && !comp.phone) comp.phone = cData.generalContacts.phoneHq;
-        if (cData.generalContacts.officialEmail && !comp.officialEmail) comp.officialEmail = cData.generalContacts.officialEmail;
-        if (cData.generalContacts.officialWebsite && !comp.website) comp.website = cData.generalContacts.officialWebsite;
-        if (cData.generalContacts.address && !comp.address) comp.address = cData.generalContacts.address;
-      }
-      if (Array.isArray(cData.teamMembers)) {
-        cData.teamMembers.forEach((tm: any) => {
-          if (tm?.email || tm?.name) teamMembersMap.set(tm.email || tm.name, tm);
+    const compId = comp.id;
+
+    // 2. Fetch subcollections in parallel and merge media-preservingly so neither root offerings nor subcollection items/images are ever missed
+    try {
+      const [productsSnap, servicesSnap, offeringsSnap, contactsDoc] = await Promise.all([
+        getDocs(collection(db, COLLECTION_NAME, compId, "products")).catch(() => null),
+        getDocs(collection(db, COLLECTION_NAME, compId, "services")).catch(() => null),
+        getDocs(collection(db, COLLECTION_NAME, compId, "offerings")).catch(() => null),
+        getDoc(doc(db, COLLECTION_NAME, compId, "contacts", "package")).catch(() => null),
+      ]);
+
+      const mergeMediaFields = (prev: any, next: any) => {
+        if (!prev) return next;
+        if (!next) return prev;
+        const pickArr = (a: any, b: any) =>
+          Array.isArray(b) && b.length >= (Array.isArray(a) ? a.length : 0) && b.length > 0
+            ? b
+            : Array.isArray(a) && a.length > 0
+            ? a
+            : b || a;
+        const cover = next.coverImage || prev.coverImage;
+        return {
+          ...prev,
+          ...next,
+          coverImage: cover,
+          primaryImage: next.primaryImage || prev.primaryImage || cover,
+          imageUrl: next.imageUrl || prev.imageUrl || cover,
+          media: pickArr(prev.media, next.media),
+          mediaReferences: pickArr(prev.mediaReferences, next.mediaReferences),
+          images: pickArr(prev.images, next.images),
+          gallery: pickArr(prev.gallery, next.gallery),
+          sortOrder: next.sortOrder ?? prev.sortOrder,
+        };
+      };
+
+      const productsMap = new Map<string, any>();
+      // 1. Prioritize root document embedded offerings which contain complete uploaded media assets
+      if (Array.isArray((comp as any).offerings)) {
+        (comp as any).offerings.forEach((o: any) => {
+          if (o?.id) productsMap.set(o.id, o);
         });
       }
-    }
+      // 2. Merge root document embedded products
+      if (Array.isArray(comp.products)) {
+        comp.products.forEach((p: any) => {
+          if (p?.id) {
+            productsMap.set(p.id, mergeMediaFields(productsMap.get(p.id), p));
+          }
+        });
+      }
+      // 3. Merge products subcollection documents
+      if (productsSnap) {
+        productsSnap.forEach((d) => {
+          productsMap.set(d.id, mergeMediaFields(productsMap.get(d.id), { id: d.id, ...d.data() }));
+        });
+      }
+      // 4. Merge offerings subcollection documents
+      if (offeringsSnap) {
+        offeringsSnap.forEach((d) => {
+          productsMap.set(d.id, mergeMediaFields(productsMap.get(d.id), { id: d.id, ...d.data() }));
+        });
+      }
 
-    if (membersSnap) {
-      membersSnap.forEach((mDoc) => {
-        const mData = mDoc.data();
-        const key = mData.businessEmail || mData.displayName || mDoc.id;
-        if (key && !teamMembersMap.has(key)) {
-          teamMembersMap.set(key, {
-            id: mDoc.id,
-            name: mData.displayName || mData.name || "Team Member",
-            role: mData.jobTitle || mData.role || "Member",
-            department: mData.department || "General",
-            email: mData.businessEmail || mData.email || "",
-            phone: mData.phone || "",
+      const servicesMap = new Map<string, any>();
+      if (Array.isArray(comp.services)) {
+        comp.services.forEach((s: any) => s?.id && servicesMap.set(s.id, s));
+      }
+      if (servicesSnap) {
+        servicesSnap.forEach((d) => servicesMap.set(d.id, { id: d.id, ...d.data() }));
+      }
+
+      const isRealContactMember = (m: any): boolean => {
+        if (!m || typeof m !== "object") return false;
+        const name = String(m.name || "").trim();
+        const lower = name.toLowerCase();
+        const id = String(m.id || "").trim();
+        return Boolean(
+          name &&
+            lower !== "team member" &&
+            lower !== "untitled representative" &&
+            lower !== "name not provided" &&
+            !id.startsWith("usr-")
+        );
+      };
+
+      const teamMembersMap = new Map<string, any>();
+
+      if (contactsDoc && contactsDoc.exists()) {
+        const cData = contactsDoc.data();
+        if (cData.generalContacts) {
+          (comp as any).contacts = { ...((comp as any).contacts || {}), ...cData.generalContacts };
+          if (cData.generalContacts.phoneHq && !comp.phone) comp.phone = cData.generalContacts.phoneHq;
+          if (cData.generalContacts.officialEmail && !comp.officialEmail) comp.officialEmail = cData.generalContacts.officialEmail;
+          if (cData.generalContacts.officialWebsite && !comp.website) comp.website = cData.generalContacts.officialWebsite;
+          if (cData.generalContacts.address && !comp.address) comp.address = cData.generalContacts.address;
+        }
+        if (Array.isArray(cData.teamMembers)) {
+          cData.teamMembers.forEach((tm: any) => {
+            if (!isRealContactMember(tm)) return;
+            const key = `${String(tm.name || "").toLowerCase().trim()}|${String(tm.email || "").toLowerCase().trim()}`;
+            if (!teamMembersMap.has(key)) {
+              teamMembersMap.set(key, tm);
+            }
           });
         }
-      });
+      } else if (Array.isArray((comp as any).teamMembers)) {
+        (comp as any).teamMembers.forEach((m: any) => {
+          if (!isRealContactMember(m)) return;
+          const key = `${String(m.name || "").toLowerCase().trim()}|${String(m.email || "").toLowerCase().trim()}`;
+          if (!teamMembersMap.has(key)) {
+            teamMembersMap.set(key, m);
+          }
+        });
+      }
+
+      const finalOfferings = Array.from(productsMap.values());
+      comp.products = finalOfferings;
+      comp.services = Array.from(servicesMap.values());
+      (comp as any).teamMembers = Array.from(teamMembersMap.values());
+      comp.offerings = finalOfferings;
+    } catch (err) {
+      console.warn("[companyService] Error hydrating full details:", err);
     }
 
-    comp.products = Array.from(productsMap.values());
-    comp.services = Array.from(servicesMap.values());
-    (comp as any).teamMembers = Array.from(teamMembersMap.values());
-    comp.offerings = Array.from(productsMap.values());
-  } catch (err) {
-    console.warn("[companyService] Error hydrating full details:", err);
-  }
+    const now = Date.now();
+    companyDetailsCache.set(cacheKey, { data: comp, ts: now });
+    if (comp.id) companyDetailsCache.set(comp.id.toLowerCase(), { data: comp, ts: now });
+    if (comp.slug) companyDetailsCache.set(comp.slug.toLowerCase(), { data: comp, ts: now });
 
-  return comp;
+    return comp;
+  })();
+
+  inFlightDetailsMap.set(cacheKey, loadPromise);
+  loadPromise.finally(() => {
+    inFlightDetailsMap.delete(cacheKey);
+  });
+
+  return loadPromise;
 }
 
 /**

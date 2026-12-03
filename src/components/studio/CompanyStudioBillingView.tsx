@@ -14,6 +14,16 @@ import {
   StripePaymentMethodRecord,
   getCompanyContractualValue,
   getCompanyUnifiedBillingHistory,
+  triggerDirectInvoicePdfDownload,
+  getInvoiceDirectPdfUrl,
+  seedCompanyBillingRecordsInFirestore,
+  subscribeCompanyCommercialInvoices,
+  subscribeCompanyCommercialPayments,
+  subscribeCompanyPaymentMethods,
+  listCommercialInvoicesFromFirestore,
+  listCommercialPaymentsFromFirestore,
+  listPaymentMethodsFromFirestore,
+  syncCommercialBillingStoresWithFirestore,
 } from "@/lib/services/commercialBillingService";
 import {
   getCompanyCommercialAgreements,
@@ -28,7 +38,6 @@ import {
   getCompanyRecordSync,
   updateCompanyBillingConfig,
 } from "@/lib/repositories/companyRepository";
-import { subscribeToCompanyInvoices } from "@/services/billingService";
 import {
   Receipt,
   FileText,
@@ -146,27 +155,95 @@ export function CompanyStudioBillingView({
 
   // Data fetching (Strict Tenant Scoping)
   const canonicalSubscription = getCompanySubscription(companyId);
-  const companyPlan = getPlanByCode(canonicalSubscription?.planCode || canonicalSubscription?.planId || "STARTER");
+  const companyPlan = useMemo(() => {
+    const rawCode = (
+      canonicalSubscription?.planCode ||
+      canonicalSubscription?.planId ||
+      companyRecord?.requestedPlanCode ||
+      "FREE"
+    ).toUpperCase();
+    return getPlanByCode(rawCode) || AVAILABLE_PLANS.FREE;
+  }, [canonicalSubscription, companyRecord]);
   const companyEntitlements = getCompanyEntitlements(companyId);
 
-  // Real-time Firestore synchronization for Invoices, Payments & Subscriptions
+  // Local reactive states sourced directly from Firestore subcollections
+  const [firestoreInvoices, setFirestoreInvoices] = useState<CommercialInvoice[]>([]);
+  const [firestorePayments, setFirestorePayments] = useState<CommercialPayment[]>([]);
+  const [firestorePaymentMethods, setFirestorePaymentMethods] = useState<StripePaymentMethodRecord[]>([]);
+  const [isFirestoreLoaded, setIsFirestoreLoaded] = useState(false);
+
+  // Real-time Firestore synchronization for Invoices, Payments & Payment Methods
   useEffect(() => {
     if (!companyId) return;
 
-    // Real-time invoice listener
-    const unsubInvoices = subscribeToCompanyInvoices(companyId, () => {
+    let isMounted = true;
+
+    // 1. Initial Firestore seed check & direct query
+    const initFirestoreBilling = async () => {
+      try {
+        await seedCompanyBillingRecordsInFirestore(companyId);
+        const [invs, pmts, cards] = await Promise.all([
+          listCommercialInvoicesFromFirestore(companyId),
+          listCommercialPaymentsFromFirestore(companyId),
+          listPaymentMethodsFromFirestore(companyId),
+        ]);
+        if (isMounted) {
+          setFirestoreInvoices(invs);
+          setFirestorePayments(pmts);
+          setFirestorePaymentMethods(cards);
+          syncCommercialBillingStoresWithFirestore(companyId, invs, pmts, cards);
+          setIsFirestoreLoaded(true);
+        }
+      } catch (err) {
+        console.warn("[BillingView] Firestore billing initialization warning:", err);
+      }
+    };
+
+    initFirestoreBilling();
+
+    // 2. Real-time Firestore listeners for subcollections (/companies/{companyId}/...)
+    const unsubInvoices = subscribeCompanyCommercialInvoices(companyId, (liveInvoices) => {
+      if (!isMounted) return;
+      setFirestoreInvoices(liveInvoices || []);
+      syncCommercialBillingStoresWithFirestore(companyId, liveInvoices || [], [], []);
+      setRefreshTrigger((prev) => prev + 1);
+    });
+
+    const unsubPayments = subscribeCompanyCommercialPayments(companyId, (livePayments) => {
+      if (!isMounted) return;
+      setFirestorePayments(livePayments || []);
+      syncCommercialBillingStoresWithFirestore(companyId, [], livePayments || [], []);
+      setRefreshTrigger((prev) => prev + 1);
+    });
+
+    const unsubPaymentMethods = subscribeCompanyPaymentMethods(companyId, (liveMethods) => {
+      if (!isMounted) return;
+      setFirestorePaymentMethods(liveMethods || []);
+      syncCommercialBillingStoresWithFirestore(companyId, [], [], liveMethods || []);
       setRefreshTrigger((prev) => prev + 1);
     });
 
     const handleBillingUpdate = () => {
       setRefreshTrigger((prev) => prev + 1);
+      listCommercialInvoicesFromFirestore(companyId).then((invs) => {
+        if (isMounted) setFirestoreInvoices(invs);
+      });
+      listCommercialPaymentsFromFirestore(companyId).then((pmts) => {
+        if (isMounted) setFirestorePayments(pmts);
+      });
+      listPaymentMethodsFromFirestore(companyId).then((cards) => {
+        if (isMounted) setFirestorePaymentMethods(cards);
+      });
     };
 
     window.addEventListener("marineworld_billing_updated", handleBillingUpdate);
     window.addEventListener("marineworld_subscription_updated", handleBillingUpdate);
 
     return () => {
+      isMounted = false;
       unsubInvoices();
+      unsubPayments();
+      unsubPaymentMethods();
       window.removeEventListener("marineworld_billing_updated", handleBillingUpdate);
       window.removeEventListener("marineworld_subscription_updated", handleBillingUpdate);
     };
@@ -190,20 +267,23 @@ export function CompanyStudioBillingView({
   }, [allAgreements]);
 
   const invoices = useMemo(() => {
+    if (isFirestoreLoaded) return firestoreInvoices;
     return getCompanyInvoices(companyId);
-  }, [companyId, refreshTrigger]);
+  }, [companyId, isFirestoreLoaded, firestoreInvoices, refreshTrigger]);
 
   const payments = useMemo(() => {
+    if (isFirestoreLoaded) return firestorePayments;
     return getCompanyPayments(companyId);
-  }, [companyId, refreshTrigger]);
+  }, [companyId, isFirestoreLoaded, firestorePayments, refreshTrigger]);
 
   const paymentMethods = useMemo(() => {
+    if (isFirestoreLoaded) return firestorePaymentMethods;
     return getCompanyPaymentMethods(companyId);
-  }, [companyId, refreshTrigger]);
+  }, [companyId, isFirestoreLoaded, firestorePaymentMethods, refreshTrigger]);
 
   const defaultPaymentMethod = useMemo(() => {
-    return getDefaultPaymentMethod(companyId);
-  }, [companyId, refreshTrigger]);
+    return paymentMethods.find((m) => m.isDefault) || paymentMethods[0];
+  }, [paymentMethods]);
 
   const billingSummary = useMemo(() => {
     return getCompanyBillingSummary(companyId, allAgreements);
@@ -212,6 +292,41 @@ export function CompanyStudioBillingView({
   const contractualValue = useMemo(() => {
     return getCompanyContractualValue(companyId);
   }, [companyId, refreshTrigger]);
+
+  // Dynamic next scheduled payment calculation
+  const nextScheduledPayment = useMemo(() => {
+    let amount = 0;
+    if (companyPlan.code !== "FREE") {
+      amount += (companyPlan.annualPrice ?? (companyPlan.price * 12));
+    }
+    validAgreements.forEach((a) => {
+      amount += (a.annualRate || 0);
+    });
+
+    const isFree = companyPlan.code === "FREE" && validAgreements.length === 0;
+    const dueDate = canonicalSubscription?.currentPeriodEnd
+      ? new Date(canonicalSubscription.currentPeriodEnd).toLocaleDateString(undefined, {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })
+      : isFree
+      ? "N/A"
+      : "Annual Renewal";
+
+    return { amount, dueDate, isFree };
+  }, [companyPlan, validAgreements, canonicalSubscription]);
+
+  const latestPayment = useMemo(() => {
+    if (payments.length === 0) return null;
+    return payments[0];
+  }, [payments]);
+
+  const outstandingBalanceTotal = useMemo(() => {
+    return invoices
+      .filter((i) => i.status === "OPEN" || i.status === "OVERDUE")
+      .reduce((acc, i) => acc + (i.amountDue || i.total || 0), 0);
+  }, [invoices]);
 
   // Unified Chronological History Ledger
   const unifiedHistory = useMemo(() => {
@@ -281,8 +396,11 @@ export function CompanyStudioBillingView({
     if (!canModifyBilling) return;
     const res = setDefaultPaymentMethod(companyId, pmId, memberRole);
     if (res.success) {
+      setFirestorePaymentMethods((prev) =>
+        prev.map((pm) => ({ ...pm, isDefault: pm.id === pmId }))
+      );
       setRefreshTrigger((prev) => prev + 1);
-      setActionFeedback("Default payment method updated successfully.");
+      setActionFeedback("Default payment method updated in Firestore.");
       setTimeout(() => setActionFeedback(null), 3000);
     }
   };
@@ -291,8 +409,9 @@ export function CompanyStudioBillingView({
     if (!canModifyBilling) return;
     const res = removePaymentMethod(companyId, pmId, memberRole);
     if (res.success) {
+      setFirestorePaymentMethods((prev) => prev.filter((pm) => pm.id !== pmId));
       setRefreshTrigger((prev) => prev + 1);
-      setActionFeedback("Payment method removed from vault.");
+      setActionFeedback("Payment method removed from Firebase vault.");
       setTimeout(() => setActionFeedback(null), 3000);
     }
   };
@@ -544,23 +663,27 @@ export function CompanyStudioBillingView({
                 </span>
               </div>
               <div>
-                <div className="text-base font-bold text-slate-900">
-                  {contractualValue?.platformPlanName || "AI-Native Growth"}
+                <div translate="no" className="notranslate text-base font-bold text-slate-900">
+                  {companyPlan.name}
                 </div>
-                <div className="text-xs text-slate-500 mt-0.5 font-mono">
-                  ${(contractualValue?.platformAnnualValue ?? 10788).toLocaleString()} USD / year &bull; Stripe
+                <div translate="no" className="notranslate text-xs text-slate-500 mt-0.5 font-mono">
+                  {companyPlan.code === "FREE"
+                    ? "$0 USD / year • Free Activation"
+                    : `$${(companyPlan.annualPrice ?? (companyPlan.price * 12)).toLocaleString()} USD / year • Stripe`}
                 </div>
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Next Renewal:</span>
                 <span className="font-mono text-slate-800 font-semibold">
-                  {contractualValue?.nextRenewalDate
-                    ? new Date(contractualValue.nextRenewalDate).toLocaleDateString(undefined, {
+                  {companyPlan.code === "FREE"
+                    ? "Free Tier (No Renewal Fee)"
+                    : canonicalSubscription?.currentPeriodEnd
+                    ? new Date(canonicalSubscription.currentPeriodEnd).toLocaleDateString(undefined, {
                         day: "numeric",
                         month: "short",
                         year: "numeric",
                       })
-                    : "18 Aug 2027"}
+                    : "Annual Auto-Renewal"}
                 </span>
               </div>
             </div>
@@ -572,12 +695,12 @@ export function CompanyStudioBillingView({
                   PROPERTY AGREEMENTS
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-royal/5 text-royal border border-royal/20">
-                  {contractualValue?.propertyAgreementsCount ?? 0} Active
+                  {validAgreements.length} Active
                 </span>
               </div>
               <div>
-                <div className="text-base font-bold text-slate-900 font-mono">
-                  ${(contractualValue?.propertyAnnualValue ?? 0).toLocaleString()} USD
+                <div translate="no" className="notranslate text-base font-bold text-slate-900 font-mono">
+                  ${validAgreements.reduce((sum, a) => sum + (a.annualRate || 0), 0).toLocaleString()} USD
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
                   Annual Real Estate Commitment
@@ -585,8 +708,8 @@ export function CompanyStudioBillingView({
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Total Contract Value:</span>
-                <span className="font-mono text-slate-800 font-semibold truncate max-w-[140px]">
-                  ${(contractualValue?.totalContractualValue ?? (contractualValue?.platformAnnualValue ?? 0) + (contractualValue?.propertyAnnualValue ?? 0)).toLocaleString()} / yr
+                <span translate="no" className="notranslate font-mono text-slate-800 font-semibold truncate max-w-[140px]">
+                  ${((companyPlan.code === "FREE" ? 0 : (companyPlan.annualPrice ?? (companyPlan.price * 12))) + validAgreements.reduce((sum, a) => sum + (a.annualRate || 0), 0)).toLocaleString()} USD / yr
                 </span>
               </div>
             </div>
@@ -598,20 +721,26 @@ export function CompanyStudioBillingView({
                   NEXT SCHEDULED PAYMENT
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-slate-100 text-slate-600 border border-slate-200">
-                  Auto-Debited
+                  {nextScheduledPayment.isFree ? "Free Tier" : "Auto-Debited"}
                 </span>
               </div>
               <div>
-                <div className="text-base font-bold text-slate-900">
-                  $10,788.00 USD
+                <div translate="no" className="notranslate text-base font-bold text-slate-900 font-mono">
+                  ${nextScheduledPayment.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
-                  Due 18 Aug 2027 &bull; Annual Renewal
+                  {nextScheduledPayment.isFree
+                    ? "Free Tier • No payment scheduled"
+                    : `Due ${nextScheduledPayment.dueDate} • Annual Renewal`}
                 </div>
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Last Payment:</span>
-                <span className="font-mono text-emerald-700 font-semibold">$10,788.00 (18 Aug 2026)</span>
+                <span className="font-mono text-emerald-700 font-semibold truncate max-w-[170px]">
+                  {latestPayment
+                    ? `$${Number(latestPayment.amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} (${latestPayment.paidAt ? new Date(latestPayment.paidAt).toLocaleDateString() : "Settled"})`
+                    : "No prior payments on record"}
+                </span>
               </div>
             </div>
 
@@ -621,16 +750,20 @@ export function CompanyStudioBillingView({
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
                   OUTSTANDING BALANCE
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Settled
+                <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border ${
+                  outstandingBalanceTotal > 0
+                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                }`}>
+                  {outstandingBalanceTotal > 0 ? "Pending" : "Settled"}
                 </span>
               </div>
               <div>
-                <div className="text-base font-bold text-emerald-700">
-                  $0.00 USD
+                <div translate="no" className={`notranslate text-base font-bold font-mono ${outstandingBalanceTotal > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                  ${outstandingBalanceTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
-                  All accounts in good standing
+                  {outstandingBalanceTotal > 0 ? "Payment pending on open invoices" : "All accounts in good standing"}
                 </div>
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
@@ -669,27 +802,51 @@ export function CompanyStudioBillingView({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                 <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 uppercase font-bold block">Annual Rate</span>
-                  <span className="font-mono font-bold text-slate-900">$10,788 / year</span>
+                  <span translate="no" className="notranslate font-mono font-bold text-slate-900">
+                    {companyPlan.code === "FREE" ? "$0 USD / year" : `$${(companyPlan.annualPrice ?? (companyPlan.price * 12)).toLocaleString()} USD / year`}
+                  </span>
                 </div>
                 <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 uppercase font-bold block">Seats / Capacity</span>
-                  <span className="font-bold text-slate-900">15 Active Seats</span>
+                  <span className="font-bold text-slate-900">
+                    {companyPlan.limits?.maxMembers || 1} Active Seat{(companyPlan.limits?.maxMembers || 1) > 1 ? "s" : ""}
+                  </span>
                 </div>
                 <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 uppercase font-bold block">Billing Method</span>
-                  <span className="font-semibold text-slate-900">Stripe Auto-Pay</span>
+                  <span className="font-semibold text-slate-900">
+                    {companyPlan.code === "FREE" ? "Free Platform Tier" : "Stripe Auto-Pay"}
+                  </span>
                 </div>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-6 rounded bg-slate-900 text-white font-mono font-bold text-[10px] flex items-center justify-center">
-                    VISA
-                  </div>
-                  <div>
-                    <span className="font-mono font-bold text-slate-800">Visa ending in •••• 4242</span>
-                    <span className="text-[11px] text-slate-500 block">Default Organization Payment Instrument</span>
-                  </div>
+                  {defaultPaymentMethod ? (
+                    <>
+                      <div className="w-8 h-6 rounded bg-slate-900 text-white font-mono font-bold text-[10px] flex items-center justify-center uppercase">
+                        {defaultPaymentMethod.brand}
+                      </div>
+                      <div>
+                        <span className="font-mono font-bold text-slate-800">
+                          {defaultPaymentMethod.brand.toUpperCase()} ending in •••• {defaultPaymentMethod.last4}
+                        </span>
+                        <span className="text-[11px] text-slate-500 block">Default Organization Payment Instrument</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="w-8 h-6 rounded bg-slate-200 text-slate-600 flex items-center justify-center">
+                        <CreditCard className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="font-medium text-slate-700">No corporate card on file</span>
+                        <span className="text-[11px] text-slate-500 block">
+                          {companyPlan.code === "FREE" ? "Free tier account • Add payment method when upgrading" : "Attach card for auto-renewal"}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <button
                   onClick={() => setActiveSubView("PLATFORM_SUBSCRIPTION")}
@@ -791,105 +948,113 @@ export function CompanyStudioBillingView({
               </div>
             </div>
 
-            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
-                  <tr>
-                    <th className="px-4 py-3">Date</th>
-                    <th className="px-4 py-3">Domain</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Provider</th>
-                    <th className="px-4 py-3">Reference / Description</th>
-                    <th className="px-4 py-3 text-right">Amount</th>
-                    <th className="px-4 py-3 text-center">Status</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {unifiedHistory.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/60 transition">
-                      <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
-                        {new Date(item.date).toLocaleDateString()}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            item.domain === "PLATFORM"
-                              ? "bg-royal/5 text-royal border border-royal/20"
-                              : "bg-royal/5 text-royal border border-royal/20"
-                          }`}
-                        >
-                          {item.domain}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-slate-700 whitespace-nowrap">
-                        {item.type}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                          {item.provider === "GOOGLE_CLOUD_MARKETPLACE" ? (
-                            <>
-                              <Cloud className="w-3.5 h-3.5 text-royal" /> Google Cloud
-                            </>
-                          ) : (
-                            <>
-                              <CreditCard className="w-3.5 h-3.5 text-royal" /> Stripe
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-slate-900 font-mono text-[11px]">
-                          {item.reference}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate max-w-xs">
-                          {item.description}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                        ${(item.amount ?? 0).toLocaleString()} {item.currency || "USD"}
-                      </td>
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            item.status === "PAID" || item.status === "SUCCEEDED"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : item.status === "OPEN"
-                              ? "bg-royal/5 text-royal border border-royal/20"
-                              : "bg-slate-100 text-slate-700 border border-slate-200"
-                          }`}
-                        >
-                          {item.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
-                          {item.rawPayment && (
-                            <button
-                              onClick={() => setSelectedPaymentForReceipt(item.rawPayment!)}
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition flex items-center gap-1"
-                            >
-                              <Receipt className="w-3 h-3 text-slate-500" />
-                              <span>Receipt</span>
-                            </button>
-                          )}
-                          {item.rawInvoice ? (
-                            <button
-                              onClick={() => setSelectedInvoice(item.rawInvoice!)}
-                              className="px-2.5 py-1 bg-royal/5 hover:bg-royal/10 text-royal rounded-lg text-xs font-semibold transition"
-                            >
-                              Invoice
-                            </button>
-                          ) : !item.rawPayment ? (
-                            <span className="text-slate-400 font-mono text-[11px]">Settled</span>
-                          ) : null}
-                        </div>
-                      </td>
+            {unifiedHistory.length === 0 ? (
+              <div className="p-10 text-center text-slate-400 space-y-2 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <Receipt className="w-8 h-8 mx-auto text-slate-300" />
+                <p className="font-semibold text-slate-700 text-xs">No billing transactions on record.</p>
+                <p className="text-[11px] text-slate-500">Your organization is currently active on the {companyPlan.name || "FREE INITIAL ACTIVATION"} tier.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Domain</th>
+                      <th className="px-4 py-3">Type</th>
+                      <th className="px-4 py-3">Provider</th>
+                      <th className="px-4 py-3">Reference / Description</th>
+                      <th className="px-4 py-3 text-right">Amount</th>
+                      <th className="px-4 py-3 text-center">Status</th>
+                      <th className="px-4 py-3 text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {unifiedHistory.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/60 transition">
+                        <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
+                          {new Date(item.date).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              item.domain === "PLATFORM"
+                                ? "bg-royal/5 text-royal border border-royal/20"
+                                : "bg-royal/5 text-royal border border-royal/20"
+                            }`}
+                          >
+                            {item.domain}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-700 whitespace-nowrap">
+                          {item.type}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                            {item.provider === "GOOGLE_CLOUD_MARKETPLACE" ? (
+                              <>
+                                <Cloud className="w-3.5 h-3.5 text-royal" /> Google Cloud
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="w-3.5 h-3.5 text-royal" /> Stripe
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-bold text-slate-900 font-mono text-[11px]">
+                            {item.reference}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate max-w-xs">
+                            {item.description}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                          ${(item.amount ?? 0).toLocaleString()} {item.currency || "USD"}
+                        </td>
+                        <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              item.status === "PAID" || item.status === "SUCCEEDED"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : item.status === "OPEN"
+                                ? "bg-royal/5 text-royal border border-royal/20"
+                                : "bg-slate-100 text-slate-700 border border-slate-200"
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-2">
+                            {item.rawPayment && (
+                              <button
+                                onClick={() => setSelectedPaymentForReceipt(item.rawPayment!)}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition flex items-center gap-1"
+                              >
+                                <Receipt className="w-3 h-3 text-slate-500" />
+                                <span>Receipt</span>
+                              </button>
+                            )}
+                            {item.rawInvoice ? (
+                              <button
+                                onClick={() => setSelectedInvoice(item.rawInvoice!)}
+                                className="px-2.5 py-1 bg-royal/5 hover:bg-royal/10 text-royal rounded-lg text-xs font-semibold transition"
+                              >
+                                Invoice
+                              </button>
+                            ) : !item.rawPayment ? (
+                              <span className="text-slate-400 font-mono text-[11px]">Settled</span>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -929,40 +1094,52 @@ export function CompanyStudioBillingView({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Annual Commitment</span>
-                <span className="font-mono font-bold text-slate-900 text-sm">
-                  ${((companyPlan.price || 299) * 12).toLocaleString()} {companyPlan.currency || "USD"}
+                <span translate="no" className="notranslate font-mono font-bold text-slate-900 text-sm">
+                  {companyPlan.code === "FREE"
+                    ? "$0 USD"
+                    : `$${((companyPlan.annualPrice ?? (companyPlan.price || 0) * 12)).toLocaleString()} USD`}
                 </span>
-                <span className="text-[11px] text-slate-500 block">
-                  Billed annually (${companyPlan.price || 299}/mo)
+                <span translate="no" className="notranslate text-[11px] text-slate-500 block font-mono">
+                  {companyPlan.code === "FREE" ? "Free Platform Tier ($0 USD/mo)" : `Billed annually ($${companyPlan.price} USD/mo)`}
                 </span>
               </div>
 
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Next Renewal</span>
                 <span className="font-mono font-bold text-slate-900 text-sm">
-                  {canonicalSubscription?.currentPeriodEnd
+                  {companyPlan.code === "FREE"
+                    ? "Free Tier"
+                    : canonicalSubscription?.currentPeriodEnd
                     ? new Date(canonicalSubscription.currentPeriodEnd).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
-                    : "18 Aug 2027"}
+                    : "Annual Auto-Renewal"}
                 </span>
-                <span className="text-[11px] text-slate-500 block">Annual auto-renewal</span>
+                <span className="text-[11px] text-slate-500 block">
+                  {companyPlan.code === "FREE" ? "No renewal fee scheduled" : "Annual auto-renewal"}
+                </span>
               </div>
 
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Workspace Seats</span>
                 <span className="font-bold text-slate-900 text-sm">
-                  {companyPlan.limits?.maxMembers || 5} Active Seats
+                  {companyPlan.limits?.maxMembers || (companyPlan.code === "FREE" ? 1 : 5)} Active Seat{companyPlan.limits?.maxMembers === 1 ? "" : "s"}
                 </span>
-                <span className="text-[11px] text-slate-500 block">Unlimited viewers</span>
+                <span className="text-[11px] text-slate-500 block">
+                  {companyPlan.code === "FREE" ? "Standard member access" : "Unlimited viewers"}
+                </span>
               </div>
 
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Billing Engine Rail</span>
                 <span className="font-bold text-slate-900 text-sm">
-                  {canonicalSubscription?.paymentMethod === "GOOGLE_CLOUD_MARKETPLACE"
+                  {companyPlan.code === "FREE"
+                    ? "Standard Free Tier"
+                    : (canonicalSubscription as any)?.billingMethod === "GOOGLE_CLOUD_MARKETPLACE" || (canonicalSubscription as any)?.paymentMethod === "GOOGLE_CLOUD_MARKETPLACE"
                     ? "Google Cloud Marketplace"
                     : "Stripe Recurring"}
                 </span>
-                <span className="text-[11px] text-slate-500 block">Direct PCI Vault</span>
+                <span className="text-[11px] text-slate-500 block">
+                  {companyPlan.code === "FREE" ? "No payment required" : "Direct PCI Vault"}
+                </span>
               </div>
             </div>
 
@@ -970,18 +1147,22 @@ export function CompanyStudioBillingView({
             <div className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-10 h-8 rounded-lg bg-slate-900 text-white font-mono font-bold text-xs flex items-center justify-center uppercase">
-                  {defaultPaymentMethod?.brand || "CARD"}
+                  {defaultPaymentMethod?.brand || (companyPlan.code === "FREE" ? "FREE" : "CARD")}
                 </div>
                 <div>
                   <div className="font-mono font-bold text-slate-900 text-xs">
                     {defaultPaymentMethod
                       ? `${defaultPaymentMethod.brand.toUpperCase()} ending in •••• ${defaultPaymentMethod.last4}`
-                      : "Corporate Payment Card on File"}
+                      : companyPlan.code === "FREE"
+                      ? "Free Activation Tier (No Card Required)"
+                      : "No Corporate Payment Card on File"}
                   </div>
                   <div className="text-[11px] text-slate-500">
                     {defaultPaymentMethod
                       ? `Auto-debited on anniversary renewal • Expires ${defaultPaymentMethod.expMonth}/${defaultPaymentMethod.expYear}`
-                      : "Auto-debited on annual anniversary renewal • Vaulted & Encrypted"}
+                      : companyPlan.code === "FREE"
+                      ? "No credit card needed on standard activation tier"
+                      : "Add a corporate card to enable auto-renewal"}
                   </div>
                 </div>
               </div>
@@ -993,7 +1174,7 @@ export function CompanyStudioBillingView({
                     className="px-3.5 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs"
                   >
                     <CreditCard className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Update Payment Method</span>
+                    <span>{defaultPaymentMethod ? "Update Payment Method" : "Add Payment Method"}</span>
                   </button>
                 )}
 
@@ -1031,56 +1212,71 @@ export function CompanyStudioBillingView({
             <h3 className="text-base font-bold text-slate-900">
               Platform Subscription Invoices
             </h3>
-            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
-                  <tr>
-                    <th className="px-4 py-3">Invoice Number</th>
-                    <th className="px-4 py-3">Billing Period</th>
-                    <th className="px-4 py-3">Provider</th>
-                    <th className="px-4 py-3">Total</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {platformInvoices.map((inv) => (
-                    <tr key={inv.invoiceId} className="hover:bg-slate-50/60 transition">
-                      <td className="px-4 py-3.5 font-mono font-bold text-slate-900">{inv.invoiceNumber}</td>
-                      <td className="px-4 py-3.5 text-slate-600 font-mono">
-                        {inv.periodStart ? new Date(inv.periodStart).toLocaleDateString() : new Date(inv.issueDate).toLocaleDateString()} &ndash;{" "}
-                        {inv.periodEnd ? new Date(inv.periodEnd).toLocaleDateString() : new Date(new Date(inv.issueDate).getTime() + 365 * 86400000).toLocaleDateString()}
-                      </td>
-                      <td className="px-4 py-3.5 font-semibold text-slate-800">Stripe Recurring</td>
-                      <td className="px-4 py-3.5 font-mono font-bold text-slate-900">${(inv.total ?? 0).toLocaleString()} {inv.currency || "USD"}</td>
-                      <td className="px-4 py-3.5">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          {inv.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right space-x-2">
-                        <button
-                          onClick={() => setSelectedInvoice(inv)}
-                          className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition"
-                        >
-                          View Invoice
-                        </button>
-                        {inv.pdfUrl && (
-                          <a
-                            href={inv.pdfUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1"
+            {platformInvoices.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 space-y-2 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <FileText className="w-8 h-8 mx-auto text-slate-300" />
+                <p className="font-semibold text-slate-700 text-xs">No platform subscription invoices on record.</p>
+                <p className="text-[11px] text-slate-500">Invoices will automatically generate when your subscription bills.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">Invoice Number</th>
+                      <th className="px-4 py-3">Billing Period</th>
+                      <th className="px-4 py-3">Provider</th>
+                      <th className="px-4 py-3">Total</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {platformInvoices.map((inv) => (
+                      <tr key={inv.invoiceId} className="hover:bg-slate-50/60 transition">
+                        <td className="px-4 py-3.5 font-mono font-bold text-slate-900">{inv.invoiceNumber}</td>
+                        <td className="px-4 py-3.5 text-slate-600 font-mono">
+                          {inv.periodStart ? new Date(inv.periodStart).toLocaleDateString() : new Date(inv.issueDate).toLocaleDateString()} &ndash;{" "}
+                          {inv.periodEnd ? new Date(inv.periodEnd).toLocaleDateString() : new Date(new Date(inv.issueDate).getTime() + 365 * 86400000).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-3.5 font-semibold text-slate-800">Stripe Recurring</td>
+                        <td className="px-4 py-3.5 font-mono font-bold text-slate-900">${(inv.total ?? 0).toLocaleString()} {inv.currency || "USD"}</td>
+                        <td className="px-4 py-3.5">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            {inv.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedInvoice(inv);
+                            }}
+                            className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                          >
+                            View Invoice
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              triggerDirectInvoicePdfDownload(inv, companyRecord?.displayName || companyRecord?.name);
+                            }}
+                            className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer"
+                            title="Doğrudan PDF İndir"
                           >
                             <Download className="w-3 h-3" /> PDF
-                          </a>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1239,104 +1435,119 @@ export function CompanyStudioBillingView({
             </div>
 
             {/* INVOICE LEDGER TABLE */}
-            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
-                  <tr>
-                    <th className="px-4 py-3">Invoice Number</th>
-                    <th className="px-4 py-3">Domain</th>
-                    <th className="px-4 py-3">Description / Agreement</th>
-                    <th className="px-4 py-3">Provider Rail</th>
-                    <th className="px-4 py-3">Issue Date</th>
-                    <th className="px-4 py-3">Due Date</th>
-                    <th className="px-4 py-3 text-right">Amount</th>
-                    <th className="px-4 py-3 text-center">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredInvoices.map((inv) => (
-                    <tr key={inv.invoiceId} className="hover:bg-slate-50/60 transition">
-                      <td className="px-4 py-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                        {inv.invoiceNumber}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            inv.domain === "PLATFORM"
-                              ? "bg-royal/5 text-royal border border-royal/20"
-                              : "bg-royal/5 text-royal border border-royal/20"
-                          }`}
-                        >
-                          {inv.domain}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-slate-900">
-                          {inv.domain === "PLATFORM" ? "Platform Software Subscription" : inv.propertyKey}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate max-w-xs">
-                          {inv.notes || "Commercial invoice"}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                          {inv.provider === "GOOGLE_CLOUD_MARKETPLACE" ? (
-                            <>
-                              <Cloud className="w-3.5 h-3.5 text-royal" /> Google Cloud
-                            </>
-                          ) : (
-                            <>
-                              <CreditCard className="w-3.5 h-3.5 text-royal" /> Stripe
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
-                        {inv.issueDate ? new Date(inv.issueDate).toLocaleDateString() : "-"}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
-                        {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : "-"}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                        ${(inv.total ?? 0).toLocaleString()} {inv.currency || "USD"}
-                      </td>
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            inv.status === "PAID"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : inv.status === "OPEN"
-                              ? "bg-royal/5 text-royal border border-royal/20"
-                              : "bg-slate-100 text-slate-700 border border-slate-200"
-                          }`}
-                        >
-                          {inv.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap space-x-2">
-                        <button
-                          onClick={() => setSelectedInvoice(inv)}
-                          className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition"
-                        >
-                          View Invoice
-                        </button>
-                        {inv.pdfUrl && (
-                          <a
-                            href={inv.pdfUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1"
+            {filteredInvoices.length === 0 ? (
+              <div className="p-12 text-center text-slate-400 space-y-2 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <FileText className="w-10 h-10 mx-auto text-slate-300" />
+                <p className="font-semibold text-slate-700">No commercial invoices on record.</p>
+                <p className="text-xs">Invoices for platform subscriptions and real estate agreements will appear here.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">Invoice Number</th>
+                      <th className="px-4 py-3">Domain</th>
+                      <th className="px-4 py-3">Description / Agreement</th>
+                      <th className="px-4 py-3">Provider Rail</th>
+                      <th className="px-4 py-3">Issue Date</th>
+                      <th className="px-4 py-3">Due Date</th>
+                      <th className="px-4 py-3 text-right">Amount</th>
+                      <th className="px-4 py-3 text-center">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredInvoices.map((inv) => (
+                      <tr key={inv.invoiceId} className="hover:bg-slate-50/60 transition">
+                        <td className="px-4 py-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                          {inv.invoiceNumber}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              inv.domain === "PLATFORM"
+                                ? "bg-royal/5 text-royal border border-royal/20"
+                                : "bg-royal/5 text-royal border border-royal/20"
+                            }`}
+                          >
+                            {inv.domain}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-bold text-slate-900">
+                            {inv.domain === "PLATFORM" ? "Platform Software Subscription" : inv.propertyKey}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate max-w-xs">
+                            {inv.notes || "Commercial invoice"}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                            {inv.provider === "GOOGLE_CLOUD_MARKETPLACE" ? (
+                              <>
+                                <Cloud className="w-3.5 h-3.5 text-royal" /> Google Cloud
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="w-3.5 h-3.5 text-royal" /> Stripe
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
+                          {inv.issueDate ? new Date(inv.issueDate).toLocaleDateString() : "-"}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
+                          {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : "-"}
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                          ${(inv.total ?? 0).toLocaleString()} {inv.currency || "USD"}
+                        </td>
+                        <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              inv.status === "PAID"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : inv.status === "OPEN"
+                                ? "bg-royal/5 text-royal border border-royal/20"
+                                : "bg-slate-100 text-slate-700 border border-slate-200"
+                            }`}
+                          >
+                            {inv.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedInvoice(inv);
+                            }}
+                            className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                          >
+                            View Invoice
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              triggerDirectInvoicePdfDownload(inv, companyRecord?.displayName || companyRecord?.name);
+                            }}
+                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer"
+                            title="Doğrudan PDF İndir"
                           >
                             <Download className="w-3 h-3" /> PDF
-                          </a>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1360,91 +1571,99 @@ export function CompanyStudioBillingView({
               </span>
             </div>
 
-            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
-                  <tr>
-                    <th className="px-4 py-3">Payment ID</th>
-                    <th className="px-4 py-3">Invoice Reference</th>
-                    <th className="px-4 py-3">Domain</th>
-                    <th className="px-4 py-3">Provider</th>
-                    <th className="px-4 py-3">Paid Date</th>
-                    <th className="px-4 py-3 text-right">Amount</th>
-                    <th className="px-4 py-3 text-center">Status</th>
-                    <th className="px-4 py-3 text-right">Receipt</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {payments.map((pmt) => (
-                    <tr key={pmt.paymentId} className="hover:bg-slate-50/60 transition">
-                      <td className="px-4 py-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                        {pmt.paymentId}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-royal whitespace-nowrap">
-                        {pmt.invoiceId || "Direct Settlement"}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            pmt.domain === "PLATFORM"
-                              ? "bg-royal/5 text-royal border border-royal/20"
-                              : "bg-royal/5 text-royal border border-royal/20"
-                          }`}
-                        >
-                          {pmt.domain}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                          {pmt.provider === "GOOGLE_CLOUD_MARKETPLACE" ? (
-                            <>
-                              <Cloud className="w-3.5 h-3.5 text-royal" /> Google Cloud
-                            </>
-                          ) : (
-                            <>
-                              <CreditCard className="w-3.5 h-3.5 text-royal" /> Stripe
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
-                        {pmt.paidAt ? new Date(pmt.paidAt).toLocaleDateString() : pmt.createdAt ? new Date(pmt.createdAt).toLocaleDateString() : "-"}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                        ${(pmt.amount ?? 0).toLocaleString()} {pmt.currency || "USD"}
-                      </td>
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          {pmt.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => setSelectedPaymentForReceipt(pmt)}
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition flex items-center gap-1"
-                          >
-                            <Receipt className="w-3 h-3 text-slate-500" />
-                            <span>Receipt</span>
-                          </button>
-                          {pmt.invoiceId && (
-                            <button
-                              onClick={() => {
-                                const matchingInv = invoices.find((i) => i.invoiceId === pmt.invoiceId);
-                                if (matchingInv) setSelectedInvoice(matchingInv);
-                              }}
-                              className="px-2.5 py-1 bg-royal/5 hover:bg-royal/10 text-royal rounded-lg text-xs font-semibold transition"
-                            >
-                              Invoice
-                            </button>
-                          )}
-                        </div>
-                      </td>
+            {payments.length === 0 ? (
+              <div className="p-12 text-center text-slate-400 space-y-2 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <CreditCard className="w-10 h-10 mx-auto text-slate-300" />
+                <p className="font-semibold text-slate-700">No settled corporate payments on record.</p>
+                <p className="text-xs">Settled card transactions and Cloud Marketplace clearances will be logged here.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">Payment ID</th>
+                      <th className="px-4 py-3">Invoice Reference</th>
+                      <th className="px-4 py-3">Domain</th>
+                      <th className="px-4 py-3">Provider</th>
+                      <th className="px-4 py-3">Paid Date</th>
+                      <th className="px-4 py-3 text-right">Amount</th>
+                      <th className="px-4 py-3 text-center">Status</th>
+                      <th className="px-4 py-3 text-right">Receipt</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {payments.map((pmt) => (
+                      <tr key={pmt.paymentId} className="hover:bg-slate-50/60 transition">
+                        <td className="px-4 py-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                          {pmt.paymentId}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-royal whitespace-nowrap">
+                          {pmt.invoiceId || "Direct Settlement"}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              pmt.domain === "PLATFORM"
+                                ? "bg-royal/5 text-royal border border-royal/20"
+                                : "bg-royal/5 text-royal border border-royal/20"
+                            }`}
+                          >
+                            {pmt.domain}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                            {pmt.provider === "GOOGLE_CLOUD_MARKETPLACE" ? (
+                              <>
+                                <Cloud className="w-3.5 h-3.5 text-royal" /> Google Cloud
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="w-3.5 h-3.5 text-royal" /> Stripe
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-600 whitespace-nowrap">
+                          {pmt.paidAt ? new Date(pmt.paidAt).toLocaleDateString() : pmt.createdAt ? new Date(pmt.createdAt).toLocaleDateString() : "-"}
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                          ${(pmt.amount ?? 0).toLocaleString()} {pmt.currency || "USD"}
+                        </td>
+                        <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            {pmt.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => setSelectedPaymentForReceipt(pmt)}
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition flex items-center gap-1"
+                            >
+                              <Receipt className="w-3 h-3 text-slate-500" />
+                              <span>Receipt</span>
+                            </button>
+                            {pmt.invoiceId && (
+                              <button
+                                onClick={() => {
+                                  const matchingInv = invoices.find((i) => i.invoiceId === pmt.invoiceId);
+                                  if (matchingInv) setSelectedInvoice(matchingInv);
+                                }}
+                                className="px-2.5 py-1 bg-royal/5 hover:bg-royal/10 text-royal rounded-lg text-xs font-semibold transition"
+                              >
+                                Invoice
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1491,63 +1710,82 @@ export function CompanyStudioBillingView({
             </div>
 
             {/* PAYMENT METHODS LIST */}
-            <div className="space-y-3">
-              {paymentMethods.map((pm) => (
-                <div
-                  key={pm.id}
-                  className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs hover:border-slate-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-9 rounded-xl bg-slate-900 text-white font-mono font-bold text-xs flex items-center justify-center uppercase tracking-wider">
-                      {pm.brand}
-                    </div>
+            {paymentMethods.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 space-y-3 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <CreditCard className="w-8 h-8 mx-auto text-slate-300" />
+                <p className="font-semibold text-slate-700 text-xs">No corporate payment methods vaulted.</p>
+                <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                  Attach a corporate payment card to automate platform subscription renewals and commercial digital real estate leases.
+                </p>
+                {canModifyBilling && (
+                  <button
+                    onClick={openAddPaymentMethodGeneral}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-royal hover:bg-royal-dark text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Corporate Card</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {paymentMethods.map((pm) => (
+                  <div
+                    key={pm.id}
+                    className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs hover:border-slate-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-12 h-9 rounded-xl bg-slate-900 text-white font-mono font-bold text-xs flex items-center justify-center uppercase tracking-wider">
+                        {pm.brand}
+                      </div>
 
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-900 text-sm">
-                          •••• •••• •••• {pm.last4}
-                        </span>
-                        {pm.isDefault && (
-                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-royal/5 text-royal border border-royal/20">
-                            Default Organization Method
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-slate-900 text-sm">
+                            •••• •••• •••• {pm.last4}
                           </span>
+                          {pm.isDefault && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-royal/5 text-royal border border-royal/20">
+                              Default Organization Method
+                            </span>
+                          )}
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-100 text-slate-600 font-mono">
+                            {pm.status}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-500">
+                          Expires {String(pm.expMonth).padStart(2, "0")}/{pm.expYear} &bull; {pm.cardholderName || companyRecord?.displayName} &bull; <span className="font-mono text-[11px] text-slate-400">{pm.id}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {canModifyBilling && (
+                      <div className="flex items-center gap-2">
+                        {!pm.isDefault && (
+                          <button
+                            onClick={() => handleSetDefaultPaymentMethod(pm.id)}
+                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition"
+                          >
+                            Make Default
+                          </button>
                         )}
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-100 text-slate-600 font-mono">
-                          {pm.status}
-                        </span>
-                      </div>
 
-                      <div className="text-xs text-slate-500">
-                        Expires {String(pm.expMonth).padStart(2, "0")}/{pm.expYear} &bull; {pm.cardholderName || companyRecord?.displayName} &bull; <span className="font-mono text-[11px] text-slate-400">{pm.id}</span>
+                        {paymentMethods.length > 1 && (
+                          <button
+                            onClick={() => handleRemovePaymentMethod(pm.id)}
+                            className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
+                            title="Remove Card from Vault"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
-
-                  {canModifyBilling && (
-                    <div className="flex items-center gap-2">
-                      {!pm.isDefault && (
-                        <button
-                          onClick={() => handleSetDefaultPaymentMethod(pm.id)}
-                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition"
-                        >
-                          Make Default
-                        </button>
-                      )}
-
-                      {paymentMethods.length > 1 && (
-                        <button
-                          onClick={() => handleRemovePaymentMethod(pm.id)}
-                          className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
-                          title="Remove Card from Vault"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             {/* SECURITY & PCI GUARANTEE */}
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex items-start gap-3 text-xs text-slate-600">
@@ -1736,20 +1974,30 @@ export function CompanyStudioBillingView({
               {selectedAgreement.billingMethod === "STRIPE" ? (
                 <div className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-7 rounded bg-slate-900 text-white font-mono font-bold text-xs flex items-center justify-center">
-                      VISA
+                    <div className="w-10 h-7 rounded bg-slate-900 text-white font-mono font-bold text-xs flex items-center justify-center uppercase">
+                      {defaultPaymentMethod?.brand ? defaultPaymentMethod.brand.toUpperCase() : "CARD"}
                     </div>
                     <div>
-                      <div className="font-mono font-bold text-slate-900">
-                        Corporate Visa ending in •••• 4242
+                      <div className="font-mono font-bold text-slate-900 text-xs">
+                        {defaultPaymentMethod
+                          ? `${defaultPaymentMethod.brand.toUpperCase()} ending in •••• ${defaultPaymentMethod.last4}`
+                          : "No corporate card vaulted"}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Auto-debited on annual agreement anniversary
+                        {defaultPaymentMethod
+                          ? `Auto-debited on annual agreement anniversary • Expires ${defaultPaymentMethod.expMonth}/${defaultPaymentMethod.expYear}`
+                          : "Attach a corporate card to automate renewal settlements"}
                       </div>
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    VAULTED
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      defaultPaymentMethod
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        : "bg-slate-100 text-slate-600 border border-slate-200"
+                    }`}
+                  >
+                    {defaultPaymentMethod ? "VAULTED" : "UNLINKED"}
                   </span>
                 </div>
               ) : (

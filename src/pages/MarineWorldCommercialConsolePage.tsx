@@ -165,9 +165,9 @@ export function MarineWorldCommercialConsolePage({
     setOfferPropertyKey(intent.canonicalPropertyKey);
     setOfferCompanyId(intent.companyId);
     setOfferCompanyName(intent.companyId.replace("-", " ").toUpperCase());
-    setOfferPrice(intent.commercialTermsSnapshot.price);
-    setOfferTermMonths(intent.commercialTermsSnapshot.termLengthMonths);
-    setOfferAutoRenew(intent.commercialTermsSnapshot.autoRenew);
+    setOfferPrice(intent.commercialTermsSnapshot?.price ?? (intent as any).offeredPrice ?? 18000);
+    setOfferTermMonths(intent.commercialTermsSnapshot?.termLengthMonths ?? 12);
+    setOfferAutoRenew(intent.commercialTermsSnapshot?.autoRenew ?? true);
     setIsCreatingOffer(true);
   };
 
@@ -220,8 +220,8 @@ export function MarineWorldCommercialConsolePage({
   };
 
   // Activate Agreement
-  const handleActivateAgreement = (agreementId: string) => {
-    const res = activateCommercialAgreement(agreementId, operatorEmail);
+  const handleActivateAgreement = async (agreementId: string) => {
+    const res = await activateCommercialAgreement(agreementId, operatorEmail);
     if (res.success) {
       showFeedback("success", `Commercial Agreement ${agreementId} is now ACTIVE! Commercial asset ownership is live.`);
       handleRefresh();
@@ -231,8 +231,8 @@ export function MarineWorldCommercialConsolePage({
   };
 
   // Suspend Agreement
-  const handleSuspendAgreement = (agreementId: string) => {
-    const res = suspendCommercialAgreement(agreementId, operatorEmail, "Commercial compliance review / operator action");
+  const handleSuspendAgreement = async (agreementId: string) => {
+    const res = await suspendCommercialAgreement(agreementId, operatorEmail, "Commercial compliance review / operator action");
     if (res.success) {
       showFeedback("success", `Agreement ${agreementId} suspended.`);
       handleRefresh();
@@ -242,8 +242,8 @@ export function MarineWorldCommercialConsolePage({
   };
 
   // Expire Agreement
-  const handleExpireAgreement = (agreementId: string) => {
-    const res = expireCommercialAgreement(agreementId, operatorEmail);
+  const handleExpireAgreement = async (agreementId: string) => {
+    const res = await expireCommercialAgreement(agreementId, operatorEmail);
     if (res.success) {
       showFeedback("success", `Agreement ${agreementId} marked as EXPIRED.`);
       handleRefresh();
@@ -475,12 +475,12 @@ export function MarineWorldCommercialConsolePage({
                         <div>
                           <span className="text-[10px] uppercase block font-bold text-slate-500">Requested Rate</span>
                           <span className="font-bold text-emerald-400 text-sm">
-                            ${intent.commercialTermsSnapshot.price.toLocaleString()} {intent.commercialTermsSnapshot.currency} / yr
+                            ${(intent.commercialTermsSnapshot?.price ?? (intent as any).offeredPrice ?? 18000).toLocaleString()} {intent.commercialTermsSnapshot?.currency || "USD"} / yr
                           </span>
                         </div>
                         <div>
                           <span className="text-[10px] uppercase block font-bold text-slate-500">Requested Term</span>
-                          <span className="text-white font-semibold">{intent.commercialTermsSnapshot.termLengthMonths} Months</span>
+                          <span className="text-white font-semibold">{intent.commercialTermsSnapshot?.termLengthMonths || 12} Months</span>
                         </div>
                         <div>
                           <span className="text-[10px] uppercase block font-bold text-slate-500">Auto Renew</span>

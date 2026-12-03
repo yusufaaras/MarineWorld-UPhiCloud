@@ -38,55 +38,55 @@ export function OfferingCommercialBar({
   const warranty = comm.warranty || "24-Month Marine Class Guarantee";
 
   return (
-    <section className="bg-white rounded-xl border border-line p-6 sm:p-8 space-y-6 shadow-2xs">
+    <section className="bg-white rounded-xl border border-line p-6 sm:p-8 space-y-6 shadow-2xs font-sans">
       {/* Section Header */}
       <div className="flex items-center justify-between border-b border-line pb-4">
         <div>
-          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-royal block">
+          <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-royal block">
             INSTITUTIONAL COMMERCIAL TERMS
           </span>
-          <h2 className="text-xl font-bold text-graphite mt-0.5">Commercial Framework & Procurement</h2>
+          <h2 className="text-xl font-bold font-sans text-graphite mt-0.5">Commercial Framework & Procurement</h2>
         </div>
-        <span className="text-xs font-mono text-stone">B2B SOVEREIGN RECORD</span>
+        <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-stone">B2B SOVEREIGN RECORD</span>
       </div>
 
       {/* Commercial Metadata Matrix */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 font-mono text-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 font-sans text-xs">
         <div className="p-3.5 rounded-xl bg-canvas border border-line/80 space-y-1">
-          <span className="text-[10px] text-slate-500 block uppercase">INCOTERMS</span>
+          <span className="text-[10px] font-bold tracking-wider text-slate-500 block uppercase">INCOTERMS</span>
           <span className="font-bold text-graphite block truncate">{incoterms}</span>
         </div>
 
         <div className="p-3.5 rounded-xl bg-canvas border border-line/80 space-y-1">
-          <span className="text-[10px] text-slate-500 block uppercase">LEAD TIME</span>
+          <span className="text-[10px] font-bold tracking-wider text-slate-500 block uppercase">LEAD TIME</span>
           <span className="font-bold text-graphite block truncate">{leadTime}</span>
         </div>
 
         <div className="p-3.5 rounded-xl bg-canvas border border-line/80 space-y-1">
-          <span className="text-[10px] text-slate-500 block uppercase">STATUS</span>
+          <span className="text-[10px] font-bold tracking-wider text-slate-500 block uppercase">STATUS</span>
           <span className="font-bold text-emerald-700 block truncate">{availability}</span>
         </div>
 
         <div className="p-3.5 rounded-xl bg-canvas border border-line/80 space-y-1">
-          <span className="text-[10px] text-slate-500 block uppercase">MIN SCOPE</span>
+          <span className="text-[10px] font-bold tracking-wider text-slate-500 block uppercase">MIN SCOPE</span>
           <span className="font-bold text-graphite block truncate">{minOrder}</span>
         </div>
 
         <div className="p-3.5 rounded-xl bg-canvas border border-line/80 space-y-1 col-span-2 sm:col-span-1">
-          <span className="text-[10px] text-slate-500 block uppercase">WARRANTY</span>
+          <span className="text-[10px] font-bold tracking-wider text-slate-500 block uppercase">WARRANTY</span>
           <span className="font-bold text-graphite block truncate">{warranty}</span>
         </div>
       </div>
 
       {/* Pricing Guidance Note */}
-      <div className="p-4 rounded-xl bg-slate-50 border border-line text-xs text-stone flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="p-4 rounded-xl bg-slate-50 border border-line text-xs font-sans text-stone flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Lock className="w-4 h-4 text-royal shrink-0" />
           <span>
-            <strong>Institutional Milestone Pricing:</strong> {comm.pricingGuidance || "Structured on custom engineering specifications, fleet volume, and delivery destination."}
+            <strong className="font-semibold text-graphite">Institutional Milestone Pricing:</strong> {comm.pricingGuidance || "Structured on custom engineering specifications, fleet volume, and delivery destination."}
           </span>
         </div>
-        <span className="text-[10.5px] font-mono text-slate-500 shrink-0">NO INTERMEDIARY FEES</span>
+        <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-slate-500 shrink-0">NO INTERMEDIARY FEES</span>
       </div>
 
       {/* Primary Action Buttons */}

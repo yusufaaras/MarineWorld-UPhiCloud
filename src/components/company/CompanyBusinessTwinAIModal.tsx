@@ -29,9 +29,12 @@ import {
   Database,
   Lock,
   BadgeCheck,
+  MessageSquare,
 } from "lucide-react";
-import type { CompanyProfile, ProductEntity, ServiceEntity, CompanyOffering, KnowledgeSourceEntity } from "@/lib/types";
+import type { CompanyProfile, CompanyEntity, ProductEntity, ServiceEntity, CompanyOffering, KnowledgeSourceEntity } from "@/lib/types";
 import { getCompanyProducts, getCompanyServices } from "@/lib/registry";
+import { getCompanyRecordSync, getCompanyRecord, subscribeCompaniesCache } from "@/lib/repositories/companyRepository";
+import { getRegisteredHeadquarters } from "@/lib/services/companyService";
 import { resolveMarineWorldCompanyDigitalId } from "@/lib/services/companyIdentityService";
 import { getCompanyOfferings, fetchCompanyOfferingsAsync } from "@/lib/services/offeringEntityService";
 import { resolvePdfAsBase64, stripOKFTerminology } from "@/lib/services/offeringAIService";
@@ -40,8 +43,58 @@ import { generateAIContent, generateAIContentWithParts, type AIPart } from "@/li
 import type { OKFDocument, OKFSpecification } from "@/lib/types/okf";
 import { buildOKFDocument, getCompanyOKFDocuments, buildOKFGroundingContextPrompt } from "@/lib/services/okfService";
 import { ShareProtocolModal } from "./ShareProtocolModal";
+import {
+  getCompanyContacts,
+  subscribeCompanyContacts,
+  fetchCompanyContactsAsync,
+  type CompanyContactsPackage,
+} from "@/lib/services/companyContactService";
 
 export type TwinPerspectiveMode = "technical" | "commercial" | "negotiation" | "operations";
+
+function resolveCompanyFoundedYear(
+  company: CompanyProfile,
+  liveRecord?: CompanyEntity | null
+): string {
+  const candidates: Array<unknown> = [
+    (liveRecord as any)?.foundedYear,
+    (liveRecord as any)?.yearEstablished,
+    (liveRecord as any)?.establishedYear,
+    (liveRecord as any)?.founded,
+    liveRecord?.registeredHeadquarters?.yearEstablished,
+    liveRecord?.physicalFacilities?.find((f: any) => f.isHeadquarters)?.yearEstablished,
+    liveRecord?.physicalFacilities?.[0]?.yearEstablished,
+    company.foundedYear,
+    (company as any)?.yearEstablished,
+    (company as any)?.establishedYear,
+    (company as any)?.founded,
+    company.registeredHeadquarters?.yearEstablished,
+    company.physicalFacilities?.find((f: any) => f.isHeadquarters)?.yearEstablished,
+    company.physicalFacilities?.[0]?.yearEstablished,
+    getRegisteredHeadquarters(company.id)?.yearEstablished,
+  ];
+
+  for (const val of candidates) {
+    if (val !== undefined && val !== null) {
+      const cleaned = String(val).replace(/^Est\.?\s*/i, "").trim();
+      const match = cleaned.match(/\b(1[5-9]\d{2}|20\d{2})\b/);
+      if (match) return match[1];
+      if (cleaned.length > 0 && cleaned !== "1875") return cleaned;
+    }
+  }
+
+  const createdRaw = (liveRecord as any)?.createdAt || (company as any)?.createdAt;
+  if (createdRaw) {
+    if (typeof createdRaw === "string") {
+      const yearMatch = createdRaw.match(/\b(20\d{2})\b/);
+      if (yearMatch) return yearMatch[1];
+    } else if (typeof createdRaw === "object" && typeof (createdRaw as any).seconds === "number") {
+      return String(new Date((createdRaw as any).seconds * 1000).getFullYear());
+    }
+  }
+
+  return "2018";
+}
 
 interface MessageItem {
   id: string;
@@ -80,15 +133,65 @@ export function CompanyBusinessTwinAIModal({
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const logoSrc = company.logoUrl || (company as any).logo || null;
   const [asyncOfferings, setAsyncOfferings] = useState<CompanyOffering[]>([]);
   const [companyOKFDocs, setCompanyOKFDocs] = useState<OKFDocument[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Sync offerings & OKF documents from Firestore on mount
+  // Dynamic contacts package synced with Studio (matching CompanyConnectPortalModal)
+  const [contactsPkg, setContactsPkg] = useState<CompanyContactsPackage>(() =>
+    getCompanyContacts(company)
+  );
+
+  useEffect(() => {
+    setContactsPkg(getCompanyContacts(company));
+    fetchCompanyContactsAsync(company).then((fresh) => {
+      if (fresh) setContactsPkg(fresh);
+    });
+    const unsubId = subscribeCompanyContacts(company.id || "company", (updated) => {
+      if (updated) setContactsPkg(updated);
+    });
+    let unsubSlug = () => {};
+    if (company.slug && company.slug !== company.id) {
+      unsubSlug = subscribeCompanyContacts(company.slug, (updated) => {
+        if (updated) setContactsPkg(updated);
+      });
+    }
+    return () => {
+      unsubId();
+      unsubSlug();
+    };
+  }, [company.id, company.slug, company]);
+
+  // Sync offerings & OKF documents & live company entity from Firestore on mount
+  const [liveCompanyRecord, setLiveCompanyRecord] = useState<CompanyEntity | null>(() => {
+    return (
+      getCompanyRecordSync(company.id) ||
+      (company.slug ? getCompanyRecordSync(company.slug) : undefined) ||
+      null
+    );
+  });
+
   useEffect(() => {
     if (!company?.id) return;
+    const syncLiveRecord = () => {
+      const cached =
+        getCompanyRecordSync(company.id) ||
+        (company.slug ? getCompanyRecordSync(company.slug) : undefined);
+      if (cached) setLiveCompanyRecord(cached);
+    };
+    syncLiveRecord();
+
+    getCompanyRecord(company.id).then((fresh) => {
+      if (fresh) setLiveCompanyRecord(fresh);
+    });
+
+    const unsubCompanies = subscribeCompaniesCache(syncLiveRecord);
+
     fetchCompanyOfferingsAsync(company.id).then((list) => {
       if (list && list.length > 0) {
         setAsyncOfferings(list);
@@ -106,15 +209,19 @@ export function CompanyBusinessTwinAIModal({
         });
       }
     });
+
+    return () => {
+      unsubCompanies();
+    };
   }, [company?.id, company?.slug]);
 
   // Identity extraction
-  const displayName = company.displayName || company.name || "Enterprise Node";
-  const legalName = company.legalName || company.name;
-  const isVerified = (company.verificationStatus || "VERIFIED").toLowerCase().includes("verified");
-  const headquartersCity = company.headquartersCity || company.city || "Rotterdam";
-  const country = company.country || company.registrationCountry || "Netherlands";
-  const foundedYear = company.foundedYear || "1875";
+  const displayName = liveCompanyRecord?.displayName || company.displayName || company.name || "Enterprise Node";
+  const legalName = liveCompanyRecord?.legalName || company.legalName || company.name;
+  const isVerified = String(liveCompanyRecord?.verificationStatus || company.verificationStatus || "VERIFIED").toLowerCase().includes("verified");
+  const headquartersCity = liveCompanyRecord?.headquartersCity || liveCompanyRecord?.city || company.headquartersCity || company.city || "Rotterdam";
+  const country = liveCompanyRecord?.country || company.country || company.registrationCountry || "Netherlands";
+  const foundedYear = resolveCompanyFoundedYear(company, liveCompanyRecord);
   const primarySector = company.primarySectorCategory || company.industry || "Marine Engineering & Shipbuilding";
 
   // Resolve digital ID
@@ -313,15 +420,19 @@ export function CompanyBusinessTwinAIModal({
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = "hidden";
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-      setTimeout(() => inputRef.current?.focus(), 150);
+      if (messages.length > 1 || isGenerating) {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+      if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+        setTimeout(() => inputRef.current?.focus(), 150);
+      }
     } else {
       document.body.style.overflow = "auto";
     }
     return () => {
       document.body.style.overflow = "auto";
     };
-  }, [isOpen, messages]);
+  }, [isOpen, messages, isGenerating]);
 
   // Mode change handler
   const handleModeSelect = (mode: TwinPerspectiveMode) => {
@@ -422,7 +533,8 @@ export function CompanyBusinessTwinAIModal({
         allResolvedOKFDocs,
         capabilities,
         digitalIdInfo.mwCompanyDigitalId,
-        formattedSectorCity
+        formattedSectorCity,
+        contactsPkg
       );
 
       const twinMsg: MessageItem = {
@@ -465,7 +577,7 @@ export function CompanyBusinessTwinAIModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="twin-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 md:p-7 lg:p-9"
+      className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-5 md:p-7 lg:p-9"
     >
       {/* Dark backdrop with blur */}
       <div
@@ -474,38 +586,49 @@ export function CompanyBusinessTwinAIModal({
       />
 
       {/* Main Modal Container */}
-      <div className="relative w-full max-w-6xl h-[92vh] max-h-[860px] bg-white rounded-card-lg border border-line shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 font-sans z-10">
+      <div className="relative w-full max-w-6xl h-[96dvh] sm:h-[92vh] max-h-[860px] bg-white rounded-xl sm:rounded-card-lg border border-line shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 font-sans z-10">
 
         {/* ========================================================================= */}
         {/* 01. TOP IDENTITY BAR                                                      */}
         {/* ========================================================================= */}
-        <div className="px-6 sm:px-8 py-5 border-b border-line bg-white flex items-center justify-between gap-4 shrink-0 font-sans">
+        <div className="px-3.5 sm:px-6 lg:px-8 py-3 sm:py-4 lg:py-5 border-b border-line bg-white flex items-center justify-between gap-2 sm:gap-4 shrink-0 font-sans">
 
           {/* Left: Eyebrow + Crest + Canonical Title */}
-          <div className="flex items-center gap-4 min-w-0">
-            {/* Monogram Box */}
-            <div className="flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-card-md border-2 border-graphite bg-slate-950 text-[18px] sm:text-[20px] font-extrabold font-sans text-white shadow-xs">
-              {company.initials || displayName.slice(0, 2).toUpperCase()}
+          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
+            {/* Logo / Monogram Box */}
+            <div className="flex h-10 w-10 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-card-md border border-line bg-white overflow-hidden shadow-xs">
+              {logoSrc && !logoError ? (
+                <img
+                  src={logoSrc}
+                  alt={displayName}
+                  className="h-full w-full object-contain p-1 sm:p-1.5"
+                  onError={() => setLogoError(true)}
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-slate-950 text-[15px] sm:text-[20px] font-extrabold font-sans text-white">
+                  {company.initials || displayName.slice(0, 2).toUpperCase()}
+                </div>
+              )}
             </div>
 
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-2 font-sans text-[11px] font-bold uppercase tracking-[0.14em] text-royal">
+            <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-1">
+              <div className="flex items-center gap-2 font-sans text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.14em] text-royal">
                 <span>COMPANY AI</span>
               </div>
 
-              <div className="flex items-center gap-3 min-w-0">
-                <h2 id="twin-modal-title" className="text-[20px] sm:text-[22px] font-bold text-graphite tracking-tight truncate">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-3 min-w-0">
+                <h2 id="twin-modal-title" className="text-base sm:text-[20px] lg:text-[22px] font-bold text-graphite tracking-tight break-words sm:truncate leading-tight">
                   {displayName}
                 </h2>
 
                 {/* Fix 1: Separate Verified Badge */}
                 {isVerified ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 font-semibold text-emerald-800 text-[11px] shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 sm:px-3 py-0.5 sm:py-1 font-semibold text-emerald-800 text-[10px] sm:text-[11px] shrink-0">
+                    <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600" />
                     <span>Verified</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-canvas border border-line px-3 py-1 font-semibold text-stone text-[11px] shrink-0">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-canvas border border-line px-2 sm:px-3 py-0.5 sm:py-1 font-semibold text-stone text-[10px] sm:text-[11px] shrink-0">
                     <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                     <span>Pending Verification</span>
                   </span>
@@ -515,12 +638,12 @@ export function CompanyBusinessTwinAIModal({
           </div>
 
           {/* Right Action Tools: Share | Export Transcript | Reset | Close */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               id="btn-twin-share"
               onClick={() => setIsShareModalOpen(true)}
-              className="p-2.5 rounded-card-sm text-stone hover:text-royal hover:bg-soft/40 transition-colors cursor-pointer border border-transparent hover:border-line"
+              className="p-1.5 sm:p-2.5 rounded-card-sm text-stone hover:text-royal hover:bg-soft/40 transition-colors cursor-pointer border border-transparent hover:border-line"
               title="Share"
             >
               <Share2 className="w-4 h-4" />
@@ -530,7 +653,7 @@ export function CompanyBusinessTwinAIModal({
               type="button"
               id="btn-twin-download"
               onClick={handleExportTranscript}
-              className="p-2.5 rounded-card-sm text-stone hover:text-royal hover:bg-soft/40 transition-colors cursor-pointer border border-transparent hover:border-line"
+              className="p-1.5 sm:p-2.5 rounded-card-sm text-stone hover:text-royal hover:bg-soft/40 transition-colors cursor-pointer border border-transparent hover:border-line"
               title="Export Transcript"
             >
               <Download className="w-4 h-4" />
@@ -540,19 +663,19 @@ export function CompanyBusinessTwinAIModal({
               type="button"
               id="btn-twin-reset"
               onClick={handleReset}
-              className="p-2.5 rounded-card-sm text-stone hover:text-royal hover:bg-soft/40 transition-colors cursor-pointer border border-transparent hover:border-line"
+              className="p-1.5 sm:p-2.5 rounded-card-sm text-stone hover:text-royal hover:bg-soft/40 transition-colors cursor-pointer border border-transparent hover:border-line"
               title="Reset Conversation"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
 
-            <div className="h-6 w-px bg-line mx-1" />
+            <div className="h-5 sm:h-6 w-px bg-line mx-0.5 sm:mx-1" />
 
             <button
               type="button"
               id="btn-twin-close"
               onClick={onClose}
-              className="w-10 h-10 rounded-card-sm bg-mist hover:bg-slate-200 text-graphite flex items-center justify-center transition-colors cursor-pointer border border-line"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-card-sm bg-mist hover:bg-slate-200 text-graphite flex items-center justify-center transition-colors cursor-pointer border border-line"
               title="Close"
             >
               <X className="w-4 h-4" />
@@ -563,8 +686,8 @@ export function CompanyBusinessTwinAIModal({
         {/* ========================================================================= */}
         {/* 02. STATUS RAIL (Active now / Sector City / Powered by UPhi™)              */}
         {/* ========================================================================= */}
-        <div className="px-6 sm:px-8 py-2.5 bg-canvas border-b border-line flex flex-wrap items-center justify-between gap-4 text-xs shrink-0 font-sans">
-          <div className="flex flex-wrap items-center gap-5 sm:gap-7">
+        <div className="px-3.5 sm:px-6 lg:px-8 py-2 sm:py-2.5 bg-canvas border-b border-line flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs shrink-0 font-sans">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-7">
             {/* Fix 2: Plain "Active now" Status */}
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] uppercase tracking-[0.1em] text-mute font-bold">Status:</span>
@@ -584,7 +707,7 @@ export function CompanyBusinessTwinAIModal({
           </div>
 
           {/* Fix 1: Powered by UPhi™ attribution line */}
-          <div className="flex items-center gap-1.5 text-stone text-[11px]">
+          <div className="flex items-center gap-2 text-stone text-[10.5px] sm:text-[11px]">
             <span className="font-medium text-slate-500">Powered by UPhi™</span>
           </div>
         </div>
@@ -594,15 +717,18 @@ export function CompanyBusinessTwinAIModal({
         {/* Left: Key Corporate Data & Focus Areas                                    */}
         {/* Right: Conversation Stream & Input                                        */}
         {/* ========================================================================= */}
-        <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
+        <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden min-h-0">
 
           {/* ----------------------------------------------------------------------- */}
           {/* LEFT PANE: KEY CORPORATE DATA & FOCUS AREAS                             */}
           {/* ----------------------------------------------------------------------- */}
-          <div className="hidden lg:flex lg:w-[35%] xl:w-[33%] flex-col border-r border-line bg-canvas/60 overflow-y-auto p-6 space-y-6 font-sans">
+          <div
+            id="twin-corporate-data-pane"
+            className="flex lg:w-[35%] xl:w-[33%] flex-col lg:border-r border-line bg-canvas/60 lg:overflow-y-auto p-4 pb-20 sm:p-6 sm:pb-20 lg:pb-6 space-y-4 sm:space-y-6 font-sans shrink-0 lg:shrink"
+          >
 
             {/* Identity Summary Box */}
-            <div className="rounded-card-lg border border-line bg-white p-5 space-y-4 shadow-xs">
+            <div className="rounded-card-lg border border-line bg-white p-4 sm:p-5 space-y-3.5 sm:space-y-4 shadow-xs">
               <div className="flex items-center justify-between pb-3 border-b border-line">
                 <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.12em] text-graphite flex items-center gap-2">
                   <Briefcase className="h-4 w-4 text-royal" />
@@ -614,13 +740,13 @@ export function CompanyBusinessTwinAIModal({
               </div>
 
               <dl className="space-y-3 font-sans text-[12px]">
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute font-medium">Headquarters</dt>
-                  <dd className="font-semibold text-graphite text-right">{headquartersCity}, {country}</dd>
+                <div className="flex justify-between gap-2 border-b border-line/60 pb-2">
+                  <dt className="text-mute font-medium shrink-0">Headquarters</dt>
+                  <dd className="font-semibold text-graphite text-right break-words">{headquartersCity}, {country}</dd>
                 </div>
                 {/* Exactly 1 appearance of Digital Registry ID in this modal */}
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute font-medium">Digital Registry ID</dt>
+                <div className="flex justify-between gap-2 border-b border-line/60 pb-2">
+                  <dt className="text-mute font-medium shrink-0">Digital Registry ID</dt>
                   <button
                     type="button"
                     onClick={copyDigitalId}
@@ -631,12 +757,21 @@ export function CompanyBusinessTwinAIModal({
                     {copiedId ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 text-slate-400" />}
                   </button>
                 </div>
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                  <dt className="text-mute font-medium">Primary Sector</dt>
-                  <dd className="font-semibold text-graphite text-right truncate max-w-[160px]">{primarySector}</dd>
+                <div className="flex justify-between gap-2 border-b border-line/60 pb-2">
+                  <dt className="text-mute font-medium shrink-0">Primary Sector</dt>
+                  <dd className="font-semibold text-graphite text-right break-words sm:truncate sm:max-w-[160px]">{primarySector}</dd>
                 </div>
-                <div className="flex justify-between">
-                  <dt className="text-mute font-medium">Active Offerings</dt>
+                {/* Real Direct Phone from Studio if configured */}
+                {(contactsPkg?.generalContacts?.phoneOperations || contactsPkg?.generalContacts?.phoneHq) && (
+                  <div className="flex justify-between gap-2 border-b border-line/60 pb-2">
+                    <dt className="text-mute font-medium shrink-0">Direct Phone</dt>
+                    <dd className="font-semibold text-graphite text-right font-mono text-[11px]">
+                      {contactsPkg.generalContacts.phoneOperations || contactsPkg.generalContacts.phoneHq}
+                    </dd>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <dt className="text-mute font-medium shrink-0">Active Offerings</dt>
                   <dd className="font-semibold text-royal text-right">{offerings.length || (products.length + services.length) || 6} Catalog Items</dd>
                 </div>
               </dl>
@@ -731,13 +866,6 @@ export function CompanyBusinessTwinAIModal({
                 <div className="flex items-center justify-between text-stone">
                   <span className="flex items-center gap-1.5">
                     <Check className="w-3 h-3 text-emerald-600" />
-                    <span>Classification Standards</span>
-                  </span>
-                  <span className="font-sans text-[9px] text-emerald-700 font-bold uppercase tracking-wider">DNV / LR</span>
-                </div>
-                <div className="flex items-center justify-between text-stone">
-                  <span className="flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-600" />
                     <span>Commercial & Sales Terms</span>
                   </span>
                   <span className="font-sans text-[9px] text-emerald-700 font-bold uppercase tracking-wider">ACTIVE</span>
@@ -766,16 +894,70 @@ export function CompanyBusinessTwinAIModal({
           {/* ----------------------------------------------------------------------- */}
           {/* RIGHT PANE: CONVERSATION STREAM & INPUT BAR                             */}
           {/* ----------------------------------------------------------------------- */}
-          <div className="flex-1 flex flex-col bg-white overflow-hidden font-sans">
+          <div
+            id="twin-advisor-pane"
+            className={`${
+              isMobileChatOpen
+                ? "absolute inset-0 z-40 flex flex-col bg-white overflow-hidden lg:static lg:inset-auto lg:z-auto"
+                : "hidden lg:flex"
+            } flex-1 flex-col bg-white lg:overflow-hidden font-sans shrink-0 lg:shrink`}
+          >
+            {/* Mobile Chat Overlay Header (Visible only on < lg:) */}
+            <div className="lg:hidden px-3.5 py-3 sm:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0 bg-white">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-card-xs bg-royal/10 border border-royal/20 flex items-center justify-center text-royal shrink-0 shadow-2xs">
+                  <MessageSquare className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-graphite tracking-tight uppercase truncate">
+                    {displayName} AI
+                  </h3>
+                  <p className="text-[10.5px] font-medium text-stone truncate">
+                    Direct Commercial & Technical Advisory
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="w-8 h-8 rounded-card-xs border border-line bg-canvas text-stone hover:text-royal hover:bg-soft transition flex items-center justify-center cursor-pointer shadow-2xs"
+                  title="Reset Conversation"
+                  aria-label="Reset AI conversation"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsShareModalOpen(true)}
+                  className="w-8 h-8 rounded-card-xs border border-line bg-canvas text-stone hover:text-royal hover:bg-soft transition flex items-center justify-center cursor-pointer shadow-2xs"
+                  title="Share"
+                  aria-label="Share company AI"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  id="btn-twin-mobile-chat-close"
+                  onClick={() => setIsMobileChatOpen(false)}
+                  className="w-8 h-8 rounded-card-xs border border-line bg-canvas text-stone hover:text-graphite hover:bg-soft transition flex items-center justify-center cursor-pointer shadow-2xs"
+                  title="Close AI Chat"
+                  aria-label="Close AI Chat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
 
             {/* Mobile Focus Area Selector (Visible on small screens) */}
-            <div className="lg:hidden px-4 py-2.5 bg-canvas border-b border-line flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
+            <div className="lg:hidden px-3.5 py-2 bg-canvas/95 border-b border-line flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
               {(["technical", "commercial", "negotiation", "operations"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => handleModeSelect(m)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider shrink-0 transition-colors font-sans ${selectedMode === m
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider shrink-0 transition-colors font-sans ${selectedMode === m
                       ? "bg-royal text-white"
                       : "bg-white border border-line text-stone"
                     }`}
@@ -786,14 +968,14 @@ export function CompanyBusinessTwinAIModal({
             </div>
 
             {/* Live Message Stream */}
-            <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-6 bg-canvas/30">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-7 space-y-4 sm:space-y-6 bg-canvas/30">
               {messages.map((msg) => (
                 <div
                   key={msg.id}
                   className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"} animate-in fade-in duration-150`}
                 >
                   {/* Sender Metadata Bar */}
-                  <div className="flex items-center gap-2 mb-2 px-1">
+                  <div className="flex items-center gap-2 mb-1.5 sm:mb-2 px-1">
                     {msg.sender === "twin" ? (
                       <span className="font-sans text-[11px] font-bold text-graphite flex items-center gap-1.5 tracking-wider">
                         <span className="h-2 w-2 rounded-full bg-royal" />
@@ -811,9 +993,9 @@ export function CompanyBusinessTwinAIModal({
 
                   {/* Message Bubble Card */}
                   <div
-                    className={`max-w-[92%] sm:max-w-[85%] rounded-card-lg p-5 sm:p-6 text-xs sm:text-sm leading-relaxed ${msg.sender === "user"
+                    className={`max-w-[95%] sm:max-w-[85%] rounded-card-lg p-3.5 sm:p-6 text-xs sm:text-sm leading-relaxed ${msg.sender === "user"
                         ? "bg-graphite text-white font-medium rounded-tr-xs shadow-xs"
-                        : "bg-white border border-line text-slate-800 rounded-tl-xs shadow-xs space-y-4"
+                        : "bg-white border border-line text-slate-800 rounded-tl-xs shadow-xs space-y-3.5 sm:space-y-4"
                       }`}
                   >
                     <div className={`whitespace-pre-wrap font-sans break-words leading-relaxed ${msg.sender === "user" ? "text-white" : "text-slate-800"
@@ -823,16 +1005,16 @@ export function CompanyBusinessTwinAIModal({
 
                     {/* Parameter Matrix Card if present */}
                     {msg.parameterCard && (
-                      <div className="rounded-card-md border border-line bg-canvas p-4 space-y-2.5 text-xs font-sans">
+                      <div className="rounded-card-md border border-line bg-canvas p-3 sm:p-4 space-y-2.5 text-xs font-sans">
                         <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-graphite flex items-center gap-1.5">
-                          <SlidersHorizontal className="w-3.5 h-3.5 text-royal" />
-                          <span>{msg.parameterCard.title}</span>
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-royal shrink-0" />
+                          <span className="break-words">{msg.parameterCard.title}</span>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2.5 border-t border-line/60">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 pt-2.5 border-t border-line/60">
                           {msg.parameterCard.items.map((item, idx) => (
-                            <div key={idx} className="flex justify-between sm:flex-col sm:justify-start gap-0.5">
-                              <span className="text-[10.5px] text-mute font-bold uppercase tracking-wider">{item.label}</span>
-                              <span className="text-[11.5px] font-bold text-graphite truncate">{item.value}</span>
+                            <div key={idx} className="flex flex-col justify-start gap-0.5 min-w-0">
+                              <span className="text-[10px] sm:text-[10.5px] text-mute font-bold uppercase tracking-wider">{item.label}</span>
+                              <span className="text-[11.5px] font-bold text-graphite break-words sm:truncate">{item.value}</span>
                             </div>
                           ))}
                         </div>
@@ -841,17 +1023,17 @@ export function CompanyBusinessTwinAIModal({
 
                     {/* Grounded Evidence / Sources for Twin messages */}
                     {msg.groundedSources && msg.groundedSources.length > 0 && (
-                      <div className="pt-3 border-t border-line/60 flex flex-wrap items-center gap-1.5">
+                      <div className="pt-2.5 sm:pt-3 border-t border-line/60 flex flex-wrap items-center gap-1.5">
                         <span className="text-[10.5px] font-bold uppercase tracking-[0.1em] text-stone">
                           Sources:
                         </span>
                         {msg.groundedSources.map((source, idx) => (
                           <span
                             key={idx}
-                            className="inline-flex items-center gap-1 rounded-card-xs bg-canvas border border-line px-2 py-0.5 text-[10.5px] font-semibold text-stone font-sans"
+                            className="inline-flex items-center gap-1 rounded-card-xs bg-canvas border border-line px-2 py-0.5 text-[10px] sm:text-[10.5px] font-semibold text-stone font-sans"
                           >
-                            <ShieldCheck className="w-2.5 h-2.5 text-royal" />
-                            {source}
+                            <ShieldCheck className="w-2.5 h-2.5 text-royal shrink-0" />
+                            <span>{source}</span>
                           </span>
                         ))}
                       </div>
@@ -867,7 +1049,7 @@ export function CompanyBusinessTwinAIModal({
                               onClose();
                               onOpenConnectModal();
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-card-sm bg-royal hover:bg-royal-dark text-white px-4 py-2 text-xs font-bold transition shadow-xs cursor-pointer font-sans uppercase tracking-wider"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-card-sm bg-royal hover:bg-royal-dark text-white px-4 py-2 text-xs font-bold transition shadow-xs cursor-pointer font-sans uppercase tracking-wider"
                           >
                             <PhoneCall className="w-3.5 h-3.5" />
                             <span>Direct Connect / Open RFQ</span>
@@ -881,7 +1063,7 @@ export function CompanyBusinessTwinAIModal({
                               onClose();
                               onSelectModule("offerings");
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-card-sm bg-graphite hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold transition shadow-xs cursor-pointer font-sans uppercase tracking-wider"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-card-sm bg-graphite hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold transition shadow-xs cursor-pointer font-sans uppercase tracking-wider"
                           >
                             <Layers className="w-3.5 h-3.5" />
                             <span>View All Offerings</span>
@@ -892,7 +1074,7 @@ export function CompanyBusinessTwinAIModal({
                           <button
                             type="button"
                             onClick={handleExportTranscript}
-                            className="inline-flex items-center gap-1.5 rounded-card-sm bg-mist hover:bg-slate-200 text-graphite px-4 py-2 text-xs font-bold transition shadow-xs cursor-pointer font-sans uppercase tracking-wider border border-line"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-card-sm bg-mist hover:bg-slate-200 text-graphite px-4 py-2 text-xs font-bold transition shadow-xs cursor-pointer font-sans uppercase tracking-wider border border-line"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Download Specification Brief</span>
@@ -914,7 +1096,7 @@ export function CompanyBusinessTwinAIModal({
                     </span>
                     <span className="font-sans text-[10px] font-semibold text-royal uppercase tracking-wider">Thinking...</span>
                   </div>
-                  <div className="rounded-card-lg rounded-tl-xs p-4 bg-white border border-line shadow-xs flex items-center gap-3 text-xs text-stone font-sans">
+                  <div className="rounded-card-lg rounded-tl-xs p-3.5 sm:p-4 bg-white border border-line shadow-xs flex items-center gap-3 text-xs text-stone font-sans">
                     <div className="flex gap-1">
                       <span className="w-2 h-2 rounded-full bg-royal animate-bounce" />
                       <span className="w-2 h-2 rounded-full bg-royal animate-bounce [animation-delay:0.2s]" />
@@ -929,7 +1111,7 @@ export function CompanyBusinessTwinAIModal({
             </div>
 
             {/* Quick Query Suggestion Chips */}
-            <div className="px-5 sm:px-7 py-3 bg-canvas/80 border-t border-line flex items-center gap-2.5 overflow-x-auto no-scrollbar shrink-0">
+            <div className="px-3.5 sm:px-7 py-2.5 sm:py-3 bg-canvas/80 border-t border-line flex items-center gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar shrink-0">
               <span className="text-[10px] uppercase tracking-[0.1em] text-mute font-bold shrink-0">
                 PROMPTS:
               </span>
@@ -939,7 +1121,7 @@ export function CompanyBusinessTwinAIModal({
                   type="button"
                   onClick={() => handleSendMessage(p.query)}
                   disabled={isGenerating}
-                  className="px-3.5 py-1.5 rounded-full border border-line bg-white hover:bg-soft/40 hover:text-royal hover:border-royal text-[10.5px] font-bold text-graphite transition-all uppercase tracking-wider shrink-0 cursor-pointer disabled:opacity-50 shadow-2xs whitespace-nowrap font-sans"
+                  className="px-3 sm:px-3.5 py-1.5 rounded-full border border-line bg-white hover:bg-soft/40 hover:text-royal hover:border-royal text-[10px] sm:text-[10.5px] font-bold text-graphite transition-all uppercase tracking-wider shrink-0 cursor-pointer disabled:opacity-50 shadow-2xs whitespace-nowrap font-sans"
                 >
                   {p.label}
                 </button>
@@ -947,13 +1129,13 @@ export function CompanyBusinessTwinAIModal({
             </div>
 
             {/* Input Bar */}
-            <div className="p-4 sm:p-6 bg-white border-t border-line shrink-0">
+            <div className="p-2.5 sm:p-6 bg-white border-t border-line shrink-0">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleSendMessage();
                 }}
-                className="flex items-center gap-2 sm:gap-3 rounded-card-md border border-line bg-white p-2 shadow-xs focus-within:border-royal focus-within:ring-2 focus-within:ring-royal/15 transition-all"
+                className="flex items-center gap-1.5 sm:gap-3 rounded-card-md border border-line bg-white p-1.5 sm:p-2 shadow-xs focus-within:border-royal focus-within:ring-2 focus-within:ring-royal/15 transition-all"
               >
                 <input
                   ref={inputRef}
@@ -962,7 +1144,7 @@ export function CompanyBusinessTwinAIModal({
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
                   placeholder={`Ask a question about ${displayName}'s specifications, pricing, or services...`}
-                  className="flex-1 bg-transparent px-3.5 py-2 text-xs sm:text-sm text-graphite placeholder:text-slate-400 focus:outline-none font-sans font-medium"
+                  className="flex-1 min-w-0 bg-transparent px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm text-graphite placeholder:text-slate-400 focus:outline-none font-sans font-medium"
                   disabled={isGenerating}
                 />
 
@@ -971,7 +1153,7 @@ export function CompanyBusinessTwinAIModal({
                   type="button"
                   id="btn-twin-mic"
                   onClick={toggleRecording}
-                  className={`p-2.5 rounded-card-sm transition-colors cursor-pointer ${isRecording
+                  className={`p-2 sm:p-2.5 rounded-card-sm transition-colors cursor-pointer shrink-0 ${isRecording
                       ? "bg-red-500 text-white animate-pulse"
                       : "text-slate-400 hover:text-graphite hover:bg-mist"
                     }`}
@@ -985,7 +1167,7 @@ export function CompanyBusinessTwinAIModal({
                   type="submit"
                   id="btn-twin-send"
                   disabled={!inputQuery.trim() || isGenerating}
-                  className="px-4 py-2.5 rounded-card-sm bg-royal hover:bg-royal-dark text-white disabled:opacity-40 disabled:hover:bg-royal transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer text-xs font-bold font-sans uppercase tracking-wider"
+                  className="px-3 sm:px-4 py-2 sm:py-2.5 rounded-card-sm bg-royal hover:bg-royal-dark text-white disabled:opacity-40 disabled:hover:bg-royal transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer text-xs font-bold font-sans uppercase tracking-wider shrink-0"
                   title="Send message"
                 >
                   <span>Send</span>
@@ -997,6 +1179,26 @@ export function CompanyBusinessTwinAIModal({
           </div>
 
         </div>
+
+        {/* MOBILE FLOATING BOTTOM-LEFT AI ADVISOR CHAT ICON (ONLY ON MOBILE < lg:) */}
+        {!isMobileChatOpen && (
+          <button
+            type="button"
+            id="btn-mobile-floating-company-ai"
+            onClick={() => setIsMobileChatOpen(true)}
+            className="lg:hidden absolute bottom-3.5 left-3.5 z-30 w-12 h-12 rounded-full bg-royal hover:bg-royal-dark text-white shadow-xl border-2 border-white flex items-center justify-center transition-all active:scale-95 cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+            title={`Ask ${displayName} AI`}
+            aria-label="Open Company AI Chat"
+          >
+            <MessageSquare className="w-5 h-5 text-white" />
+            <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-white" />
+            {messages.length > 0 && (
+              <span className="absolute -bottom-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 text-white text-[9px] font-extrabold flex items-center justify-center border border-white">
+                {messages.length}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Share Modal */}
@@ -1101,7 +1303,8 @@ function generateComprehensiveTwinResponse(
   okfDocs: OKFDocument[],
   capabilities: string[],
   digitalId: string,
-  sectorCity: string
+  sectorCity: string,
+  contactsPkg?: CompanyContactsPackage
 ): {
   text: string;
   sources: string[];
@@ -1185,24 +1388,64 @@ function generateComprehensiveTwinResponse(
     };
   }
 
-  // 2. Sales / Contact / RFQ / Price Query
-  if (q.includes("sales") || q.includes("contact") || q.includes("rfq") || q.includes("email") || q.includes("quote") || q.includes("pricing") || q.includes("cost") || q.includes("rate") || q.includes("desk") || q.includes("fiyat") || q.includes("iletişim") || q.includes("teklif") || q.includes("sipariş")) {
-    const email = company.officialEmail || `commercial@${company.slug || "marine"}.com`;
-    const phone = company.officialPhone || "+31 (0) 10 400 9000";
+  // 2. Sales / Contact / RFQ / Price / Phone / Address Query (Grounded with real Studio contacts)
+  if (
+    q.includes("sales") ||
+    q.includes("contact") ||
+    q.includes("rfq") ||
+    q.includes("email") ||
+    q.includes("quote") ||
+    q.includes("pricing") ||
+    q.includes("cost") ||
+    q.includes("rate") ||
+    q.includes("desk") ||
+    q.includes("fiyat") ||
+    q.includes("iletişim") ||
+    q.includes("teklif") ||
+    q.includes("sipariş") ||
+    q.includes("phone") ||
+    q.includes("telefon") ||
+    q.includes("tel") ||
+    q.includes("number") ||
+    q.includes("numara") ||
+    q.includes("adres") ||
+    q.includes("address") ||
+    q.includes("nerede") ||
+    q.includes("where")
+  ) {
+    const email = contactsPkg?.generalContacts?.officialEmail || company.officialEmail || `commercial@${company.slug || "marine"}.com`;
+    const phoneHq = contactsPkg?.generalContacts?.phoneHq || company.officialPhone || "";
+    const phoneOps = contactsPkg?.generalContacts?.phoneOperations || "";
+    const phoneStrat = contactsPkg?.generalContacts?.phoneStrategic || "";
+    const primaryPhone = phoneOps || phoneHq || phoneStrat || company.officialPhone || "";
+    const officeAddress = contactsPkg?.generalContacts?.address || company.headquartersAddress || (company as any).address || `${city}, ${country}`;
+    const website = contactsPkg?.generalContacts?.officialWebsite || company.website || "";
+
+    const phoneLines: string[] = [];
+    if (phoneHq) phoneLines.push(`• **Head Office Phone**: \`${phoneHq}\``);
+    if (phoneOps && phoneOps !== phoneHq) phoneLines.push(`• **Operations & Technical Desk**: \`${phoneOps}\``);
+    if (phoneStrat && phoneStrat !== phoneHq) phoneLines.push(`• **Strategic & Commercial Relations**: \`${phoneStrat}\``);
+    if (phoneLines.length === 0 && primaryPhone) {
+      phoneLines.push(`• **Direct Operations Line**: \`${primaryPhone}\``);
+    }
+
+    const teamList = contactsPkg?.teamMembers && contactsPkg.teamMembers.length > 0
+      ? `\n\n**Verified Key Personnel & Representatives**:\n` + contactsPkg.teamMembers.map(m => `• **${m.name}** (${m.role || "Representative"}${m.department ? ` - ${m.department}` : ""})${m.phone ? ` — Tel: \`${m.phone}\`` : ""}${m.email ? ` — Email: \`${m.email}\`` : ""}`).join("\n")
+      : "";
 
     return {
-      text: `You can initiate formal commercial engagements with **${displayName}** through the following verified channels:\n\n• **Direct RFQ Portal**: Transmit technical specifications with institutional NDA protection.\n• **Official Commercial Desk**: \`${email}\`\n• **Direct Operations Line**: \`${phone}\`\n• **Digital Registry ID**: \`${digitalId}\`\n\nOur commercial department processes technical RFQs within **24–48 hours** with an assigned technical director.`,
-      sources: ["Official Corporate Directory", "MarineWorld Connect Registry"],
+      text: `You can reach and initiate formal commercial engagements with **${displayName}** through the following verified channels:\n\n• **Direct RFQ & Commercial Portal**: Transmit technical specifications with institutional NDA protection.\n• **Official Commercial Desk**: \`${email}\`\n${phoneLines.join("\n")}\n• **Registered Office Address**: ${officeAddress}\n• **Digital Registry ID**: \`${digitalId}\`${teamList}\n\nOur commercial department processes technical RFQs within **24–48 hours** with an assigned technical director.`,
+      sources: ["Studio Verified Contacts", "MarineWorld Connect Registry", "Official Corporate Directory"],
       parameterCard: {
-        title: "Commercial Engagement Protocol",
+        title: "Commercial & Contact Engagement Protocol",
         items: [
-          { label: "RFQ Turnaround", value: "24–48 Business Hours" },
-          { label: "NDA Protection", value: "MarineWorld Standard" },
+          { label: "Phone", value: primaryPhone || "Direct Support" },
           { label: "Commercial Desk", value: email },
           { label: "Digital Registry ID", value: digitalId },
+          { label: "Turnaround", value: "24–48 Business Hours" },
         ],
       },
-      action: { label: "Open RFQ / Direct Connect", actionType: "CONNECT" },
+      action: { label: "Open Contacts / Direct Connect", actionType: "CONNECT" },
     };
   }
 
@@ -1274,7 +1517,8 @@ async function generateComprehensiveTwinResponseAsync(
   okfDocs: OKFDocument[],
   capabilities: string[],
   digitalId: string,
-  sectorCity: string
+  sectorCity: string,
+  contactsPkg?: CompanyContactsPackage
 ): Promise<{
   text: string;
   sources: string[];
@@ -1291,7 +1535,8 @@ async function generateComprehensiveTwinResponseAsync(
     okfDocs,
     capabilities,
     digitalId,
-    sectorCity
+    sectorCity,
+    contactsPkg
   );
 
   try {
@@ -1299,11 +1544,24 @@ async function generateComprehensiveTwinResponseAsync(
     const legalName = company.legalName || displayName;
     const city = company.headquartersCity || company.city || "Rotterdam";
     const country = company.country || company.registrationCountry || "Netherlands";
-    const address = company.headquartersAddress || (company as any).address || "Havenlaan 100";
-    const email = company.officialEmail || `commercial@${company.slug || "marine"}.com`;
-    const phone = company.officialPhone || "+31 (0) 10 400 9000";
-    const website = company.website || "https://marineworld.city";
-    const foundedYear = company.foundedYear || "1875";
+
+    // Real contacts from Studio package (matching CompanyConnectPortalModal exactly)
+    const officeAddress = contactsPkg?.generalContacts?.address || company.headquartersAddress || (company as any).address || "";
+    const email = contactsPkg?.generalContacts?.officialEmail || company.officialEmail || `commercial@${company.slug || "marine"}.com`;
+    const supportEmail = contactsPkg?.generalContacts?.supportEmail || "";
+    const phoneHq = contactsPkg?.generalContacts?.phoneHq || company.officialPhone || "";
+    const phoneOperations = contactsPkg?.generalContacts?.phoneOperations || "";
+    const phoneStrategic = contactsPkg?.generalContacts?.phoneStrategic || "";
+    const primaryPhone = phoneOperations || phoneHq || phoneStrategic || company.officialPhone || "";
+    const website = contactsPkg?.generalContacts?.officialWebsite || company.website || "https://marineworld.city";
+    const bookingUrl = contactsPkg?.generalContacts?.bookingUrl || "";
+    const procurementUrl = contactsPkg?.generalContacts?.procurementUrl || "";
+    const shopUrl = contactsPkg?.generalContacts?.shopUrl || "";
+
+    const liveRecord =
+      getCompanyRecordSync(company.id) ||
+      (company.slug ? getCompanyRecordSync(company.slug) : undefined);
+    const foundedYear = resolveCompanyFoundedYear(company, liveRecord);
     const description = company.description || company.corporateDescription || company.shortDescription || "Specialized maritime enterprise.";
     const vesselTypes = (company.sectorAttributes?.vesselTypes || []).join(", ") || "Commercial Vessels, Offshore Support Ships, Special Craft";
     const companyCerts = Array.isArray(company.certifications)
@@ -1369,9 +1627,9 @@ ${docExtracts.length > 0 ? docExtracts.join("\n") : "    - Authoritative enginee
       return `• Corporate Document: "${title}" (${type})${summary ? `\n  Summary/Excerpt: ${summary.slice(0, 1200)}` : ""}`;
     }).join("\n\n");
 
-    // 4. Full Master Prompt
+    // 4. Full Master Prompt with Real Studio Contacts Grounding
     const prompt = `You are the official Company AI representative for "${displayName}" on the MarineWorld global maritime network.
-You have complete, 100% full visibility into ALL company information, all registered products, all services, all technical specifications, all commercial prices, lead times, warranties, all attached documents/blueprints, and all verified engineering records.
+You have complete, 100% full visibility into ALL company information, verified real contact channels (phone numbers, email addresses, office locations from Studio), all registered products, all services, all technical specifications, all commercial prices, lead times, warranties, all attached documents/blueprints, and all verified engineering records.
 
 ================================================================================
 1. VERIFIED COMPANY PROFILE & SOVEREIGN DIGITAL TWIN:
@@ -1379,14 +1637,14 @@ You have complete, 100% full visibility into ALL company information, all regist
 - Company Name: ${displayName}
 - Legal Name: ${legalName}
 - Digital Registry ID: ${digitalId}
-- Headquarters: ${city}, ${country} (Address: ${address})
-- Sector City: ${sectorCity}
+- Headquarters / Location: ${city}, ${country}
+${officeAddress ? `- Registered Office / Facility Address: ${officeAddress}\n` : ""}- Sector City: ${sectorCity}
 - Operating Status: ${company.operatingStatus || "ACTIVE"}
 - Verification Status: ${company.verificationStatus || "VERIFIED"}
 - Official Commercial Email: ${email}
-- Official Operations Phone: ${phone}
-- Official Website: ${website}
-- Year Founded: ${foundedYear}
+${supportEmail ? `- Support / Technical Email: ${supportEmail}\n` : ""}- Primary Contact & Operations Phone: ${primaryPhone || "Available via verified RFQ / Connect portal"}
+${phoneHq ? `- Head Office Phone: ${phoneHq}\n` : ""}${phoneOperations && phoneOperations !== phoneHq ? `- Operations & Technical Desk Phone: ${phoneOperations}\n` : ""}${phoneStrategic && phoneStrategic !== phoneHq ? `- Strategic & Commercial Relations Phone: ${phoneStrategic}\n` : ""}- Official Website: ${website}
+${bookingUrl ? `- Direct Booking Desk: ${bookingUrl}\n` : ""}${procurementUrl ? `- Direct Procurement Desk: ${procurementUrl}\n` : ""}${shopUrl ? `- Direct E-Shop: ${shopUrl}\n` : ""}- Year Founded: ${foundedYear}
 - Primary Sector: ${company.primarySectorCategory || company.industry || "Marine Engineering & Shipbuilding"}
 - Corporate Narrative & History: ${description}
 - Core Capabilities: ${capabilities.join(", ") || "Custom Shipbuilding, Naval Architecture, Hybrid Propulsion, Drydock Refit"}
@@ -1394,17 +1652,37 @@ You have complete, 100% full visibility into ALL company information, all regist
 - Corporate Accreditations: ${companyCerts}
 
 ================================================================================
-2. AUTHORITATIVE KNOWLEDGE CATALOG GROUNDED DATA:
+2. AUTHORITATIVE CONTACT DIRECTORY & TEAM PERSONNEL (STUDIO REAL DATA):
+================================================================================
+${contactsPkg?.teamMembers && contactsPkg.teamMembers.length > 0
+  ? contactsPkg.teamMembers.map((m) =>
+      `• Personnel: ${m.name} | Role: ${m.role || "Representative"}${m.department ? ` (${m.department})` : ""}${m.phone ? ` | Direct Phone: ${m.phone}` : ""}${m.email ? ` | Direct Email: ${m.email}` : ""}${m.whatsapp ? ` | WhatsApp: ${m.whatsapp}` : ""}`
+    ).join("\n")
+  : "• General contact channels listed above."
+}
+
+${contactsPkg?.socialChannels && contactsPkg.socialChannels.length > 0
+  ? `Official Social & Messaging Channels:\n` + contactsPkg.socialChannels.map((s) => `• ${s.name}: ${s.handle || s.url}`).join("\n")
+  : ""
+}
+
+${contactsPkg?.eTradeNodes && contactsPkg.eTradeNodes.length > 0
+  ? `E-Trade & Commercial Portals:\n` + contactsPkg.eTradeNodes.map((n) => `• ${n.title} (${n.badge}): ${n.url} — ${n.description}`).join("\n")
+  : ""
+}
+
+================================================================================
+3. AUTHORITATIVE KNOWLEDGE CATALOG GROUNDED DATA:
 ================================================================================
 ${okfPromptSnippet}
 
 ================================================================================
-3. REGISTERED OFFERINGS (PRODUCTS & SERVICES - FULL TECHNICAL & COMMERCIAL DATA):
+4. REGISTERED OFFERINGS (PRODUCTS & SERVICES - FULL TECHNICAL & COMMERCIAL DATA):
 ================================================================================
 ${offeringDetailedSections || "No individual offerings registered yet."}
 
 ================================================================================
-4. ATTACHED CORPORATE KNOWLEDGE DOCUMENTS & PDF SOURCES:
+5. ATTACHED CORPORATE KNOWLEDGE DOCUMENTS & PDF SOURCES:
 ================================================================================
 ${corporateDocSections || "Standard verified registry files."}
 
@@ -1422,10 +1700,13 @@ INSTRUCTIONS & STRICT DIRECTIVES:
 5. STRICT TERMINOLOGY RULE: UNDER NO CIRCUMSTANCES should you ever write or mention the acronym or word "OKF" or "Open Knowledge Format" anywhere in your response. Refer to sources as "verified technical specifications", "engineering datasheet", "doğrulanmış teknik veriler", "teknik veri föyü", or "teknik şartname".
 6. Multi-language support: If the user writes in Turkish, respond in fluent, professional, natural Turkish. If in English, respond in professional English.
 7. Format your response cleanly with bold headings, clean bullet points (•), and structured paragraphs. Never use raw messy markdown or excessive asterisks.
-8. If the user asks for commercial quotes, proposals, or contact, provide the official email, operations phone, and recommend opening an RFQ.
+8. If the user asks for phone numbers, contact numbers, email, address, location, or direct reach:
+   - Provide the EXACT verified phone numbers (${primaryPhone ? `Operations/Primary: ${primaryPhone}` : ""}${phoneHq && phoneHq !== primaryPhone ? `, Head Office: ${phoneHq}` : ""}), verified emails (${email}), and real office address (${officeAddress || `${city}, ${country}`}) from the verified records in Section 1 and Section 2.
+   - If team members/personnel are asked or relevant, state their real names, roles, direct phone numbers, and emails as listed above.
+   - STRICT RULE: NEVER invent, hallucinate, or output any dummy or placeholder phone numbers (such as +31... or +1 555...) or fake addresses (like Havenlaan 100). Use ONLY the exact numbers and addresses provided in Section 1 and Section 2.
 9. Keep your response thorough yet focused (2 to 4 well-structured paragraphs).`;
 
-    const systemInstruction = `You are the verified Senior Technical & Commercial Company AI representative for "${displayName}". You have complete, direct, full visibility into all company records, offerings, specifications, prices, and attached PDF datasheets. Answer authoritatively using ONLY verified facts. Zero hallucination. DO NOT mention the acronym "OKF" anywhere in your answer.`;
+    const systemInstruction = `You are the verified Senior Technical & Commercial Company AI representative for "${displayName}". You have complete, direct, full visibility into all company records, real verified contact channels (phone numbers, emails, addresses from studio), offerings, specifications, prices, and attached PDF datasheets. Answer authoritatively using ONLY verified facts. Zero hallucination. Always provide the real studio-verified phone numbers and contact details when asked. DO NOT mention the acronym "OKF" anywhere in your answer.`;
 
     // Gather candidate PDF URLs (limit to 3 most relevant)
     const candidateUrls: string[] = [];
@@ -1497,17 +1778,33 @@ INSTRUCTIONS & STRICT DIRECTIVES:
           items: specCardItems.slice(0, 4),
         };
         action = { label: `View ${matchedOff.name}`, actionType: "OFFERINGS" };
-      } else if (lowerQ.includes("rfq") || lowerQ.includes("price") || lowerQ.includes("cost") || lowerQ.includes("contact") || lowerQ.includes("teklif") || lowerQ.includes("fiyat")) {
+      } else if (
+        lowerQ.includes("phone") ||
+        lowerQ.includes("telefon") ||
+        lowerQ.includes("tel") ||
+        lowerQ.includes("number") ||
+        lowerQ.includes("numara") ||
+        lowerQ.includes("contact") ||
+        lowerQ.includes("iletişim") ||
+        lowerQ.includes("rfq") ||
+        lowerQ.includes("price") ||
+        lowerQ.includes("cost") ||
+        lowerQ.includes("teklif") ||
+        lowerQ.includes("fiyat") ||
+        lowerQ.includes("adres") ||
+        lowerQ.includes("address")
+      ) {
         parameterCard = {
-          title: "Commercial Engagement Protocol",
+          title: "Verified Commercial & Contact Channels",
           items: [
-            { label: "RFQ Turnaround", value: "24–48 Business Hours" },
-            { label: "NDA Protection", value: "MarineWorld Standard" },
-            { label: "Commercial Desk", value: email },
+            ...(primaryPhone ? [{ label: "Official Phone", value: primaryPhone }] : []),
+            ...(phoneHq && phoneHq !== primaryPhone ? [{ label: "Head Office Phone", value: phoneHq }] : []),
+            { label: "Commercial Email", value: email },
+            ...(officeAddress ? [{ label: "Official Address", value: officeAddress }] : []),
             { label: "Digital Registry ID", value: digitalId },
-          ],
+          ].slice(0, 4),
         };
-        action = { label: "Open RFQ / Direct Connect", actionType: "CONNECT" };
+        action = { label: "Open Connect & Direct Channels", actionType: "CONNECT" };
       } else if (lowerQ.includes("spec") || lowerQ.includes("technical") || lowerQ.includes("dock") || lowerQ.includes("shipyard") || lowerQ.includes("teknik")) {
         parameterCard = {
           title: "Technical Profile & Capabilities",
@@ -1525,6 +1822,9 @@ INSTRUCTIONS & STRICT DIRECTIVES:
       if (offerings.length > 0) sources.push("Verified Offering Specifications");
       if (okfDocs.length > 0) sources.push("Verified Technical Datasheets");
       if (knowledgeDocs.length > 0) sources.push("Attached Corporate Documents");
+      if (contactsPkg?.generalContacts?.phoneOperations || contactsPkg?.generalContacts?.phoneHq) {
+        sources.push("Studio Verified Contacts");
+      }
 
       return {
         text: cleanedText,

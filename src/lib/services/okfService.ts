@@ -28,6 +28,207 @@ import {
   where,
 } from "firebase/firestore";
 
+/**
+ * Universal language detector for OKF documents:
+ * Accurately determines if document content, specs, and lineage are in Turkish or English.
+ */
+export function detectDocumentLanguage(input: string | any): "tr" | "en" {
+  if (!input) return "en";
+  let sample = "";
+  if (typeof input === "string") {
+    sample = input.toLowerCase();
+  } else if (typeof input === "object") {
+    const parts: string[] = [
+      input.name || "",
+      input.title || "",
+      input.shortDescription || "",
+      input.detailedDescription || "",
+      input.rawContent || "",
+      input.summary || "",
+      input.extractedText || "",
+      ...(Array.isArray(input.groundingSources) ? input.groundingSources.map((g: any) => g.extractedText || g.content || g.summary || "") : []),
+      ...(Array.isArray(input.sourceDocuments) ? input.sourceDocuments.map((s: any) => s.extractedText || s.content || s.summary || "") : []),
+      ...(Array.isArray(input.specifications) ? input.specifications.map((s: any) => `${s.key || s.label || ""} ${s.value || ""}`) : []),
+    ];
+    sample = parts.filter(Boolean).join(" ").toLowerCase();
+  }
+
+  if (!sample.trim()) return "en";
+
+  const englishTokens = [
+    "length", "beam", "draft", "displacement", "cruising", "speed", "engine", "engines",
+    "hull", "superstructure", "waterline", "designer", "propulsion", "specification",
+    "specifications", "capacity", "maximum", "technical", "dimensions", "standard",
+    "equipment", "features", "warranty", "commercial", "offshore", "coastal", "vessel",
+    "delivery", "overview", "material", "tank", "power", "fuel", "water", "weight",
+    "deck", "cabin", "cabins", "electric", "battery", "generator", "compliance", "range",
+    "system", "systems", "yacht", "boat", "marine", "safety", "performance", "overall",
+    "manufacturer", "built", "model", "series", "optional", "output", "voltage"
+  ];
+
+  const turkishTokens = [
+    "tam boy", "su çekimi", "deplasman", "seyir hızı",
+    "makine", "motorlar", "üst bina", "su hattı", "sevk sistemi",
+    "şartname", "özellikler", "teknik özellikler", "standart donanım",
+    "açık deniz", "teslimat", "temiz su", "güverte", "kamaralar",
+    "uygunluk", "menzil", "imalat", "üretici", "üretim", "tersane"
+  ];
+
+  let enScore = 0;
+  for (const token of englishTokens) {
+    if (token.includes(" ")) {
+      if (sample.includes(token)) enScore += 3;
+    } else {
+      const re = new RegExp(`\\b${token}\\b`, "g");
+      const m = sample.match(re);
+      if (m) enScore += m.length;
+    }
+  }
+
+  let trScore = 0;
+  for (const token of turkishTokens) {
+    if (token.includes(" ")) {
+      if (sample.includes(token)) trScore += 3;
+    } else {
+      const re = new RegExp(`\\b${token}\\b`, "g");
+      const m = sample.match(re);
+      if (m) trScore += m.length;
+    }
+  }
+
+  const turkishCharCount = (sample.match(/[çğıöşü]/g) || []).length;
+
+  if (trScore > enScore && trScore >= 2) {
+    return "tr";
+  }
+
+  if (turkishCharCount >= 10 && trScore >= 1 && enScore < 2) {
+    return "tr";
+  }
+
+  return "en";
+}
+
+// Bilingual normalization dictionaries ensuring 100% adherence to source document language
+const TR_TO_EN_MAP: Record<string, string> = {
+  // Applications
+  "kişisel gezi ve dinlence seyirleri": "Coastal & Offshore Leisure Cruising",
+  "açık deniz ve kıyı seyirleri": "Extended Offshore Passages",
+  "lüks mavi tur ve misafir konaklama": "Private Luxury Liveaboard & Hospitality",
+  "aile ve hafta sonu deniz seyirleri": "Family & Weekend Coastal Cruising",
+  "özel charter ve yat kiralama hizmetleri": "Private Charter & VIP Marine Events",
+  "marinada yaşam & vip deniz ulaşımı": "VIP Marine Transfer & Marina Living",
+  "tersane yeni inşa ve gemi bakım-onarım projeleri": "Shipyard Newbuilding & Refit Engineering Projects",
+  "filo teknik yönetimi ve periyodik denetimler": "Fleet Technical Management & Periodic Audits",
+  "klas kuruluşu ve bayrak devleti sörveyleri": "Classification Society & Flag State Surveys",
+  "acil deniz mühendisliği ve saha desteği": "Emergency Marine Engineering & Field Support",
+  "ticari gemi ve açık deniz platformları": "Commercial Marine & Offshore Vessels",
+  "tersane yeni inşa ve donatım tesisleri": "Shipyard Newbuilding & Modernization Facilities",
+  "gemi makine dairesi ve güverte entegrasyonu": "Engine Room & Deck Machinery Integration",
+  "liman ve deniz işletmeciliği operasyonları": "Port & Maritime Operations Infrastructure",
+
+  // Certifications
+  "ce sertifikasyonu (tasarım kategorisi b - açık deniz)": "CE Category B (Offshore) Certification",
+  "ce sertifikasyonu (tasarım kategorisi a - okyanus)": "CE Category A (Ocean) Certification",
+  "yerli imalat tescil belgesi & sanayi sicil kaydı": "Builder's Certificate & Hull Registration",
+  "klas uygunluk standardı (isteğe bağlı rina / türk loydu)": "Class Compliance (RINA / DNV / Lloyd's Register on request)",
+  "iso 9001:2015 kalite yönetim sistemi": "ISO 9001:2015 Quality Management System",
+  "ce tip uygunluk deklarasyonu": "CE Declaration of Conformity",
+  "marine klas ve tip onay sertifikaları": "Marine Classification Type Approval",
+
+  // Standards
+  "iso 12217 (küçük tekneler - stabilite ve yüzebilirlik)": "ISO 12217 (Small Craft - Stability & Buoyancy Assessment)",
+  "iso 8666 (küçük tekneler - temel veriler)": "ISO 8666 (Small Craft - Principal Data)",
+  "iso 10088 (küçük tekneler - sabit yakıt sistemleri)": "ISO 10088 (Small Craft - Permanently Installed Fuel Systems)",
+  "iso 13297 (küçük tekneler - ac/dc elektrik tesisatı)": "ISO 13297 (Small Craft - AC & DC Electrical Systems)",
+  "colreg 72 (denizde çatışmayı önleme tüzüğü)": "COLREG 72 (International Regulations for Preventing Collisions at Sea)",
+  "imo marpol çevre koruma standartları": "IMO MARPOL / Tier III Marine Environmental Standards",
+  "solas denizde can emniyeti kuralları": "SOLAS Safety of Life at Sea Requirements",
+  "iec 60092 gemi elektrik tesisat standardı": "IEC 60092 Electrical Installations in Ships",
+
+  // Commercial
+  "exw tersane teslim": "EXW / FOB Shipyard Gate",
+  "24 ay gövde ve donanım üretici garantisi": "24-Month Comprehensive Marine Manufacturer Warranty",
+  "siparişe özel imalat / yeni inşa": "AVAILABLE ON ORDER / NEWBUILD",
+  "siparişe istinaden temin": "AVAILABLE ON ORDER",
+  "1 adet": "1 Unit",
+  "1 adet / tekne": "1 Vessel",
+};
+
+const EN_TO_TR_MAP: Record<string, string> = {
+  // Applications
+  "coastal & offshore leisure cruising": "Kişisel Gezi ve Dinlence Seyirleri",
+  "extended offshore passages": "Açık Deniz ve Kıyı Seyirleri",
+  "private luxury liveaboard & hospitality": "Lüks Mavi Tur ve Misafir Konaklama",
+  "family & weekend coastal cruising": "Aile ve Hafta Sonu Deniz Seyirleri",
+  "private charter & vip marine events": "Özel Charter ve Yat Kiralama Hizmetleri",
+  "vip marine transfer & marina living": "Marinada Yaşam & VIP Deniz Ulaşımı",
+  "shipyard newbuilding & refit engineering projects": "Tersane Yeni İnşa ve Gemi Bakım-Onarım Projeleri",
+  "fleet technical management & periodic audits": "Filo Teknik Yönetimi ve Periyodik Denetimler",
+  "classification society & flag state surveys": "Klas Kuruluşu ve Bayrak Devleti Sörveyleri",
+  "emergency marine engineering & field support": "Acil Deniz Mühendisliği ve Saha Desteği",
+  "commercial marine & offshore vessels": "Ticari Gemi ve Açık Deniz Platformları",
+  "shipyard newbuilding & modernization facilities": "Tersane Yeni İnşa ve Donatım Tesisleri",
+  "engine room & deck machinery integration": "Gemi Makine Dairesi ve Güverte Entegrasyonu",
+  "port & maritime operations infrastructure": "Liman ve Deniz İşletmeciliği Operasyonları",
+
+  // Certifications
+  "ce category b (offshore) certification": "CE Sertifikasyonu (Tasarım Kategorisi B - Açık Deniz)",
+  "ce category a (ocean) certification": "CE Sertifikasyonu (Tasarım Kategorisi A - Okyanus)",
+  "builder's certificate & hull registration": "Yerli İmalat Tescil Belgesi & Sanayi Sicil Kaydı",
+  "class compliance (rina / dnv / lloyd's register on request)": "Klas Uygunluk Standardı (İsteğe Bağlı RINA / Türk Loydu)",
+  "iso 9001:2015 quality management system": "ISO 9001:2015 Kalite Yönetim Sistemi",
+  "ce declaration of conformity": "CE Tip Uygunluk Deklarasyonu",
+  "marine classification type approval": "Marine Klas ve Tip Onay Sertifikaları",
+
+  // Standards
+  "iso 12217 (small craft - stability & buoyancy assessment)": "ISO 12217 (Küçük Tekneler - Stabilite ve Yüzebilirlik)",
+  "iso 8666 (small craft - principal data)": "ISO 8666 (Küçük Tekneler - Temel Veriler)",
+  "iso 10088 (small craft - permanently installed fuel systems)": "ISO 10088 (Küçük Tekneler - Sabit Yakıt Sistemleri)",
+  "iso 13297 (small craft - ac & dc electrical systems)": "ISO 13297 (Küçük Tekneler - AC/DC Elektrik Tesisatı)",
+  "colreg 72 (international regulations for preventing collisions at sea)": "COLREG 72 (Denizde Çatışmayı Önleme Tüzüğü)",
+  "imo marpol / tier iii marine environmental standards": "IMO MARPOL Çevre Koruma Standartları",
+  "solas safety of life at sea requirements": "SOLAS Denizde Can Emniyeti Kuralları",
+  "iec 60092 electrical installations in ships": "IEC 60092 Gemi Elektrik Tesisat Standardı",
+
+  // Commercial
+  "exw / fob shipyard gate": "EXW Tersane Teslim",
+  "24-month comprehensive marine manufacturer warranty": "24 Ay Gövde ve Donanım Üretici Garantisi",
+  "available on order / newbuild": "SİPARİŞE ÖZEL İMALAT / YENİ İNŞA",
+  "available on order": "SİPARİŞE İSTİNADEN TEMİN",
+  "1 unit": "1 Adet",
+  "1 vessel": "1 Adet / Tekne",
+};
+
+/**
+ * Harmonizes an array of taxonomy strings to strictly match target document language
+ */
+export function harmonizeTaxonomyToLanguage(items: string[], targetLang: "tr" | "en"): string[] {
+  if (!Array.isArray(items)) return [];
+  const map = targetLang === "en" ? TR_TO_EN_MAP : EN_TO_TR_MAP;
+
+  return items
+    .map((item) => {
+      if (!item || typeof item !== "string") return "";
+      const trimmed = item.trim();
+      const lower = trimmed.toLowerCase();
+      if (map[lower]) {
+        return map[lower];
+      }
+      // If target is English, but item contains predominantly Turkish technical text that wasn't matched
+      if (targetLang === "en" && detectDocumentLanguage(trimmed) === "tr") {
+        // Strip or translate common prefixes
+        if (lower.includes("ce sertifikasyonu")) return "CE Classification Standard";
+        if (lower.includes("iso 9001")) return "ISO 9001:2015 Quality Management System";
+        if (lower.includes("klas uygunluk")) return "Class Compliance Certification";
+        if (lower.includes("tersane teslim")) return "EXW Shipyard";
+        if (lower.includes("garanti")) return "24-Month Manufacturer Warranty";
+      }
+      return trimmed;
+    })
+    .filter(Boolean);
+}
+
 /** Simple deterministic string hashing for browser and node */
 export function computeDeterministicHash(content: string): string {
   let hash = 0;
@@ -123,17 +324,24 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
 
   const yamlFrontmatter = frontmatterLines.join("\n");
 
-  // Construct structured semantic Markdown body
+  // Construct structured semantic Markdown body strictly matching document language
   let markdownBody = doc.rawMarkdownBody || "";
+  const isTr = doc.language === "tr" || (!doc.language && detectDocumentLanguage(doc) === "tr");
 
-  if (!markdownBody.includes("# Executive Overview") && !markdownBody.includes("# Executive Summary")) {
+  if (!markdownBody.includes("# Executive Overview") && !markdownBody.includes("# Executive Summary") && !markdownBody.includes("# Yönetici Özeti")) {
     const sections: string[] = [];
     sections.push(`# ${doc.title}`);
-    sections.push(`\n## 1. Executive Overview\n${doc.summaryText || "No overview provided."}`);
+    sections.push(
+      `\n## 1. ${isTr ? "Yönetici Özeti" : "Executive Overview"}\n${doc.summaryText || (isTr ? "Özet bulunmuyor." : "No overview provided.")}`
+    );
 
     if (doc.specifications && doc.specifications.length > 0) {
-      sections.push("\n## 2. Technical Specifications & Verified Parameters\n");
-      sections.push("| Parameter | Value | Unit | Category | Confidence |");
+      sections.push(`\n## 2. ${isTr ? "Doğrulanmış Teknik Parametreler & Şartname Matrisi" : "Technical Specifications & Verified Parameters"}\n`);
+      sections.push(
+        isTr
+          ? "| Parametre | Değer | Birim | Kategori | Güvenilirlik |"
+          : "| Parameter | Value | Unit | Category | Confidence |"
+      );
       sections.push("| :--- | :--- | :--- | :--- | :--- |");
       doc.specifications.forEach((spec) => {
         sections.push(
@@ -145,25 +353,25 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
     }
 
     if (doc.certifications && doc.certifications.length > 0) {
-      sections.push("\n## 3. Compliance, Class Standards & Accreditations\n");
+      sections.push(`\n## 3. ${isTr ? "Klas Onayları, Sertifikalar & Uygunluk" : "Compliance, Class Standards & Accreditations"}\n`);
       doc.certifications.forEach((cert) => {
-        sections.push(`- **Verified Certification**: ${cert}`);
+        sections.push(`- **${isTr ? "Doğrulanmış Sertifika" : "Verified Certification"}**: ${cert}`);
       });
     }
 
     if (doc.standards && doc.standards.length > 0) {
-      sections.push("\n## 4. Engineering Standards & Regulatory Directives\n");
+      sections.push(`\n## 4. ${isTr ? "Mühendislik Standartları & Yasal Direktifler" : "Engineering Standards & Regulatory Directives"}\n`);
       doc.standards.forEach((std) => {
-        sections.push(`- **Standard**: ${std}`);
+        sections.push(`- **${isTr ? "Standart" : "Standard"}**: ${std}`);
       });
     }
 
     if (doc.sourceDocuments && doc.sourceDocuments.length > 0) {
-      sections.push("\n## 5. Ingested PDF Technical Datasheets & Source Records\n");
+      sections.push(`\n## 5. ${isTr ? "İşlenen PDF Kaynak Belgeleri & Teknik Şartnameler" : "Ingested PDF Technical Datasheets & Source Records"}\n`);
       doc.sourceDocuments.forEach((src, idx) => {
-        sections.push(`### 5.${idx + 1} ${src.title || src.filename || "Technical Document"}`);
-        if (src.filename) sections.push(`- **File**: \`${src.filename}\` (${src.size || "PDF"})`);
-        if (src.summary) sections.push(`- **Summary**: ${src.summary}`);
+        sections.push(`### 5.${idx + 1} ${src.title || src.filename || (isTr ? "Teknik Belge" : "Technical Document")}`);
+        if (src.filename) sections.push(`- **${isTr ? "Dosya" : "File"}**: \`${src.filename}\` (${src.size || "PDF"})`);
+        if (src.summary) sections.push(`- **${isTr ? "Özet" : "Summary"}**: ${src.summary}`);
         if (src.extractedText) {
           sections.push(`\n\`\`\`text\n${src.extractedText.slice(0, 1000)}${src.extractedText.length > 1000 ? "\n...[truncated]" : ""}\n\`\`\``);
         }
@@ -171,39 +379,39 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
     }
 
     if (doc.mediaReferences && doc.mediaReferences.length > 0) {
-      sections.push("\n## 6. Visual Media & Verified Figures\n");
+      sections.push(`\n## 6. ${isTr ? "Görsel Medya & Teknik Çizimler" : "Visual Media & Verified Figures"}\n`);
       doc.mediaReferences.forEach((m) => {
         sections.push(`- ![${m.label || "Schematic"}](${m.url})`);
       });
     }
 
     if (doc.commercialParameters) {
-      sections.push("\n## 7. Commercial Framework & Delivery Terms\n");
+      sections.push(`\n## 7. ${isTr ? "Ticari Koşullar & Teslimat Şartları" : "Commercial Framework & Delivery Terms"}\n`);
       if (doc.commercialParameters.price) {
         sections.push(
-          `- **Base Price**: ${doc.commercialParameters.price} ${doc.commercialParameters.currency || "USD"}`
+          `- **${isTr ? "Taban Fiyat" : "Base Price"}**: ${doc.commercialParameters.price} ${doc.commercialParameters.currency || "USD"}`
         );
       }
       if (doc.commercialParameters.pricingModel) {
-        sections.push(`- **Pricing Model**: ${doc.commercialParameters.pricingModel}`);
+        sections.push(`- **${isTr ? "Fiyatlandırma Modeli" : "Pricing Model"}**: ${doc.commercialParameters.pricingModel}`);
       }
       if (doc.commercialParameters.leadTimeDays) {
-        sections.push(`- **Standard Lead Time**: ${doc.commercialParameters.leadTimeDays} days`);
+        sections.push(`- **${isTr ? "Standart Teslim Süresi" : "Standard Lead Time"}**: ${doc.commercialParameters.leadTimeDays} ${isTr ? "gün" : "days"}`);
       }
     }
 
     if (doc.operationalBoundaries && doc.operationalBoundaries.length > 0) {
-      sections.push("\n## 8. Operational Boundaries & Application Scope\n");
+      sections.push(`\n## 8. ${isTr ? "Operasyonel Sınırlar & Uygulama Alanları" : "Operational Boundaries & Application Scope"}\n`);
       doc.operationalBoundaries.forEach((boundary) => {
         sections.push(`- ${boundary}`);
       });
     }
 
-    sections.push("\n## 9. Google Knowledge Catalog Lineage & Trust Verification\n");
-    sections.push(`- **Seal ID**: \`${doc.knowledgeCatalogSeal.sealId}\``);
-    sections.push(`- **Digest**: \`${doc.knowledgeCatalogSeal.hashSha256}\``);
-    sections.push(`- **Source Origin**: \`${doc.lineage.sourceOrigin}\` (${doc.lineage.originalFileName || doc.lineage.sourceUri || "Direct Input"})`);
-    sections.push(`- **Verification Authority**: ${doc.knowledgeCatalogSeal.authority}`);
+    sections.push(`\n## 9. ${isTr ? "Google Knowledge Catalog Mührü & Dijital Doğrulama" : "Google Knowledge Catalog Lineage & Trust Verification"}\n`);
+    sections.push(`- **${isTr ? "Mühür ID" : "Seal ID"}**: \`${doc.knowledgeCatalogSeal.sealId}\``);
+    sections.push(`- **${isTr ? "Kriptografik Özet" : "Digest"}**: \`${doc.knowledgeCatalogSeal.hashSha256}\``);
+    sections.push(`- **${isTr ? "Kaynak Menşei" : "Source Origin"}**: \`${doc.lineage.sourceOrigin}\` (${doc.lineage.originalFileName || doc.lineage.sourceUri || (isTr ? "Doğrudan Veri Girişi" : "Direct Input")})`);
+    sections.push(`- **${isTr ? "Doğrulama Otoritesi" : "Verification Authority"}**: ${doc.knowledgeCatalogSeal.authority}`);
 
     markdownBody = sections.join("\n");
   }
@@ -217,6 +425,7 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
 export function buildOKFDocument(params: {
   documentId?: string;
   title: string;
+  language?: "tr" | "en" | string;
   entityType?: "PRODUCT" | "SERVICE" | "COMPANY" | "FACILITY" | "CONTRACT" | "GENERAL_CORPORATE";
   companyId: string;
   companySlug?: string;
@@ -250,6 +459,8 @@ export function buildOKFDocument(params: {
     params.documentId ||
     `okf-${params.companyId}-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 
+  const resolvedLanguage = params.language || detectDocumentLanguage(params.rawContent || params.summaryText || params.title);
+
   const seal = generateKnowledgeCatalogSeal(
     params.companyId,
     params.title,
@@ -272,6 +483,7 @@ export function buildOKFDocument(params: {
     okfVersion: "1.0",
     documentId,
     title: params.title,
+    language: resolvedLanguage,
     entityType: params.entityType || "GENERAL_CORPORATE",
     companyId: params.companyId,
     companySlug: params.companySlug || "",
@@ -463,7 +675,7 @@ export function buildCompleteOKFDocumentFromOffering(
       id: s.id || existing.id || `doc-${Date.now()}`,
       title,
       filename: s.filename || s.title || existing.filename,
-      fileType: s.fileType || (s.filename?.endsWith(".pdf") ? "application/pdf" : "PDF"),
+      fileType: (s.fileType?.includes("pdf") ? "PDF" : s.fileType) || (s.filename?.toLowerCase().endsWith(".pdf") ? "PDF" : "PDF"),
       size: s.size || existing.size || "1.2 MB",
       url: s.url || existing.url,
       uploadedAt: s.uploadedAt || existing.uploadedAt || new Date().toISOString(),
@@ -526,19 +738,25 @@ export function buildCompleteOKFDocumentFromOffering(
     .filter(Boolean)
     .join("\n\n");
 
+  // Determine authoritative document language: Prioritize raw extracted PDF/datasheet text & specs
+  const rawSpecsString = specs.map((s) => `${s.label || s.key} ${s.value}`).join(" ");
+  const docLanguage = detectDocumentLanguage(
+    fullExtracted || rawSpecsString || offering.rawContent || offering.detailedDescription || offering.name
+  );
+
   const certStrings = [
     ...(offering.certifications || []),
     ...(offering.okfDocument?.certifications || []),
     ...(firestoreDoc?.certifications || []),
   ].map((c) => (typeof c === "string" ? c : c?.name || String(c))).filter(Boolean);
-  const uniqueCerts = Array.from(new Set(certStrings));
+  const uniqueCerts = harmonizeTaxonomyToLanguage(Array.from(new Set(certStrings)), docLanguage);
 
   const stdStrings = [
     ...(offering.standards || []),
     ...(offering.okfDocument?.standards || []),
     ...(firestoreDoc?.standards || []),
   ].map((s) => String(s)).filter(Boolean);
-  const uniqueStds = Array.from(new Set(stdStrings));
+  const uniqueStds = harmonizeTaxonomyToLanguage(Array.from(new Set(stdStrings)), docLanguage);
 
   const apps = [
     ...(offering.applications || []),
@@ -546,11 +764,84 @@ export function buildCompleteOKFDocumentFromOffering(
     ...(offering.okfDocument?.operationalBoundaries || []),
     ...(firestoreDoc?.operationalBoundaries || []),
   ].filter(Boolean);
-  const uniqueApps = Array.from(new Set(apps));
+  const uniqueApps = harmonizeTaxonomyToLanguage(Array.from(new Set(apps)), docLanguage);
+
+  // Normalize commercial parameters to document language
+  const rawWarranty = offering.commercialInformation?.warranty || "";
+  let warrantyPeriod = rawWarranty;
+  if (docLanguage === "en") {
+    const mapped = TR_TO_EN_MAP[rawWarranty.trim().toLowerCase()];
+    if (mapped) {
+      warrantyPeriod = mapped;
+    } else if (/[çğıöşü]/i.test(rawWarranty) || /ay|garanti|üretici/i.test(rawWarranty)) {
+      warrantyPeriod = "24-Month Comprehensive Marine Manufacturer Warranty";
+    }
+  } else if (docLanguage === "tr") {
+    const mapped = EN_TO_TR_MAP[rawWarranty.trim().toLowerCase()];
+    if (mapped) {
+      warrantyPeriod = mapped;
+    } else if (/month|warranty|manufacturer/i.test(rawWarranty)) {
+      warrantyPeriod = "24 Ay Gövde ve Donanım Üretici Garantisi";
+    }
+  }
+
+  const rawIncoterms = offering.commercialInformation?.incoterms || "";
+  let paymentTerms = rawIncoterms;
+  if (docLanguage === "en") {
+    const mapped = TR_TO_EN_MAP[rawIncoterms.trim().toLowerCase()];
+    if (mapped) {
+      paymentTerms = mapped;
+    } else if (/[çğıöşü]/i.test(rawIncoterms) || /tersane|teslim/i.test(rawIncoterms)) {
+      paymentTerms = "EXW / FOB Shipyard Gate";
+    }
+  } else if (docLanguage === "tr") {
+    const mapped = EN_TO_TR_MAP[rawIncoterms.trim().toLowerCase()];
+    if (mapped) {
+      paymentTerms = mapped;
+    } else if (/shipyard|gate|exw|fob/i.test(rawIncoterms)) {
+      paymentTerms = "EXW Tersane Teslim";
+    }
+  }
+
+  const rawPricingModel = offering.commercialInformation?.pricingType || (docLanguage === "tr" ? "Teklif İsteyiniz" : "Available upon RFQ");
+  let pricingModel = rawPricingModel;
+  if (docLanguage === "en") {
+    if (/[çğıöşü]/i.test(rawPricingModel) || /teklif|talep|sipariş/i.test(rawPricingModel)) {
+      pricingModel = "Available upon formal RFQ inquiry";
+    }
+  } else if (docLanguage === "tr") {
+    if (/quote|rfq|request|upon/i.test(rawPricingModel)) {
+      pricingModel = "Resmi Teklif ve Şartnameye İstinaden";
+    }
+  }
+
+  const rawMoq = offering.commercialInformation?.minOrderQty || "";
+  let minimumOrderQuantity = rawMoq;
+  if (docLanguage === "en" && (/[çğıöşü]/i.test(rawMoq) || /adet/i.test(rawMoq))) {
+    minimumOrderQuantity = "1 Unit";
+  } else if (docLanguage === "tr" && (/unit|vessel/i.test(rawMoq))) {
+    minimumOrderQuantity = "1 Adet";
+  }
+
+  // Summary Text Language Harmony
+  let summaryText = offering.shortDescription || offering.detailedDescription;
+  if (docLanguage === "en" && summaryText && detectDocumentLanguage(summaryText) === "tr") {
+    summaryText = allSourceDocs.find((d) => d.summary && detectDocumentLanguage(d.summary) === "en")?.summary ||
+      `${offering.name} verified engineering datasheet & technical specifications dataset.`;
+  } else if (docLanguage === "tr" && summaryText && detectDocumentLanguage(summaryText) === "en") {
+    summaryText = allSourceDocs.find((d) => d.summary && detectDocumentLanguage(d.summary) === "tr")?.summary ||
+      `${offering.name} doğrulanmış teknik şartname ve mühendislik veri seti.`;
+  }
+  if (!summaryText) {
+    summaryText = docLanguage === "tr"
+      ? `${offering.name} doğrulanmış teknik şartname ve mühendislik veri seti.`
+      : `${offering.name} verified engineering datasheet & technical specifications dataset.`;
+  }
 
   return buildOKFDocument({
     documentId: firestoreDoc?.documentId || offering.okfDocument?.documentId || `okf-offering-${offering.id}`,
     title: offering.name,
+    language: docLanguage,
     entityType: offering.type === "service" ? "SERVICE" : "PRODUCT",
     companyId: company?.id || offering.companyId || "COMPANY",
     companySlug: company?.slug || offering.companySlug || "",
@@ -560,10 +851,7 @@ export function buildCompleteOKFDocumentFromOffering(
       ? "GOOGLE_DRIVE"
       : "LOCAL_UPLOAD",
     originalFileName: offering.groundingSources?.[0]?.filename || `${offering.name}_Technical_Datasheet.pdf`,
-    summaryText:
-      offering.shortDescription ||
-      offering.detailedDescription ||
-      `${offering.name} verified engineering specification.`,
+    summaryText,
     rawContent:
       fullExtracted ||
       `${offering.name}\n${offering.shortDescription || ""}\n${offering.detailedDescription || ""}`,
@@ -579,13 +867,13 @@ export function buildCompleteOKFDocumentFromOffering(
     commercialParameters: {
       price: offering.price || offering.commercialInformation?.price,
       currency: offering.currency || offering.commercialInformation?.currency || "USD",
-      pricingModel: offering.commercialInformation?.pricingType || "Fixed",
+      pricingModel,
       leadTimeDays: offering.commercialInformation?.leadTime
         ? parseInt(String(offering.commercialInformation.leadTime)) || undefined
         : undefined,
-      warrantyPeriod: offering.commercialInformation?.warranty,
-      paymentTerms: offering.commercialInformation?.incoterms,
-      minimumOrderQuantity: offering.commercialInformation?.minOrderQty,
+      warrantyPeriod,
+      paymentTerms,
+      minimumOrderQuantity,
     },
     operationalBoundaries: uniqueApps,
     confidenceScore: 0.99,
@@ -648,7 +936,9 @@ export async function saveOKFDocumentToFirestore(okfDoc: OKFDocument): Promise<b
       },
     };
 
-    await setDoc(docRef, firestorePayload, { merge: true });
+    // Clean all undefined fields before sending to Firestore to prevent INVALID_ARGUMENT error
+    const cleanPayload = JSON.parse(JSON.stringify(firestorePayload, (_, v) => (v === undefined ? null : v)));
+    await setDoc(docRef, cleanPayload, { merge: true });
     return true;
   } catch (err) {
     console.error("[OKFService] Failed to save OKF document to Firestore:", err);

@@ -107,18 +107,19 @@ export function isEmailDeliveryConfigured(): {
   fromAddress: string;
   fromName: string;
 } {
-  const provider = (process.env.TRANSACTIONAL_EMAIL_PROVIDER || "").trim().toLowerCase();
+  const env = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
+  const provider = (env?.TRANSACTIONAL_EMAIL_PROVIDER || "").trim().toLowerCase();
   const apiKey =
-    process.env.TRANSACTIONAL_EMAIL_API_KEY ||
-    process.env.EMAIL_API_KEY ||
-    process.env.RESEND_API_KEY ||
-    process.env.SENDGRID_API_KEY ||
-    process.env.POSTMARK_API_TOKEN ||
-    process.env.SMTP_URL ||
+    env?.TRANSACTIONAL_EMAIL_API_KEY ||
+    env?.EMAIL_API_KEY ||
+    env?.RESEND_API_KEY ||
+    env?.SENDGRID_API_KEY ||
+    env?.POSTMARK_API_TOKEN ||
+    env?.SMTP_URL ||
     "";
 
-  const fromAddress = process.env.EMAIL_FROM_ADDRESS || "notifications@marineworld.city";
-  const fromName = process.env.EMAIL_FROM_NAME || "MarineWorld.City Operations";
+  const fromAddress = env?.EMAIL_FROM_ADDRESS || "notifications@marineworld.city";
+  const fromName = env?.EMAIL_FROM_NAME || "MarineWorld.City Operations";
 
   const hasExternalApi = Boolean(apiKey && apiKey.length > 5);
   const hasFirebase = isFirebaseConfigured();
@@ -216,12 +217,13 @@ export async function sendTransactionalEmail(
 
   // 3. Provider Dispatch Logic (Resend / SendGrid / Postmark / SMTP)
   try {
+    const env = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
     const apiKey =
-      process.env.TRANSACTIONAL_EMAIL_API_KEY ||
-      process.env.EMAIL_API_KEY ||
-      process.env.RESEND_API_KEY ||
-      process.env.SENDGRID_API_KEY ||
-      process.env.POSTMARK_API_TOKEN ||
+      env?.TRANSACTIONAL_EMAIL_API_KEY ||
+      env?.EMAIL_API_KEY ||
+      env?.RESEND_API_KEY ||
+      env?.SENDGRID_API_KEY ||
+      env?.POSTMARK_API_TOKEN ||
       "";
 
     let result: DeliveryResult;

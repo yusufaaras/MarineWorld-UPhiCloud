@@ -4,10 +4,11 @@ import nodemailer from "nodemailer";
 const otpStore = new Map<string, { code: string; expiresAt: number; attempts: number }>();
 
 function getTransporter() {
-  const host = process.env.SMTP_HOST || "smtp.gmail.com";
-  const port = Number(process.env.SMTP_PORT) || 465;
-  const user = process.env.SMTP_USER || "contact@marineworld.city";
-  const pass = process.env.SMTP_PASS || "gwne eysu ktus ilfy";
+  const env = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
+  const host = env?.SMTP_HOST || "smtp.gmail.com";
+  const port = Number(env?.SMTP_PORT) || 465;
+  const user = env?.SMTP_USER || "contact@marineworld.city";
+  const pass = (env?.SMTP_PASS || "").replace(/\s+/g, "");
 
   return nodemailer.createTransport({
     host,
@@ -35,9 +36,10 @@ export async function sendOtpEmail(toEmail: string, companyName?: string): Promi
 
   otpStore.set(cleanEmail, { code, expiresAt, attempts: 0 });
 
+  const env = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
   const displayName = companyName ? companyName.trim() : "Valued Member";
-  const fromName = process.env.SMTP_FROM_NAME || "MarineWorld";
-  const fromEmail = process.env.SMTP_FROM_EMAIL || "contact@marineworld.city";
+  const fromName = env?.SMTP_FROM_NAME || "MarineWorld";
+  const fromEmail = env?.SMTP_FROM_EMAIL || "contact@marineworld.city";
 
   const html = `
 <!DOCTYPE html>
@@ -185,8 +187,9 @@ export async function sendInvoiceEmail(payload: InvoiceEmailPayload): Promise<{ 
     return { success: false, error: "Invalid email address." };
   }
 
-  const fromName = process.env.SMTP_FROM_NAME || "MarineWorld Billing";
-  const fromEmail = process.env.SMTP_FROM_EMAIL || "contact@marineworld.city";
+  const env = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
+  const fromName = env?.SMTP_FROM_NAME || "MarineWorld Billing";
+  const fromEmail = env?.SMTP_FROM_EMAIL || "contact@marineworld.city";
   const formattedDate = payload.paidAt ? new Date(payload.paidAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   const formattedAmount = `${payload.currency.toUpperCase()} ${payload.amount.toFixed(2)}`;
 
@@ -368,3 +371,66 @@ export async function sendInvoiceEmail(payload: InvoiceEmailPayload): Promise<{ 
     return { success: false, error: err?.message || "Failed to send invoice email." };
   }
 }
+
+export interface SendCustomEmailPayload {
+  to: string | string[];
+  subject: string;
+  html: string;
+  text?: string;
+  fromName?: string;
+  fromEmail?: string;
+  replyTo?: string;
+}
+
+/**
+ * Sends a custom email (e.g. from Email Studio) via MarineWorld's authenticated SMTP transporter
+ * (sends from contact@marineworld.city).
+ */
+export async function sendCustomEmail(payload: SendCustomEmailPayload): Promise<{
+  success: boolean;
+  messageId?: string;
+  accepted?: string[];
+  rejected?: string[];
+  error?: string;
+}> {
+  const env = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
+  const fromName = payload.fromName || env?.SMTP_FROM_NAME || "MarineWorld.City";
+  const fromEmail = payload.fromEmail || env?.SMTP_FROM_EMAIL || env?.SMTP_USER || "contact@marineworld.city";
+
+  // Parse recipient list
+  const rawList = Array.isArray(payload.to)
+    ? payload.to
+    : String(payload.to || "").split(/[,;\n\r]+/);
+
+  const recipients = rawList
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+
+  if (recipients.length === 0) {
+    return { success: false, error: "Geçerli bir alıcı e-posta adresi bulunamadı." };
+  }
+
+  try {
+    const transporter = getTransporter();
+    const info = await transporter.sendMail({
+      from: `"${fromName}" <${fromEmail}>`,
+      to: recipients.join(", "),
+      subject: payload.subject,
+      html: payload.html,
+      text: payload.text || payload.subject,
+      replyTo: payload.replyTo || fromEmail,
+    });
+
+    console.log(`[SMTP] Studio email sent to [${recipients.join(", ")}], MessageID: ${info.messageId}`);
+    return {
+      success: true,
+      messageId: info.messageId,
+      accepted: (info.accepted || []) as string[],
+      rejected: (info.rejected || []) as string[],
+    };
+  } catch (err: any) {
+    console.error("[SMTP] Error sending studio email:", err);
+    return { success: false, error: err?.message || "E-posta gönderimi sırasında SMTP hatası oluştu." };
+  }
+}
+

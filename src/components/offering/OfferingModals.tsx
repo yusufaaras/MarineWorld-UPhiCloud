@@ -13,6 +13,7 @@ import {
 import type { CompanyOffering, CompanyProfile, CompanyEntity, OfferingGroundingSource, OfferingMediaItem } from "@/lib/types";
 import { CommercialInquiryModal } from "@/components/company/CommercialInquiryModal";
 import { ShareProtocolModal } from "@/components/company/ShareProtocolModal";
+import { formatDocTypeLabel } from "./OfferingDocumentsSection";
 
 export { CommercialInquiryModal };
 
@@ -110,19 +111,19 @@ export function DocumentViewerModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs font-sans">
       <div className="relative w-full max-w-3xl bg-white rounded-xl border border-line shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="p-5 border-b border-line bg-canvas flex items-center justify-between">
+        <div className="p-5 border-b border-line bg-canvas flex items-center justify-between font-sans">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-soft border border-royal/20 text-royal flex items-center justify-center font-mono font-bold text-xs">
+            <div className="w-9 h-9 rounded-lg bg-soft border border-royal/20 text-royal flex items-center justify-center font-sans font-bold text-xs">
               DOC
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-graphite">{document.title || document.filename || "Technical Document"}</h3>
-                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <h3 className="text-sm font-bold font-sans text-graphite">{document.title || document.filename || "Technical Document"}</h3>
+                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-sans font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
                   VERIFIED RECORD
                 </span>
               </div>
-              <p className="text-[11px] text-stone mt-0.5">
+              <p className="text-[11px] font-sans text-stone mt-0.5">
                 Official documentation reference for <strong className="text-graphite">{offeringName}</strong>
               </p>
             </div>
@@ -137,37 +138,37 @@ export function DocumentViewerModal({
         </div>
 
         {/* Viewer Canvas */}
-        <div className="p-6 overflow-y-auto space-y-5 bg-canvas/40">
+        <div className="p-6 overflow-y-auto space-y-5 bg-canvas/40 font-sans">
           <div className="p-5 bg-white border border-line rounded-xl shadow-2xs space-y-4">
             <div className="flex items-center justify-between border-b border-line pb-3">
-              <span className="font-mono text-[11px] font-bold text-graphite uppercase tracking-wider">
+              <span className="font-sans text-[11px] font-bold text-graphite uppercase tracking-wider">
                 DOCUMENT METADATA & INTEGRITY
               </span>
-              <span className="font-mono text-[10px] text-stone">SHA-256: 8f4b2e...c901</span>
+              <span className="font-sans text-[10px] font-semibold text-stone">SHA-256: 8f4b2e...c901</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] font-mono">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] font-sans">
               <div className="p-2.5 rounded bg-canvas border border-line/60">
-                <span className="text-[10px] text-slate-500 block">FORMAT:</span>
-                <span className="font-bold text-graphite">{document.fileType?.toUpperCase() || "PDF"}</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">FORMAT:</span>
+                <span className="font-bold text-graphite">{formatDocTypeLabel(document.fileType, document.filename).label}</span>
               </div>
               <div className="p-2.5 rounded bg-canvas border border-line/60">
-                <span className="text-[10px] text-slate-500 block">SIZE:</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">SIZE:</span>
                 <span className="font-bold text-graphite">{document.size || "1.8 MB"}</span>
               </div>
               <div className="p-2.5 rounded bg-canvas border border-line/60">
-                <span className="text-[10px] text-slate-500 block">STATUS:</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">STATUS:</span>
                 <span className="font-bold text-emerald-700">VERIFIED</span>
               </div>
               <div className="p-2.5 rounded bg-canvas border border-line/60">
-                <span className="text-[10px] text-slate-500 block">CONFIDENCE:</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">CONFIDENCE:</span>
                 <span className="font-bold text-royal">{Math.round((document.sourceConfidence || 0.98) * 100)}%</span>
               </div>
             </div>
 
             {/* Document summary / extracted content */}
             <div className="space-y-2 pt-2">
-              <span className="text-xs font-semibold text-graphite block">Extracted Grounding Summary:</span>
-              <div className="p-4 rounded-lg bg-slate-50 border border-line text-xs text-stone font-mono leading-relaxed space-y-2">
+              <span className="text-xs font-semibold font-sans text-graphite block">Extracted Grounding Summary:</span>
+              <div className="p-4 rounded-lg bg-slate-50 border border-line text-xs text-stone font-sans leading-relaxed space-y-2">
                 <p>
                   &bull; <strong>Scope:</strong> Official technical manufacturer specification, operational limits, calibrated sensor matrices, and maintenance guidelines for {offeringName}.
                 </p>
@@ -306,18 +307,13 @@ export function MediaLightboxModal({
       >
         {/* Top Header Bar */}
         <div className="px-5 py-3.5 border-b border-slate-200/90 bg-white flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-mono font-bold uppercase tracking-wider shrink-0">
-              {current.type?.toUpperCase() || (isPdf ? "BLUEPRINT / PDF" : "OFFERING IMAGE")}
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 truncate uppercase">
-                {current.title || offeringName}
-              </h3>
-              <p className="text-[11px] text-slate-500 truncate font-medium">
-                {offeringName}
-              </p>
-            </div>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900 truncate uppercase">
+              {current.title || offeringName}
+            </h3>
+            <p className="text-[11px] text-slate-500 truncate font-medium">
+              {offeringName}
+            </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0 font-mono text-xs">

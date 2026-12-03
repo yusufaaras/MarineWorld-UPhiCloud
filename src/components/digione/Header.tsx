@@ -140,6 +140,12 @@ export function Header({
                 >
                   Companies
                 </a>
+                <a
+                  href="/help"
+                  className="text-[13.5px] font-medium text-stone hover:text-graphite transition-colors"
+                >
+                  Help Center
+                </a>
               </>
             ) : isCompany ? (
               <>
@@ -254,11 +260,11 @@ export function Header({
           {/* Action Area: Guest [ENTER] vs Personal Visitor (<displayName> ▾) vs Active Org Switcher */}
           <div className="flex items-center gap-3">
             {isPublicHeader || !isAuthenticated ? (
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2 sm:gap-2.5">
                 <a
                   id="btn-header-signin"
                   href="/login/personal"
-                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-line bg-white hover:bg-slate-50 hover:border-royal/40 px-3.5 text-xs font-semibold text-graphite shadow-2xs transition-all duration-200"
+                  className="hidden sm:inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-line bg-white hover:bg-slate-50 hover:border-royal/40 px-3.5 text-xs font-semibold text-graphite shadow-2xs transition-all duration-200"
                 >
                   <User className="w-3.5 h-3.5 text-stone" />
                   <span>Sign In</span>
@@ -267,9 +273,9 @@ export function Header({
                 <a
                   id="btn-header-enter"
                   href="/gateway"
-                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-royal hover:bg-royal-dark px-4 text-xs font-bold tracking-wide text-white shadow-sm transition-all duration-200 hover:shadow"
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-royal hover:bg-royal-dark px-3 sm:px-4 text-xs font-bold tracking-wide text-white shadow-sm transition-all duration-200 hover:shadow shrink-0"
                 >
-                  <span>ENTER GATEWAY</span>
+                  <span>ENTER<span className="hidden sm:inline"> GATEWAY</span></span>
                   <ArrowRight className="w-3.5 h-3.5 text-white/80" />
                 </a>
               </div>
@@ -606,6 +612,13 @@ export function Header({
                       >
                         Companies
                       </a>
+                      <a
+                        href="/help"
+                        onClick={() => setMobileOpen(false)}
+                        className="text-[14px] font-medium text-graphite py-1 px-2 rounded hover:bg-slate-50"
+                      >
+                        Help Center
+                      </a>
                       {isPersonal ? (
                         <div className="pt-2 border-t border-line space-y-1">
                           <a
@@ -636,13 +649,22 @@ export function Header({
                           </button>
                         </div>
                       ) : (
-                        <div className="pt-2">
+                        <div className="pt-2 border-t border-line space-y-2">
+                          <a
+                            href="/login/personal"
+                            onClick={() => setMobileOpen(false)}
+                            className="w-full flex items-center justify-center gap-2 rounded-xl border border-line bg-white hover:bg-slate-50 text-graphite font-semibold text-xs py-2.5 transition"
+                          >
+                            <User className="w-4 h-4 text-stone" />
+                            <span>Sign In</span>
+                          </a>
                           <a
                             href="/gateway"
                             onClick={() => setMobileOpen(false)}
-                            className="w-full flex items-center justify-center rounded-xl bg-royal text-white font-bold text-xs uppercase tracking-wider py-3 shadow-md"
+                            className="w-full flex items-center justify-center gap-2 rounded-xl bg-royal text-white font-bold text-xs uppercase tracking-wider py-2.5 shadow-md"
                           >
-                            ENTER
+                            <span>ENTER GATEWAY</span>
+                            <ArrowRight className="w-3.5 h-3.5 text-white/80" />
                           </a>
                         </div>
                       )}

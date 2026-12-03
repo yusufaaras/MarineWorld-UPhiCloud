@@ -29,6 +29,8 @@ import {
   getActiveOrganizationContext,
   setActiveOrganizationContext,
   resolveAccessContext,
+  isCompanyAccount,
+  isEcosystemAccount,
 } from "@/lib/services/accessContextService";
 import { resolveCompanyStudioAccess, resolveCompanyStudioAccessAsync } from "@/lib/services/studioService";
 import { findCompanyByEmailOrName, getCompanyRecord, findCompaniesByOwnerOrEmail } from "@/lib/repositories/companyRepository";
@@ -37,6 +39,9 @@ import {
   getPlanByCode,
   evaluateAndApplySubscriptionLifecycle,
 } from "@/lib/services/companyOnboardingService";
+import {
+  clearEcosystemSessionToken,
+} from "@/lib/services/ecosystemOrganizationService";
 
 interface LoginPageProps {
   onNavigate?: (path: string) => void;
@@ -94,9 +99,15 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
 
     try {
       const trimmedEmail = email.trim().toLowerCase();
+
+      // Clear any prior ecosystem session so company login is always clean
+      clearEcosystemSessionToken();
+
       const auth = await signInWithEmail(trimmedEmail, password);
 
       if (auth && auth.uid) {
+        clearEcosystemSessionToken();
+
         // Check if company has an incomplete or active onboarding from Firestore
         const userCompanies = await findCompaniesByOwnerOrEmail(auth.uid, trimmedEmail);
         const comp =
@@ -107,14 +118,13 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
             : null);
 
         if (comp) {
+          clearEcosystemSessionToken();
           setActiveOrganizationContext(auth.uid, comp.id);
           setActiveOrgId(comp.id);
 
-          if (comp.lifecycleStatus === "ACTIVE" || comp.status === "ACTIVE" || comp.onboardingCompleted) {
-            // Catch a lapsed paid subscription right at sign-in — downgrades to FREE if the
-            // billing period has elapsed without renewal.
+          if (comp.lifecycleStatus === "ACTIVE" || comp.status === "ACTIVE" || comp.onboardingCompleted || comp.isReserved) {
+            // Catch a lapsed paid subscription right at sign-in
             evaluateAndApplySubscriptionLifecycle(comp.id);
-            // Already active company: immediately route to Studio
             if (onLoginSuccess) {
               onLoginSuccess();
             }
@@ -122,9 +132,6 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
             return;
           } else {
             // Incomplete registration: redirect directly to onboarding page to complete registration
-            if (onLoginSuccess) {
-              onLoginSuccess();
-            }
             navigateTo("/company/onboarding");
             return;
           }
@@ -140,7 +147,7 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
         const studioCheck = await resolveCompanyStudioAccessAsync(auth, activeCtx?.companyId || undefined);
         if (studioCheck.status === "ONBOARDING_INCOMPLETE") {
           navigateTo("/company/onboarding");
-        } else if (studioCheck.isAllowed) {
+        } else {
           navigateTo("/studio");
         }
       }
@@ -211,8 +218,8 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
           </p>
         </div>
 
-        {/* If Active Session Exists, Show Seamless Context Card */}
-        {currentAuth.uid && (
+        {/* If Active Company Session Exists, Show Seamless Context Card */}
+        {currentAuth.uid && isCompanyAccount(currentAuth) && !isEcosystemAccount(currentAuth) && (
           <div className="bg-white border-2 border-royal/30 rounded-2xl p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between pb-4 border-b border-line">
               <div className="flex items-center gap-3">

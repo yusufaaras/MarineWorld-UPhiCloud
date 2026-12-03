@@ -104,7 +104,7 @@ export function CompanyPlaceholderPage({
               <div className="rounded-card-md border border-line bg-white p-8">
                 <h2 className="text-h2 text-graphite">Verified Capabilities & Scope</h2>
                 <ul className="mt-6 space-y-3">
-                  {company.capabilities.map((cap) => (
+                  {Array.isArray(company.capabilities) && company.capabilities.map((cap) => (
                     <li key={cap} className="flex items-center gap-3 text-[14px] text-graphite">
                       <span className="flex h-5 w-5 items-center justify-center rounded-full bg-soft text-royal shrink-0">
                         <Icon name="check" className="h-3 w-3" strokeWidth={2.2} />

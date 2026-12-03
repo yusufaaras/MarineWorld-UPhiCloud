@@ -67,8 +67,10 @@ import {
   updatePhysicalFacility,
   removePhysicalFacility,
   updateGeographicCoverage,
+  sanitizeFacilityLocationText,
 } from "@/lib/services/companyService";
 import { getCompanyRecordSync, getCompanyRecord } from "@/lib/repositories/companyRepository";
+import { recordPresenceAudit } from "@/lib/services/auditService";
 
 interface CompanyStudioPresenceViewProps {
   companyId: string;
@@ -342,9 +344,9 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
     setActiveEditorTab("identity");
     setFormFacilityName(facility.facilityName);
     setFormFacilityType(facility.facilityType);
-    setFormCountry(facility.country);
-    setFormCity(facility.city);
-    setFormAddress(facility.address || "");
+    setFormCountry(sanitizeFacilityLocationText(facility.country) || facility.country);
+    setFormCity(sanitizeFacilityLocationText(facility.city) || facility.city);
+    setFormAddress(sanitizeFacilityLocationText(facility.address));
     setFormDescription(facility.description || "");
     setFormOperationalScope(facility.operationalScope || "");
     setFormContactEmail(facility.contactEmail || "");
@@ -421,8 +423,22 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
           media: normalizedMedia,
         });
         setSuccessMessage(`Facility "${formFacilityName}" updated successfully.`);
+        recordPresenceAudit(
+          companyId,
+          "FACILITY_UPDATED",
+          editingFacility.id,
+          {
+            next: {
+              name: formFacilityName,
+              city: formCity,
+              country: formCountry,
+              isHeadquarters: formIsHeadquarters,
+            },
+          },
+          { reason: `Facility ${formFacilityName} updated in Presence Studio` }
+        ).catch(() => {});
       } else {
-        addPhysicalFacility(companyId, {
+        const newFac = addPhysicalFacility(companyId, {
           facilityName: formFacilityName,
           facilityType: formFacilityType,
           country: formCountry,
@@ -445,6 +461,20 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
           media: normalizedMedia,
         });
         setSuccessMessage(`Physical facility "${formFacilityName}" added.`);
+        recordPresenceAudit(
+          companyId,
+          "FACILITY_CREATED",
+          newFac.id,
+          {
+            next: {
+              name: formFacilityName,
+              city: formCity,
+              country: formCountry,
+              isHeadquarters: formIsHeadquarters,
+            },
+          },
+          { reason: `New facility ${formFacilityName} added in Presence Studio` }
+        ).catch(() => {});
       }
 
       loadData();
@@ -461,6 +491,13 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
     const updatedHQ = setRegisteredHeadquarters(companyId, facilityId);
     if (updatedHQ) {
       setSuccessMessage(`"${updatedHQ.facilityName}" is now the Registered Headquarters.`);
+      recordPresenceAudit(
+        companyId,
+        "FACILITY_UPDATED",
+        facilityId,
+        { next: { isHeadquarters: true } },
+        { reason: `Facility ${updatedHQ.facilityName} designated as primary Registered Headquarters` }
+      ).catch(() => {});
       loadData();
       setTimeout(() => setSuccessMessage(null), 3500);
       if (onSaved) onSaved();
@@ -473,6 +510,13 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
       const ok = removePhysicalFacility(companyId, facilityId);
       if (ok) {
         setSuccessMessage(`Facility "${facilityName}" removed.`);
+        recordPresenceAudit(
+          companyId,
+          "FACILITY_DELETED",
+          facilityId,
+          { previous: { name: facilityName } },
+          { reason: `Facility ${facilityName} removed in Presence Studio` }
+        ).catch(() => {});
         loadData();
         setTimeout(() => setSuccessMessage(null), 3500);
         if (onSaved) onSaved();
@@ -1022,14 +1066,54 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
                 {/* Structured Specification Badges */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-canvas border border-line space-y-1">
-                    <div className="text-[10px] font-mono text-mute uppercase font-bold flex items-center gap-1">
-                      <MapPin className="w-3 h-3 text-royal" />
-                      PHYSICAL ADDRESS
-                    </div>
-                    <div className="font-semibold text-graphite">{registeredHQ.address || "Havenlaan 100"}</div>
-                    <div className="text-[11px] text-stone">
-                      {registeredHQ.city}, {registeredHQ.country}
-                    </div>
+                    {(() => {
+                      const cleanHqAddr = sanitizeFacilityLocationText(registeredHQ.address);
+                      const cleanHqCity = sanitizeFacilityLocationText(registeredHQ.city);
+                      const cleanHqCountry = sanitizeFacilityLocationText(registeredHQ.country);
+                      const hasDistinctHqAddr =
+                        Boolean(cleanHqAddr) &&
+                        cleanHqAddr.toLowerCase() !== cleanHqCity.toLowerCase();
+                      const hqQuery = hasDistinctHqAddr
+                        ? cleanHqAddr
+                        : [cleanHqCity, cleanHqCountry].filter(Boolean).join(", ");
+                      const hqMapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(hqQuery)}`;
+
+                      return (
+                        <>
+                          <div className="text-[10px] font-mono text-mute uppercase font-bold flex items-center justify-between">
+                            <span className="flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-royal" />
+                              PHYSICAL ADDRESS
+                            </span>
+                            <a
+                              href={hqMapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[10px] text-royal hover:underline inline-flex items-center gap-0.5 cursor-pointer font-mono"
+                              title="Open Headquarters in Google Maps"
+                            >
+                              Maps <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          </div>
+                          <a
+                            href={hqMapUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block group/hqmap cursor-pointer"
+                            title="Open Headquarters in Google Maps"
+                          >
+                            {hasDistinctHqAddr && (
+                              <div className="font-semibold text-graphite group-hover/hqmap:text-royal group-hover/hqmap:underline transition-colors">
+                                {cleanHqAddr}
+                              </div>
+                            )}
+                            <div className={hasDistinctHqAddr ? "text-[11px] text-stone" : "font-semibold text-graphite group-hover/hqmap:text-royal group-hover/hqmap:underline transition-colors"}>
+                              {[cleanHqCity, cleanHqCountry].filter(Boolean).join(", ")}
+                            </div>
+                          </a>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div className="p-3 rounded-xl bg-canvas border border-line space-y-1">
@@ -1308,10 +1392,17 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
                             <h3 className="text-base font-bold text-white tracking-tight drop-shadow-sm">
                               {fac.facilityName}
                             </h3>
-                            <p className="text-xs text-white/90 font-mono flex items-center gap-1 mt-0.5">
-                              <MapPin className="w-3 h-3 text-royal" />
-                              {fac.city}, {fac.country}
-                            </p>
+                            <a
+                              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(sanitizeFacilityLocationText(fac.address) || [sanitizeFacilityLocationText(fac.city), sanitizeFacilityLocationText(fac.country)].filter(Boolean).join(", "))}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs text-white/90 hover:text-white font-mono inline-flex items-center gap-1 mt-0.5 hover:underline cursor-pointer group/maplink"
+                              title="Open location in Google Maps"
+                            >
+                              <MapPin className="w-3 h-3 text-royal group-hover/maplink:scale-110 transition-transform" />
+                              <span>{[sanitizeFacilityLocationText(fac.city), sanitizeFacilityLocationText(fac.country)].filter(Boolean).join(", ")}</span>
+                              <ExternalLink className="w-2.5 h-2.5 opacity-70 group-hover/maplink:opacity-100" />
+                            </a>
                           </div>
                         </div>
                       </div>
@@ -1368,9 +1459,15 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
                       <div className="space-y-1 text-xs text-stone border-t border-line/60 pt-3">
                         <div className="flex items-center justify-between text-[11.5px]">
                           <span className="text-mute font-mono">Address:</span>
-                          <span className="font-medium text-graphite truncate max-w-[220px]">
-                            {fac.address || "Registered Site"}
-                          </span>
+                          <a
+                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(sanitizeFacilityLocationText(fac.address) || [sanitizeFacilityLocationText(fac.city), sanitizeFacilityLocationText(fac.country)].filter(Boolean).join(", "))}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-graphite hover:text-royal transition-colors truncate max-w-[220px] hover:underline cursor-pointer"
+                            title="Open address in Google Maps"
+                          >
+                            {sanitizeFacilityLocationText(fac.address) || [sanitizeFacilityLocationText(fac.city), sanitizeFacilityLocationText(fac.country)].filter(Boolean).join(", ")}
+                          </a>
                         </div>
                         {fac.contactEmail && (
                           <div className="flex items-center justify-between text-[11.5px]">

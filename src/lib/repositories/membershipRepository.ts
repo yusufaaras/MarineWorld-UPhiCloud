@@ -148,10 +148,19 @@ initialMemberships.forEach((mem) => {
   membershipStore.set(buildMemberKey(mem.companyId, mem.userId), mem);
 });
 
-export function saveMember(member: CompanyMemberEntity): CompanyMemberEntity {
+export function saveMember(
+  member: CompanyMemberEntity,
+  persistToFirestore: boolean = true
+): CompanyMemberEntity {
   const key = buildMemberKey(member.companyId, member.userId);
+  const existing = membershipStore.get(key);
   membershipStore.set(key, { ...member });
-  saveMemberAsync(member).catch(() => {});
+  if (
+    persistToFirestore &&
+    (!existing || existing.role !== member.role || existing.status !== member.status)
+  ) {
+    saveMemberAsync(member).catch(() => {});
+  }
   return member;
 }
 

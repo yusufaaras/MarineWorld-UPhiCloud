@@ -19,7 +19,35 @@ import {
   CommercialAgreement,
 } from "./commercialPropertyService";
 import { recordCanonicalAuditEvent } from "./auditService";
-import { savePaymentMethodRecord } from "@/lib/repositories/commercialBillingRepository";
+import {
+  savePaymentMethodRecord,
+  setDefaultPaymentMethodInFirestore,
+  deletePaymentMethodInFirestore,
+  getInvoiceDirectPdfUrl,
+  triggerDirectInvoicePdfDownload,
+  openPrintableInvoice,
+  seedCompanyBillingRecordsInFirestore,
+  listCommercialInvoicesFromFirestore,
+  listCommercialPaymentsFromFirestore,
+  listPaymentMethodsFromFirestore,
+  subscribeCompanyCommercialInvoices,
+  subscribeCompanyCommercialPayments,
+  subscribeCompanyPaymentMethods,
+  resolveCompanyBillingTargetIds,
+} from "@/lib/repositories/commercialBillingRepository";
+
+export {
+  getInvoiceDirectPdfUrl,
+  triggerDirectInvoicePdfDownload,
+  openPrintableInvoice,
+  seedCompanyBillingRecordsInFirestore,
+  listCommercialInvoicesFromFirestore,
+  listCommercialPaymentsFromFirestore,
+  listPaymentMethodsFromFirestore,
+  subscribeCompanyCommercialInvoices,
+  subscribeCompanyCommercialPayments,
+  subscribeCompanyPaymentMethods,
+};
 
 export type BillingMethod = "STRIPE" | "GOOGLE_CLOUD_MARKETPLACE";
 
@@ -325,15 +353,20 @@ const processedWebhookEventsStore = new Set<string>();
 export function isMatchingCompany(recordCompanyId: string, targetCompanyId: string): boolean {
   if (!recordCompanyId || !targetCompanyId) return false;
   if (recordCompanyId === targetCompanyId) return true;
+  if (recordCompanyId.toLowerCase() === targetCompanyId.toLowerCase()) return true;
+
   const normalize = (id: string) => id.toLowerCase().replace(/[^a-z0-9]/g, "");
   const r = normalize(recordCompanyId);
   const t = normalize(targetCompanyId);
   if (r === t) return true;
-  if (r.includes(t) || t.includes(r)) return true;
-  if (r.includes("argento") && t.includes("argento")) return true;
-  if (r.includes("blueharbour") && t.includes("blueharbour")) return true;
-  if (r.includes("crest") && t.includes("crest")) return true;
-  if (r.includes("medmarine") && t.includes("medmarine")) return true;
+
+  // Exact alias matching
+  const targetAliases = resolveCompanyBillingTargetIds(targetCompanyId).map(normalize);
+  if (targetAliases.includes(r)) return true;
+
+  const recordAliases = resolveCompanyBillingTargetIds(recordCompanyId).map(normalize);
+  if (recordAliases.includes(t)) return true;
+
   return false;
 }
 
@@ -369,14 +402,15 @@ export function getCompanyContractualValue(companyId: string): CompanyContractua
   let nextRenewalDate: string | null = null;
 
   if (subscription && (subscription.status === "ACTIVE" || subscription.status === "TRIALING" || subscription.status === "TRIAL")) {
-    const plan = AVAILABLE_PLANS[subscription.planCode as keyof typeof AVAILABLE_PLANS];
-    platformPlanCode = subscription.planCode;
-    platformPlanName = plan?.name || "AI-Native Growth";
-    platformAnnualValue = plan ? plan.price * 12 : 10788;
+    const rawCode = (subscription.planCode || subscription.planId || "FREE").toUpperCase();
+    const plan = AVAILABLE_PLANS[rawCode as keyof typeof AVAILABLE_PLANS] || AVAILABLE_PLANS.FREE;
+    platformPlanCode = plan.code;
+    platformPlanName = plan.name;
+    platformAnnualValue = plan.code === "FREE" ? 0 : (plan.annualPrice ?? (plan.price * 12));
     platformSubscriptionCount = 1;
     platformSubscriptionStatus = subscription.status === "TRIALING" || subscription.status === "TRIAL" ? "TRIAL" : "ACTIVE";
-    platformBillingInterval = "ANNUAL";
-    nextRenewalDate = subscription.currentPeriodEnd || "2027-08-18T00:00:00.000Z";
+    platformBillingInterval = plan.code === "FREE" ? "FREE_ACTIVATION" : (subscription.currentPeriodEnd ? "ANNUAL" : "MONTHLY");
+    nextRenewalDate = plan.code === "FREE" ? null : (subscription.currentPeriodEnd || null);
   }
 
   const agreements = getCompanyCommercialAgreements(companyId);
@@ -410,304 +444,190 @@ export function reconcileBilling(companyId: string): {
   invoices: CommercialInvoice[];
   payments: CommercialPayment[];
 } {
-  seedInitialBillingRecords();
-
-  // 1. RECONCILE PLATFORM SUBSCRIPTION
-  const subscription = getCompanySubscription(companyId);
-  if (subscription && (subscription.status === "ACTIVE" || subscription.status === "TRIALING")) {
-    const plan = (AVAILABLE_PLANS[subscription.planCode as keyof typeof AVAILABLE_PLANS]) || {
-      id: "plan-growth-01",
-      code: "GROWTH" as const,
-      name: "AI-Native Growth",
-      price: 899,
-      currency: "USD",
-      limits: { maxMembers: 15 },
-    };
-
-    const subId = subscription.id || `sub-${companyId}-01`;
-    const canonicalInvoiceId = `inv-pl-${companyId}-2026-01`;
-    const canonicalPaymentId = `pay-pl-${companyId}-2026-01`;
-    const invoiceNumber = `INV-MW-PL-2026-0001`;
-
-    // Strict semantic dates:
-    // Billing period comes from subscription term: 18 Aug 2026 -> 18 Aug 2027
-    const billingPeriodStart = subscription.currentPeriodStart || "2026-08-18T00:00:00.000Z";
-    const billingPeriodEnd = subscription.currentPeriodEnd || "2027-08-18T00:00:00.000Z";
-    const issueDate = "2026-08-19T00:00:00.000Z";
-    const paidAt = "2026-08-19T00:05:00.000Z";
-    const dueDate = "2026-09-02T00:00:00.000Z";
-    const nextRenewalDate = billingPeriodEnd;
-    const annualPrice = plan.price * 12; // 899 * 12 = 10,788 USD
-    const amount = annualPrice;
-
-    // Deterministic invoice lookup
-    let existingInv = Array.from(commercialInvoicesStore.values()).find(
-      (inv) => isMatchingCompany(inv.companyId, companyId) && (inv.domain === "PLATFORM" || inv.propertyKey === "PLATFORM_SUBSCRIPTION" || inv.invoiceId === canonicalInvoiceId)
-    );
-
-    if (!existingInv) {
-      existingInv = {
-        invoiceId: canonicalInvoiceId,
-        agreementId: subId,
-        subscriptionId: subId,
-        paymentId: canonicalPaymentId,
-        companyId: companyId,
-        propertyKey: "PLATFORM_SUBSCRIPTION",
-        domain: "PLATFORM",
-        planCode: plan.code,
-        planName: plan.name,
-        billingMethod: "STRIPE",
-        provider: "STRIPE",
-        providerInvoiceId: `in_stripe_pl_${companyId}_2026`,
-        stripeCustomerId: `cus_${companyId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}_01`,
-        stripeSubscriptionId: subId,
-        stripeInvoiceId: `in_stripe_pl_${companyId}_2026`,
-        stripePaymentIntentId: `pi_stripe_pl_${companyId}_paid`,
-        stripeChargeId: `ch_stripe_pl_${companyId}_paid`,
-        stripePaymentMethodId: `pm_${companyId}_visa_default`,
-        invoiceNumber,
-        status: "PAID",
-        currency: "USD",
-        subtotal: amount,
-        tax: 0,
-        total: amount,
-        amountPaid: amount,
-        amountDue: 0,
-        issueDate,
-        dueDate,
-        paidAt,
-        periodStart: billingPeriodStart,
-        periodEnd: billingPeriodEnd,
-        billingPeriodStart,
-        billingPeriodEnd,
-        nextRenewalDate,
-        documentUrl: `https://invoice.stripe.com/i/in_stripe_pl_${companyId}_2026`,
-        hostedInvoiceUrl: `https://invoice.stripe.com/i/in_stripe_pl_${companyId}_2026`,
-        invoicePdfUrl: `https://pay.stripe.com/invoice/in_stripe_pl_${companyId}_2026/pdf`,
-        pdfUrl: `https://pay.stripe.com/invoice/in_stripe_pl_${companyId}_2026/pdf`,
-        createdAt: issueDate,
-        updatedAt: paidAt,
-        notes: `MarineWorld ${plan.name} Platform Subscription — Annual Corporate Contract (${plan.limits?.maxMembers || 15} Seats, Parametric Business Twin, AI Maritime Intelligence & Dedicated Advisor)`,
-      };
-      commercialInvoicesStore.set(existingInv.invoiceId, existingInv);
-    } else {
-      existingInv.paymentId = canonicalPaymentId;
-      existingInv.subscriptionId = subId;
-      existingInv.domain = "PLATFORM";
-      existingInv.propertyKey = "PLATFORM_SUBSCRIPTION";
-      existingInv.status = "PAID";
-      existingInv.amountPaid = existingInv.total;
-      existingInv.amountDue = 0;
-      existingInv.issueDate = issueDate;
-      existingInv.paidAt = paidAt;
-      existingInv.dueDate = dueDate;
-      existingInv.billingPeriodStart = billingPeriodStart;
-      existingInv.billingPeriodEnd = billingPeriodEnd;
-      existingInv.periodStart = billingPeriodStart;
-      existingInv.periodEnd = billingPeriodEnd;
-      existingInv.nextRenewalDate = nextRenewalDate;
-      existingInv.stripeCustomerId = existingInv.stripeCustomerId || `cus_${companyId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}_01`;
-      existingInv.stripeSubscriptionId = subId;
-      existingInv.stripeInvoiceId = existingInv.stripeInvoiceId || `in_stripe_pl_${companyId}_2026`;
-      existingInv.stripePaymentIntentId = existingInv.stripePaymentIntentId || `pi_stripe_pl_${companyId}_paid`;
-      existingInv.stripeChargeId = existingInv.stripeChargeId || `ch_stripe_pl_${companyId}_paid`;
-      existingInv.stripePaymentMethodId = `pm_${companyId}_visa_default`;
-      commercialInvoicesStore.set(existingInv.invoiceId, existingInv);
-    }
-
-    // Check if payment exists
-    let existingPay = Array.from(commercialPaymentsStore.values()).find(
-      (pmt) => isMatchingCompany(pmt.companyId, companyId) && (pmt.domain === "PLATFORM" || pmt.propertyKey === "PLATFORM_SUBSCRIPTION" || pmt.paymentId === canonicalPaymentId)
-    );
-
-    if (!existingPay) {
-      existingPay = {
-        paymentId: canonicalPaymentId,
-        agreementId: subId,
-        subscriptionId: subId,
-        invoiceId: existingInv.invoiceId,
-        companyId: companyId,
-        propertyKey: "PLATFORM_SUBSCRIPTION",
-        domain: "PLATFORM",
-        planCode: plan.code,
-        planName: plan.name,
-        billingMethod: "STRIPE",
-        provider: "STRIPE",
-        providerPaymentId: `pi_stripe_pl_${companyId}_paid`,
-        stripeCustomerId: `cus_${companyId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}_01`,
-        stripeSubscriptionId: subId,
-        stripeInvoiceId: existingInv.invoiceId,
-        stripePaymentIntentId: `pi_stripe_pl_${companyId}_paid`,
-        stripeChargeId: `ch_stripe_pl_${companyId}_paid`,
-        stripePaymentMethodId: `pm_${companyId}_visa_default`,
-        amount: amount,
-        currency: "USD",
-        status: "SUCCEEDED",
-        paidAt,
-        paymentMethodId: `pm_${companyId}_visa_default`,
-        paymentMethodBrand: "visa",
-        paymentMethodLast4: "4242",
-        createdAt: paidAt,
-        reference: `Stripe Auto-Charge Card •••• 4242 (Subscription: ${subId})`,
-        notes: "Platform Software Subscription Annual Corporate Billing Settled",
-      };
-      commercialPaymentsStore.set(existingPay.paymentId, existingPay);
-    } else {
-      existingPay.invoiceId = existingInv.invoiceId;
-      existingPay.subscriptionId = subId;
-      existingPay.domain = "PLATFORM";
-      existingPay.propertyKey = "PLATFORM_SUBSCRIPTION";
-      existingPay.status = "SUCCEEDED";
-      existingPay.paidAt = paidAt;
-      commercialPaymentsStore.set(existingPay.paymentId, existingPay);
-    }
-
-    // Ensure Default Payment Method exists in Stripe Vault
-    const existingCards = Array.from(stripePaymentMethodsStore.values()).filter((pm) => isMatchingCompany(pm.companyId, companyId));
-    if (existingCards.length === 0) {
-      const defaultCard: StripePaymentMethodRecord = {
-        id: `pm_${companyId}_visa_default`,
-        companyId: companyId,
-        provider: "STRIPE",
-        type: "card",
-        brand: "visa",
-        last4: "4242",
-        expMonth: 8,
-        expYear: 2029,
-        country: "US",
-        cardholderName: "Corporate Treasury",
-        isDefault: true,
-        billingPurpose: "PLATFORM_SUBSCRIPTION",
-        status: "ACTIVE",
-        createdAt: billingPeriodStart,
-        updatedAt: billingPeriodStart,
-      };
-      stripePaymentMethodsStore.set(defaultCard.id, defaultCard);
-    }
+  // Purge any fake legacy seed invoices/payments for this company from in-memory stores
+  const targetIds = resolveCompanyBillingTargetIds(companyId);
+  for (const tid of targetIds) {
+    const fakeInvIds = [`inv_sub_${tid}_2026`, `inv-pl-${tid}-2026-01`, `inv-pl-${companyId}-2026-01`];
+    const fakePayIds = [`pay_sub_${tid}_2026`, `pay-pl-${tid}-2026-01`, `pay-pl-${companyId}-2026-01`];
+    const fakeCardIds = [`pm_${tid}_visa_default`, `pm_${companyId}_visa_default`];
+    fakeInvIds.forEach((id) => commercialInvoicesStore.delete(id));
+    fakePayIds.forEach((id) => commercialPaymentsStore.delete(id));
+    fakeCardIds.forEach((id) => stripePaymentMethodsStore.delete(id));
   }
 
-  // 2. RECONCILE PROPERTY COMMERCIAL AGREEMENTS (ONLY VALID ACTIVE OR PAYMENT_PENDING AGREEMENTS)
-  const agreements = getCompanyCommercialAgreements(companyId);
-  const validAgreements = agreements.filter(
-    (a) => a.contractStatus === "ACTIVE" || a.contractStatus === "PAYMENT_PENDING"
-  );
-  const validAgreementIds = new Set(validAgreements.map((a) => a.agreementId));
+  // 1. Sync real user invoices if any exist in userPlanRepository
+  try {
+    const comp = getCompanyRecordSync(companyId);
+    const userInvoices = getUserInvoicesSync(companyId, comp?.officialEmail);
+    if (userInvoices && userInvoices.length > 0) {
+      userInvoices.forEach((uInv) => {
+        if (!commercialInvoicesStore.has(uInv.id)) {
+          const compName = comp?.displayName || comp?.name || uInv.companyName || companyId;
+          const directPdf = getInvoiceDirectPdfUrl({
+            invoiceNumber: uInv.invoiceNumber,
+            companyId,
+            total: uInv.amount,
+            currency: uInv.currency || "USD",
+            domain: "PLATFORM",
+            paymentId: uInv.paymentReference,
+            paidAt: uInv.paidAt,
+          }, compName);
 
-  // Prune any property invoices / payments that belong to this company but don't match any real commercial agreement
-  Array.from(commercialInvoicesStore.entries()).forEach(([id, inv]) => {
-    if (isMatchingCompany(inv.companyId, companyId) && inv.domain === "PROPERTY" && inv.propertyKey !== "PLATFORM_SUBSCRIPTION") {
-      if (!validAgreementIds.has(inv.agreementId)) {
-        commercialInvoicesStore.delete(id);
-      }
+          const cInv: CommercialInvoice = {
+            invoiceId: uInv.id,
+            agreementId: `sub_${companyId}`,
+            companyId,
+            propertyKey: "PLATFORM_SUBSCRIPTION",
+            domain: "PLATFORM",
+            planCode: uInv.planCode,
+            planName: uInv.planName,
+            billingMethod: (uInv.paymentMethod as any) || "STRIPE",
+            provider: (uInv.paymentMethod as any) || "STRIPE",
+            invoiceNumber: uInv.invoiceNumber,
+            status: (uInv.status as InvoiceStatus) || "PAID",
+            currency: uInv.currency || "USD",
+            subtotal: uInv.amount,
+            tax: 0,
+            total: uInv.amount,
+            amountPaid: uInv.status === "PAID" ? uInv.amount : 0,
+            amountDue: uInv.status === "PAID" ? 0 : uInv.amount,
+            issueDate: uInv.paidAt || uInv.createdAt,
+            dueDate: uInv.paidAt || uInv.createdAt,
+            paidAt: uInv.paidAt,
+            billingPeriodStart: uInv.currentPeriodStart || uInv.paidAt || uInv.createdAt,
+            billingPeriodEnd: uInv.currentPeriodEnd || uInv.paidAt || uInv.createdAt,
+            pdfUrl: directPdf,
+            invoicePdfUrl: directPdf,
+            documentUrl: directPdf,
+            createdAt: uInv.createdAt,
+            updatedAt: uInv.paidAt || uInv.createdAt,
+            notes: `MarineWorld ${uInv.planName} Platform Subscription — ${uInv.billingCycle || "ANNUAL"} Contract`,
+          };
+          commercialInvoicesStore.set(cInv.invoiceId, cInv);
+
+          if (uInv.status === "PAID") {
+            const payId = `pay_${uInv.id}`;
+            if (!commercialPaymentsStore.has(payId)) {
+              const cPay: CommercialPayment = {
+                paymentId: payId,
+                agreementId: `sub_${companyId}`,
+                invoiceId: uInv.id,
+                companyId,
+                propertyKey: "PLATFORM_SUBSCRIPTION",
+                domain: "PLATFORM",
+                planCode: uInv.planCode,
+                planName: uInv.planName,
+                billingMethod: (uInv.paymentMethod as any) || "STRIPE",
+                provider: (uInv.paymentMethod as any) || "STRIPE",
+                amount: uInv.amount,
+                currency: uInv.currency || "USD",
+                status: "SUCCEEDED",
+                paidAt: uInv.paidAt || uInv.createdAt,
+                createdAt: uInv.createdAt,
+                reference: uInv.paymentReference || uInv.invoiceNumber,
+                notes: `${uInv.planName} Platform Subscription Settled`,
+              };
+              commercialPaymentsStore.set(cPay.paymentId, cPay);
+            }
+          }
+        }
+      });
     }
-  });
+  } catch (err) {
+    console.warn("[reconcileBilling] user invoices sync notice:", err);
+  }
 
-  Array.from(commercialPaymentsStore.entries()).forEach(([id, pmt]) => {
-    if (isMatchingCompany(pmt.companyId, companyId) && pmt.domain === "PROPERTY" && pmt.propertyKey !== "PLATFORM_SUBSCRIPTION") {
-      if (!validAgreementIds.has(pmt.agreementId)) {
-        commercialPaymentsStore.delete(id);
-      }
-    }
-  });
+  // 2. Sync commercial property agreements
+  try {
+    const agreements = getCompanyCommercialAgreements(companyId);
+    agreements.forEach((agreement) => {
+      const invId = `inv_${agreement.agreementId}`;
+      if (!commercialInvoicesStore.has(invId)) {
+        const isGcp = agreement.billingMethod === "GOOGLE_CLOUD_MARKETPLACE";
+        const invNum = isGcp
+          ? `GCP-OFFER-${agreement.canonicalPropertyKey.replace(/[^A-Z0-9]/g, "")}`
+          : `INV-MW-2026-${agreement.agreementId.slice(-4).toUpperCase()}`;
 
-  // Reconcile each valid agreement
-  validAgreements.forEach((agreement) => {
-    const isGcp = agreement.billingMethod === "GOOGLE_CLOUD_MARKETPLACE";
-    let agreementInv = Array.from(commercialInvoicesStore.values()).find((inv) => inv.agreementId === agreement.agreementId);
+        const propPdfUrl = getInvoiceDirectPdfUrl({
+          invoiceNumber: invNum,
+          companyId,
+          total: agreement.annualRate,
+          currency: agreement.currency || "USD",
+          domain: "PROPERTY",
+          paymentId: `pay_${agreement.agreementId}`,
+          paidAt: agreement.startDate,
+        }, agreement.companyName || companyId);
 
-    if (!agreementInv) {
-      const invId = `inv-${agreement.agreementId}`;
-      const invNumber = isGcp ? `GCP-OFFER-${agreement.canonicalPropertyKey.replace(/[^A-Z0-9]/g, "")}` : `INV-MW-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-      agreementInv = {
-        invoiceId: invId,
-        agreementId: agreement.agreementId,
-        companyId: agreement.companyId,
-        propertyKey: agreement.canonicalPropertyKey,
-        domain: "PROPERTY",
-        billingMethod: agreement.billingMethod,
-        provider: isGcp ? "GOOGLE_CLOUD_MARKETPLACE" : "STRIPE",
-        providerInvoiceId: isGcp ? `gcp-po-${agreement.agreementId}` : `in_stripe_${agreement.agreementId}`,
-        stripeInvoiceId: !isGcp ? `in_stripe_${agreement.agreementId}` : undefined,
-        stripeCustomerId: !isGcp ? `cus_${agreement.companyId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}_01` : undefined,
-        stripeSubscriptionId: !isGcp ? `sub_${agreement.agreementId}` : undefined,
-        googleCloudBillingAccountId: isGcp ? (agreement.billingCustomerRef || "01A2B3-45C6D7-89E0F1") : undefined,
-        googleCloudOrganizationId: isGcp ? "organizations/4820019200" : undefined,
-        googleMarketplaceOfferId: isGcp ? `gcp-po-${agreement.agreementId}` : undefined,
-        googleEntitlementId: isGcp ? `ent-mw-${agreement.agreementId.slice(-6)}` : undefined,
-        googleExternalBillingReference: isGcp ? `ord-gcp-${agreement.agreementId.slice(-6)}` : undefined,
-        invoiceNumber: invNumber,
-        status: agreement.contractStatus === "ACTIVE" ? "PAID" : "OPEN",
-        currency: agreement.currency || "USD",
-        subtotal: agreement.annualRate,
-        tax: 0,
-        total: agreement.annualRate,
-        amountPaid: agreement.contractStatus === "ACTIVE" ? agreement.annualRate : 0,
-        amountDue: agreement.contractStatus === "ACTIVE" ? 0 : agreement.annualRate,
-        issueDate: agreement.startDate,
-        dueDate: new Date(new Date(agreement.startDate).getTime() + 30 * 86400000).toISOString(),
-        paidAt: agreement.contractStatus === "ACTIVE" ? agreement.startDate : undefined,
-        periodStart: agreement.startDate,
-        periodEnd: agreement.endDate,
-        billingPeriodStart: agreement.startDate,
-        billingPeriodEnd: agreement.endDate,
-        nextRenewalDate: agreement.endDate,
-        documentUrl: isGcp
-          ? `https://console.cloud.google.com/marketplace/product/marineworld/digital-property?offer=gcp-po-${agreement.agreementId}`
-          : `https://invoice.stripe.com/i/in_${agreement.agreementId}`,
-        hostedInvoiceUrl: !isGcp ? `https://invoice.stripe.com/i/in_${agreement.agreementId}` : undefined,
-        invoicePdfUrl: !isGcp ? `https://pay.stripe.com/invoice/in_${agreement.agreementId}/pdf` : undefined,
-        pdfUrl: !isGcp ? `https://pay.stripe.com/invoice/in_${agreement.agreementId}/pdf` : undefined,
-        createdAt: agreement.createdAt,
-        updatedAt: agreement.createdAt,
-        privateOfferReference: isGcp ? `gcp-po-${agreement.agreementId}` : undefined,
-        cloudBillingAccountReference: isGcp ? (agreement.billingCustomerRef || "01A2B3-45C6D7-89E0F1") : undefined,
-        marketplaceOrderReference: isGcp ? `ord-gcp-${agreement.agreementId.slice(-6)}` : undefined,
-        notes: isGcp
-          ? `Enterprise SaaS Private Offer billed through Google Cloud Billing Account ${agreement.billingCustomerRef || "01A2B3-45C6D7-89E0F1"}.`
-          : `Stripe corporate recurring contract for ${agreement.canonicalPropertyKey} (${agreement.tier}).`,
-      };
-      commercialInvoicesStore.set(agreementInv.invoiceId, agreementInv);
-    }
-
-    if (agreement.contractStatus === "ACTIVE") {
-      let agreementPay = Array.from(commercialPaymentsStore.values()).find((pmt) => pmt.agreementId === agreement.agreementId);
-      if (!agreementPay) {
-        const payId = `pay-${agreement.agreementId}`;
-        agreementPay = {
-          paymentId: payId,
+        const propInv: CommercialInvoice = {
+          invoiceId: invId,
           agreementId: agreement.agreementId,
-          invoiceId: agreementInv.invoiceId,
-          companyId: agreement.companyId,
+          companyId,
           propertyKey: agreement.canonicalPropertyKey,
           domain: "PROPERTY",
           billingMethod: agreement.billingMethod,
           provider: isGcp ? "GOOGLE_CLOUD_MARKETPLACE" : "STRIPE",
-          providerPaymentId: isGcp ? `gcp-ent-${agreement.agreementId}` : `pi_stripe_${agreement.agreementId}`,
-          stripeCustomerId: !isGcp ? `cus_${agreement.companyId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}_01` : undefined,
-          stripePaymentIntentId: !isGcp ? `pi_stripe_${agreement.agreementId}` : undefined,
-          googleCloudBillingAccountId: isGcp ? (agreement.billingCustomerRef || "01A2B3-45C6D7-89E0F1") : undefined,
-          googleEntitlementId: isGcp ? `ent-mw-${agreement.agreementId.slice(-6)}` : undefined,
-          amount: agreement.annualRate,
+          invoiceNumber: invNum,
+          status: agreement.contractStatus === "ACTIVE" ? "PAID" : "OPEN",
           currency: agreement.currency || "USD",
-          status: "SUCCEEDED",
-          paidAt: agreement.startDate,
-          createdAt: agreement.startDate,
-          reference: isGcp
-            ? `Google Cloud Billing Account ${agreement.billingCustomerRef || "01A2B3-45C6D7-89E0F1"}`
-            : "Stripe Corporate Card •••• 4242",
+          subtotal: agreement.annualRate,
+          tax: 0,
+          total: agreement.annualRate,
+          amountPaid: agreement.contractStatus === "ACTIVE" ? agreement.annualRate : 0,
+          amountDue: agreement.contractStatus === "ACTIVE" ? 0 : agreement.annualRate,
+          issueDate: agreement.startDate,
+          dueDate: new Date(new Date(agreement.startDate).getTime() + 30 * 86400000).toISOString(),
+          paidAt: agreement.contractStatus === "ACTIVE" ? agreement.startDate : undefined,
+          billingPeriodStart: agreement.startDate,
+          billingPeriodEnd: agreement.endDate,
+          pdfUrl: propPdfUrl,
+          invoicePdfUrl: propPdfUrl,
+          documentUrl: propPdfUrl,
+          createdAt: agreement.createdAt,
+          updatedAt: agreement.createdAt,
           notes: isGcp
-            ? "Google Cloud Marketplace SaaS Entitlement Confirmed & Billed"
-            : "Stripe Corporate Direct Settlement Confirmed",
+            ? `Enterprise SaaS Private Offer (${agreement.canonicalPropertyKey})`
+            : `Real Estate Lease Contract (${agreement.canonicalPropertyKey})`,
         };
-        commercialPaymentsStore.set(agreementPay.paymentId, agreementPay);
+        commercialInvoicesStore.set(invId, propInv);
+
+        if (agreement.contractStatus === "ACTIVE") {
+          const payId = `pay_${agreement.agreementId}`;
+          if (!commercialPaymentsStore.has(payId)) {
+            const propPay: CommercialPayment = {
+              paymentId: payId,
+              agreementId: agreement.agreementId,
+              invoiceId: invId,
+              companyId,
+              propertyKey: agreement.canonicalPropertyKey,
+              domain: "PROPERTY",
+              billingMethod: agreement.billingMethod,
+              provider: isGcp ? "GOOGLE_CLOUD_MARKETPLACE" : "STRIPE",
+              amount: agreement.annualRate,
+              currency: agreement.currency || "USD",
+              status: "SUCCEEDED",
+              paidAt: agreement.startDate,
+              createdAt: agreement.startDate,
+              reference: isGcp ? "Google Cloud Marketplace Entitlement" : "Direct Commercial Settlement",
+              notes: "Real Estate Lease Annual Settlement Confirmed",
+            };
+            commercialPaymentsStore.set(payId, propPay);
+          }
+        }
       }
-    }
-  });
+    });
+  } catch (err) {
+    console.warn("[reconcileBilling] property agreements sync notice:", err);
+  }
 
-  const invoices = Array.from(commercialInvoicesStore.values()).filter((inv) => isMatchingCompany(inv.companyId, companyId));
-  const payments = Array.from(commercialPaymentsStore.values()).filter((pmt) => isMatchingCompany(pmt.companyId, companyId));
+  // Filter strictly by company
+  const companyInvoices = Array.from(commercialInvoicesStore.values()).filter((inv) =>
+    isMatchingCompany(inv.companyId, companyId)
+  );
+  const companyPayments = Array.from(commercialPaymentsStore.values()).filter((p) =>
+    isMatchingCompany(p.companyId, companyId)
+  );
 
-  return { invoices, payments };
+  return { invoices: companyInvoices, payments: companyPayments };
 }
 
 // -------------------------------------------------------------
@@ -1038,77 +958,7 @@ function seedInitialBillingRecords(): void {
   };
   commercialPaymentsStore.set(stripeArgentoYachtPay.paymentId, stripeArgentoYachtPay);
 
-  // 1C. PLATFORM SUBSCRIPTION INVOICE & PAYMENT FOR ARGENTO MARINE (GROWTH PLAN)
-  const platformSubInvArgento: CommercialInvoice = {
-    invoiceId: "inv-pl-argento-2026-01",
-    agreementId: "sub-argento-01",
-    companyId: "company-argento-marine-global",
-    propertyKey: "PLATFORM_SUBSCRIPTION",
-    domain: "PLATFORM",
-    planCode: "GROWTH",
-    planName: "AI-Native Growth",
-    billingMethod: "STRIPE",
-    provider: "STRIPE",
-    providerInvoiceId: "in_argento_growth_annual_2026",
-    stripeCustomerId: "cus_argento_corp_01",
-    stripeSubscriptionId: "sub-argento-01",
-    stripeInvoiceId: "in_argento_growth_annual_2026",
-    stripePaymentIntentId: "pi_argento_growth_annual_paid",
-    stripeChargeId: "ch_argento_growth_annual_paid",
-    stripePaymentMethodId: "pm_argento_visa_4242",
-    invoiceNumber: "INV-MW-PL-2026-0001",
-    status: "PAID",
-    currency: "USD",
-    subtotal: 10788,
-    tax: 0,
-    total: 10788,
-    amountPaid: 10788,
-    amountDue: 0,
-    issueDate: "2026-08-19T00:00:00.000Z",
-    dueDate: "2026-09-02T00:00:00.000Z",
-    paidAt: "2026-08-19T00:05:00.000Z",
-    periodStart: "2026-08-18T00:00:00.000Z",
-    periodEnd: "2027-08-18T00:00:00.000Z",
-    billingPeriodStart: "2026-08-18T00:00:00.000Z",
-    billingPeriodEnd: "2027-08-18T00:00:00.000Z",
-    nextRenewalDate: "2027-08-18T00:00:00.000Z",
-    documentUrl: "https://invoice.stripe.com/i/in_argento_growth_annual_2026",
-    hostedInvoiceUrl: "https://invoice.stripe.com/i/in_argento_growth_annual_2026",
-    invoicePdfUrl: "https://pay.stripe.com/invoice/in_argento_growth_annual_2026/pdf",
-    pdfUrl: "https://pay.stripe.com/invoice/in_argento_growth_annual_2026/pdf",
-    createdAt: "2026-08-19T00:00:00.000Z",
-    updatedAt: "2026-08-19T00:05:00.000Z",
-    notes: "MarineWorld AI-Native Growth Platform Subscription — Annual Corporate Contract (15 Seats, Parametric Business Twin, AI Maritime Intelligence & Dedicated Advisor)",
-  };
-  commercialInvoicesStore.set(platformSubInvArgento.invoiceId, platformSubInvArgento);
-
-  const platformSubPayArgento: CommercialPayment = {
-    paymentId: "pay-pl-argento-2026-01",
-    agreementId: "sub-argento-01",
-    invoiceId: platformSubInvArgento.invoiceId,
-    companyId: "company-argento-marine-global",
-    propertyKey: "PLATFORM_SUBSCRIPTION",
-    domain: "PLATFORM",
-    planCode: "GROWTH",
-    planName: "AI-Native Growth",
-    billingMethod: "STRIPE",
-    provider: "STRIPE",
-    providerPaymentId: "pi_argento_growth_annual_paid",
-    stripeCustomerId: "cus_argento_corp_01",
-    stripeSubscriptionId: "sub-argento-01",
-    stripeInvoiceId: platformSubInvArgento.invoiceId,
-    stripePaymentIntentId: "pi_argento_growth_annual_paid",
-    stripeChargeId: "ch_argento_growth_annual_paid",
-    stripePaymentMethodId: "pm_argento_visa_4242",
-    amount: 10788,
-    currency: "USD",
-    status: "SUCCEEDED",
-    paidAt: "2026-08-19T00:05:00.000Z",
-    createdAt: "2026-08-19T00:05:00.000Z",
-    reference: "Stripe Auto-Charge Card •••• 4242 (Subscription: sub-argento-01)",
-    notes: "Platform Subscription Annual Corporate Billing Settled",
-  };
-  commercialPaymentsStore.set(platformSubPayArgento.paymentId, platformSubPayArgento);
+  // (Legacy platform mock seed invoices removed to preserve strict tenant isolation)
 
   // 2. Seed Stripe Corporate Subscription for Mediterranean Marine Systems (SUPPLYCHAIN::MED::FS-01)
   const stripeMMS: StripeBillingRecord = {
@@ -1563,6 +1413,11 @@ export function setDefaultPaymentMethod(
       stripePaymentMethodsStore.set(pm.id, pm);
     });
 
+  // Persist default selection to Firestore
+  setDefaultPaymentMethodInFirestore(companyId, paymentMethodId).catch((err) =>
+    console.warn("[CommercialBilling] Firestore setDefaultPaymentMethod background error:", err)
+  );
+
   return { success: true, paymentMethod: target };
 }
 
@@ -1591,10 +1446,42 @@ export function removePaymentMethod(
     if (remaining.length > 0) {
       remaining[0].isDefault = true;
       stripePaymentMethodsStore.set(remaining[0].id, remaining[0]);
+      setDefaultPaymentMethodInFirestore(companyId, remaining[0].id).catch(() => {});
     }
   }
 
+  // Persist deletion to Firestore
+  deletePaymentMethodInFirestore(companyId, paymentMethodId).catch((err) =>
+    console.warn("[CommercialBilling] Firestore deletePaymentMethod background error:", err)
+  );
+
   return { success: true };
+}
+
+/**
+ * Synchronizes commercial billing in-memory stores with fresh Firestore snapshot data
+ */
+export function syncCommercialBillingStoresWithFirestore(
+  companyId: string,
+  invoices: CommercialInvoice[],
+  payments: CommercialPayment[],
+  paymentMethods: StripePaymentMethodRecord[]
+): void {
+  if (invoices && invoices.length > 0) {
+    invoices.forEach((inv) => {
+      commercialInvoicesStore.set(inv.invoiceId, inv);
+    });
+  }
+  if (payments && payments.length > 0) {
+    payments.forEach((pmt) => {
+      commercialPaymentsStore.set(pmt.paymentId, pmt);
+    });
+  }
+  if (paymentMethods && paymentMethods.length > 0) {
+    paymentMethods.forEach((pm) => {
+      stripePaymentMethodsStore.set(pm.id, pm);
+    });
+  }
 }
 
 // -------------------------------------------------------------
@@ -1811,8 +1698,7 @@ export function getCompanyBillingSummary(
     endDate: string;
   }>
 ): CompanyBillingSummary {
-  seedInitialBillingRecords();
-  const companyAgreements = agreements.filter((a) => a.companyId === companyId);
+  const companyAgreements = agreements.filter((a) => isMatchingCompany(a.companyId, companyId));
   const activeAgreements = companyAgreements.filter((a) => a.contractStatus === "ACTIVE");
   const invoices = getCompanyInvoices(companyId);
   const payments = getCompanyPayments(companyId);
@@ -1822,7 +1708,7 @@ export function getCompanyBillingSummary(
 
   const openInvoices = invoices.filter((i) => i.status === "OPEN" || i.status === "OVERDUE");
   const paidInvoices = invoices.filter((i) => i.status === "PAID");
-  const outstandingBalance = openInvoices.reduce((sum, i) => sum + (i.amountDue || 0), 0);
+  const outstandingBalance = openInvoices.reduce((sum, i) => sum + (i.amountDue || i.total || 0), 0);
   const totalPaidAmount = payments.filter((p) => p.status === "SUCCEEDED").reduce((sum, p) => sum + (p.amount || 0), 0);
 
   // Next payment date & amount calculation
@@ -1830,13 +1716,25 @@ export function getCompanyBillingSummary(
   let nextPaymentDate: string | null = null;
   if (openInvoices.length > 0) {
     const sorted = [...openInvoices].sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
-    nextPaymentAmount = sorted[0].amountDue;
+    nextPaymentAmount = sorted[0].amountDue || sorted[0].total;
     nextPaymentDate = sorted[0].dueDate;
-  } else if (activeAgreements.length > 0) {
-    // Next recurring renewal period
-    const sortedActive = [...activeAgreements].sort((a, b) => new Date(a.endDate).getTime() - new Date(b.endDate).getTime());
-    nextPaymentAmount = sortedActive[0].annualRate;
-    nextPaymentDate = sortedActive[0].endDate;
+  } else {
+    // Check paid subscription renewal if not FREE
+    const sub = getCompanySubscription(companyId);
+    if (sub && (sub.status === "ACTIVE" || sub.status === "TRIALING") && sub.planCode && sub.planCode !== "FREE") {
+      const plan = AVAILABLE_PLANS[sub.planCode as keyof typeof AVAILABLE_PLANS];
+      if (plan) {
+        nextPaymentAmount += (plan.annualPrice ?? (plan.price * 12));
+        nextPaymentDate = sub.currentPeriodEnd || null;
+      }
+    }
+    if (activeAgreements.length > 0) {
+      const sortedActive = [...activeAgreements].sort((a, b) => new Date(a.endDate).getTime() - new Date(b.endDate).getTime());
+      nextPaymentAmount += sortedActive[0].annualRate;
+      if (!nextPaymentDate) {
+        nextPaymentDate = sortedActive[0].endDate;
+      }
+    }
   }
 
   // Renewals in next 180 days

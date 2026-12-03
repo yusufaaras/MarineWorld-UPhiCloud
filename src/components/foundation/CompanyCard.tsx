@@ -22,7 +22,7 @@ export function CompanyCard({
   const isAnchor = isCompanyAnchor(company);
   const twin = company.aiStatus === "twin";
   const companySlug = company.slug ?? company.id;
-  const initials = formatAvatarInitials(company.initials, company.displayName || company.name);
+  const initials = formatAvatarInitials(company.initials, company.displayName || company.name || "CO");
 
   return (
     <article className="group relative flex h-full flex-col rounded-card-lg border border-line bg-white p-6 transition-all duration-300 ease-digi hover:-translate-y-0.5 hover:border-royal/40 hover:shadow-[0_12px_32px_rgba(17,17,19,0.06)]">
@@ -95,16 +95,18 @@ export function CompanyCard({
         </div>
       ) : null}
 
-      <ul className="mt-4 flex flex-wrap gap-1.5" aria-label="Capabilities">
-        {company.capabilities.map((cap) => (
-          <li
-            key={cap}
-            className="rounded-full border border-line bg-canvas px-2.5 py-1 text-[11px] text-stone"
-          >
-            {cap}
-          </li>
-        ))}
-      </ul>
+      {Array.isArray(company.capabilities) && company.capabilities.length > 0 && (
+        <ul className="mt-4 flex flex-wrap gap-1.5" aria-label="Capabilities">
+          {company.capabilities.map((cap) => (
+            <li
+              key={cap}
+              className="rounded-full border border-line bg-canvas px-2.5 py-1 text-[11px] text-stone"
+            >
+              {cap}
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="mt-auto flex items-center justify-between border-t border-linesoft pt-4">
         <span className="flex items-center gap-2 font-sans text-[11px] font-semibold uppercase tracking-wider text-stone">

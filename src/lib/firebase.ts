@@ -80,5 +80,58 @@ if (typeof window !== "undefined" && firebaseConfig.measurementId) {
 
 export const analytics = analyticsInstance;
 
+/**
+ * Recursively cleans payloads for Firestore, stripping undefined fields and converting undefined in arrays.
+ * Guarantees Firestore setDoc / updateDoc never encounters 'Unsupported field value: undefined'.
+ */
+export function cleanFirestorePayload<T>(obj: T): T {
+  if (obj === null || obj === undefined) {
+    return null as any;
+  }
+  try {
+    const jsonStr = JSON.stringify(obj, (_, value) => {
+      if (typeof value === "function") return undefined;
+      return value;
+    });
+    if (!jsonStr) return null as any;
+    const parsed = JSON.parse(jsonStr);
+
+    const sanitize = (val: any): any => {
+      if (val === null || val === undefined) return null;
+      if (Array.isArray(val)) {
+        return val.filter((item) => item !== null && item !== undefined).map(sanitize);
+      }
+      if (typeof val === "object" && !(val instanceof Date)) {
+        const out: any = {};
+        for (const [k, v] of Object.entries(val)) {
+          if (v !== undefined) {
+            out[k] = sanitize(v);
+          }
+        }
+        return out;
+      }
+      return val;
+    };
+
+    return sanitize(parsed);
+  } catch {
+    if (Array.isArray(obj)) {
+      return (obj as any[])
+        .filter((item) => item !== undefined && item !== null)
+        .map((item) => cleanFirestorePayload(item)) as any;
+    }
+    if (typeof obj === "object" && !(obj instanceof Date)) {
+      const result: any = {};
+      for (const [key, value] of Object.entries(obj as any)) {
+        if (value !== undefined && typeof value !== "function") {
+          result[key] = cleanFirestorePayload(value);
+        }
+      }
+      return result;
+    }
+    return obj;
+  }
+}
+
 export default app;
 

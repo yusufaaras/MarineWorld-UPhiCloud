@@ -29,8 +29,15 @@ import {
   Send,
   MessageSquare,
   FileText,
+  BookmarkPlus,
+  CheckSquare,
+  Square,
 } from "lucide-react";
+import { PinToCollectionModal, PinItemTarget } from "@/components/workspace/PinToCollectionModal";
+import { AddItemsToCollectionModal } from "@/components/workspace/AddItemsToCollectionModal";
+import { AddByDigitalIdModal } from "@/components/workspace/AddByDigitalIdModal";
 import { MyInquiriesWorkspaceModule } from "@/components/workspace/MyInquiriesWorkspaceModule";
+import { LogoMark } from "@/components/digione/icons";
 import { getUserInquiries, subscribeToUserInquiries } from "@/services/inquiryService";
 import {
   subscribeToUserSavedItems,
@@ -129,6 +136,7 @@ export function PersonalWorkspacePage({
 
   // Saved Products Search & Filter & Offer Modal State
   const [productSearchQuery, setProductSearchQuery] = useState("");
+  const [isAddByDigitalIdOpen, setIsAddByDigitalIdOpen] = useState(false);
   const [productSortBy, setProductSortBy] = useState<"recent" | "name" | "company">("recent");
   const [openProductMenuId, setOpenProductMenuId] = useState<string | null>(null);
   const [offerModalOffering, setOfferModalOffering] = useState<CompanyOffering | null>(null);
@@ -197,6 +205,14 @@ export function PersonalWorkspacePage({
     suggestedAction?: string;
   } | null>(null);
   const [aiConnectSent, setAIConnectSent] = useState(false);
+
+  // Pin & Batch Selection State
+  const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinModalItems, setPinModalItems] = useState<PinItemTarget[]>([]);
+  const [addItemsToColModalOpen, setAddItemsToColModalOpen] = useState(false);
 
   const handleOpenAIModal = (
     type: "PRODUCT" | "SERVICE" | "COMPANY",
@@ -421,11 +437,21 @@ export function PersonalWorkspacePage({
   };
 
   const accessCtx = resolveAccessContext(authSession);
+  const isEcosystemUser =
+    accessCtx.contextType === "ECOSYSTEM_ORGANIZATION" ||
+    Boolean(
+      authSession.email &&
+        (authSession.email.trim().toLowerCase() === "setup.sirena-ecosystem@marineworld.city" ||
+          authSession.email.trim().toLowerCase() === "ecosystem@sirenayachts.com")
+    ) ||
+    Boolean(authSession.uid && authSession.uid.startsWith("usr-eco-"));
+
   const isCompanyUser =
-    accessCtx.contextType === "COMPANY" ||
-    accessCtx.activeOrganization?.organizationType === "COMPANY" ||
-    Boolean(authSession.uid && getUserMemberships(authSession.uid).some((m) => m.organizationType === "COMPANY"));
-  const isPersonalUser = accessCtx.isAuthenticated && accessCtx.personalUser !== null && !isCompanyUser;
+    !isEcosystemUser &&
+    (accessCtx.contextType === "COMPANY" ||
+      accessCtx.activeOrganization?.organizationType === "COMPANY" ||
+      Boolean(authSession.uid && getUserMemberships(authSession.uid).some((m) => m.organizationType === "COMPANY")));
+  const isPersonalUser = accessCtx.isAuthenticated && accessCtx.personalUser !== null && !isCompanyUser && !isEcosystemUser;
 
   const navigateTo = (path: string) => {
     if (onNavigate) {
@@ -436,17 +462,11 @@ export function PersonalWorkspacePage({
     }
   };
 
-  // STRICT GUARD: Company accounts must NEVER view visitor workspace, immediately route to Studio
+  // In Personal Workspace, personal collections and bookmarks are curated by the visitor/user.
+  // We do NOT block company users from managing their personal curations and saved maritime portfolios here.
   useEffect(() => {
-    if (isCompanyUser) {
-      if (onNavigate) {
-        onNavigate("/studio");
-      } else {
-        window.history.replaceState({}, "", "/studio");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      }
-    }
-  }, [isCompanyUser, onNavigate]);
+    // Only route ecosystem users if strictly required, or let them stay if explicitly visiting personal workspace
+  }, []);
 
   const reloadData = async () => {
     const current = getCurrentAuthSession();
@@ -496,17 +516,6 @@ export function PersonalWorkspacePage({
   };
 
   useEffect(() => {
-    const current = getCurrentAuthSession();
-    if (current.uid) {
-      const memberships = getUserMemberships(current.uid);
-      const activeCtx = getActiveOrganizationContext(current.uid);
-      const companyId = activeCtx?.companyId || (memberships.length > 0 ? memberships[0]?.companyId : null);
-      if (companyId) {
-        navigateTo("/studio");
-        return;
-      }
-    }
-
     reloadData();
     const unsubWorkspace = subscribeToPersonalWorkspace(() => {
       reloadData();
@@ -692,17 +701,19 @@ export function PersonalWorkspacePage({
       >
         <header className="border-b border-line bg-white sticky top-0 z-30">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div
-              onClick={() => navigateTo("/")}
-              className="flex items-center gap-2.5 cursor-pointer group"
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo("/");
+              }}
+              className="flex items-center gap-2.5 cursor-pointer group text-graphite hover:opacity-85 transition-opacity"
             >
-              <div className="w-8 h-8 rounded-lg bg-royal flex items-center justify-center text-white shadow-xs">
-                <Shield className="w-4 h-4" />
-              </div>
-              <span className="font-extrabold text-base tracking-tight text-graphite">
+              <LogoMark className="h-6 w-2 text-graphite shrink-0" />
+              <span className="font-sans text-[16px] font-bold tracking-tight text-graphite">
                 MarineWorld.City
               </span>
-            </div>
+            </a>
 
             <div className="flex items-center gap-3 text-xs">
               <button
@@ -771,20 +782,19 @@ export function PersonalWorkspacePage({
       {/* Standalone Personal Workspace Header: MarineWorld.City   <displayName> ▾ */}
       <header className="border-b border-line bg-white sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div
-            onClick={() => {
-              setActiveTab("overview");
-              navigateTo("/workspace");
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo("/");
             }}
-            className="flex items-center gap-2.5 cursor-pointer group"
+            className="flex items-center gap-2.5 cursor-pointer group text-graphite hover:opacity-85 transition-opacity"
           >
-            <div className="w-8 h-8 rounded-lg bg-royal flex items-center justify-center text-white shadow-xs">
-              <Shield className="w-4 h-4" />
-            </div>
-            <span className="font-extrabold text-base tracking-tight text-graphite">
+            <LogoMark className="h-6 w-2 text-graphite shrink-0" />
+            <span className="font-sans text-[16px] font-bold tracking-tight text-graphite">
               MarineWorld.City
             </span>
-          </div>
+          </a>
 
           {/* User Profile Menu with Dropdown */}
           <div className="relative" ref={userMenuRef}>
@@ -999,11 +1009,10 @@ export function PersonalWorkspacePage({
                     setActiveTab(tab.id as any);
                     navigateTo(tab.route);
                   }}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider whitespace-nowrap transition cursor-pointer ${
-                    isActive
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider whitespace-nowrap transition cursor-pointer ${isActive
                       ? "bg-slate-900 text-white shadow-sm"
                       : "text-stone hover:text-graphite hover:bg-slate-100"
-                  }`}
+                    }`}
                 >
                   <Icon className={`w-3.5 h-3.5 ${isActive ? "text-sky-300" : "text-stone"}`} />
                   <span>{tab.label}</span>
@@ -1354,7 +1363,11 @@ export function PersonalWorkspacePage({
                       (entity as any)?.establishedYear;
                     const estYear = year
                       ? (year.toString().startsWith("Est") ? year : `Est. ${year}`)
-                      : "Est. 2018";
+                      : null;
+
+                    const compMetaTags = [sectorLabel, locationLabel, estYear].filter(
+                      (item): item is string => Boolean(item && String(item).trim())
+                    );
 
                     const shortDesc =
                       (entity as any)?.shortDescription ||
@@ -1367,18 +1380,36 @@ export function PersonalWorkspacePage({
                         : "Verified maritime ecosystem shipyard and commercial engineering enterprise.");
 
                     const companyUrl = `/companies/${(entity as any)?.slug || reference.companyId}`;
+                    const isSelected = selectedCompanyIds.includes(reference.companyId);
 
                     return (
                       <div
                         key={reference.companyId}
                         id={`card-saved-company-${reference.companyId}`}
-                        className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs hover:border-slate-300 transition"
+                        className={`bg-white border rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition shadow-2xs ${isSelected ? "border-royal ring-1 ring-royal bg-royal/5" : "border-slate-200/90 hover:border-slate-300"}`}
                       >
-                        {/* Left: Thumbnail & Info */}
-                        <div className="flex items-start sm:items-center gap-4 sm:gap-5 flex-1 min-w-0">
+                        {/* Left: Checkbox + Thumbnail & Info */}
+                        <div className="flex items-start sm:items-center gap-3 sm:gap-4 flex-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCompanyIds((prev) =>
+                                isSelected ? prev.filter((id) => id !== reference.companyId) : [...prev, reference.companyId]
+                              );
+                            }}
+                            className="text-slate-400 hover:text-royal transition p-1 shrink-0 mt-1 sm:mt-0"
+                            title={isSelected ? "Deselect" : "Select for collection"}
+                          >
+                            {isSelected ? (
+                              <CheckSquare className="w-5 h-5 text-royal" />
+                            ) : (
+                              <Square className="w-5 h-5" />
+                            )}
+                          </button>
+
                           <a
                             href={companyUrl}
-                            className="w-28 sm:w-36 h-20 sm:h-24 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-100 relative group/thumb block cursor-pointer"
+                            className="w-24 sm:w-32 h-20 sm:h-24 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-100 relative group/thumb block cursor-pointer"
                             title={`Go to ${companyName} profile`}
                           >
                             <img
@@ -1414,11 +1445,12 @@ export function PersonalWorkspacePage({
                             </a>
 
                             <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
-                              <span>{sectorLabel}</span>
-                              <span>•</span>
-                              <span>{locationLabel}</span>
-                              <span>•</span>
-                              <span>{estYear}</span>
+                              {compMetaTags.map((tag, idx) => (
+                                <React.Fragment key={idx}>
+                                  {idx > 0 && <span>•</span>}
+                                  <span>{tag}</span>
+                                </React.Fragment>
+                              ))}
                             </div>
 
                             <p className="text-xs text-slate-500 line-clamp-1">
@@ -1481,6 +1513,28 @@ export function PersonalWorkspacePage({
                             ) : (
                               <span className="font-mono text-xs text-mute">UNAVAILABLE</span>
                             )}
+
+                            {/* Pin to Collection Button */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPinModalItems([
+                                  {
+                                    id: reference.companyId,
+                                    type: "company",
+                                    name: companyName,
+                                    companyId: reference.companyId,
+                                    businessId: reference.businessId,
+                                  },
+                                ]);
+                                setPinModalOpen(true);
+                              }}
+                              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 hover:bg-royal hover:text-white hover:border-royal text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-2xs group/pin"
+                              title="Pin to Collection"
+                            >
+                              <BookmarkPlus className="w-3.5 h-3.5 text-royal group-hover/pin:text-white transition-colors" />
+                              <span className="hidden sm:inline">Pin</span>
+                            </button>
 
                             {/* More Options (...) */}
                             <div className="relative">
@@ -1605,6 +1659,16 @@ export function PersonalWorkspacePage({
                   <option value="name">Name (A-Z)</option>
                   <option value="company">Company</option>
                 </select>
+
+                <button
+                  type="button"
+                  id="btn-add-by-digital-id"
+                  onClick={() => setIsAddByDigitalIdOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f356c] hover:bg-[#0b2852] text-white text-xs font-bold transition shadow-2xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add by URL / Digital ID</span>
+                </button>
               </div>
             </div>
 
@@ -1656,8 +1720,10 @@ export function PersonalWorkspacePage({
                       comp?.displayName ||
                       comp?.name ||
                       comp?.legalName ||
+                      (entity as any)?.companyName ||
+                      (reference.companyId ? reference.companyId.replace(/-/g, " ").toUpperCase() : "") ||
                       reference.businessId ||
-                      "ARGENTO MARINE";
+                      "VERIFIED COMPANY";
 
                     const productName =
                       entity?.name ||
@@ -1670,42 +1736,106 @@ export function PersonalWorkspacePage({
                       entity?.images?.[0] ||
                       "https://images.unsplash.com/photo-1569263979104-865ab7cd8d13?auto=format&fit=crop&w=600&q=80";
 
-                    const lengthSpec =
-                      entity?.specifications?.["Length"] ||
-                      entity?.specifications?.["Overall Length"] ||
-                      entity?.specifications?.["LOA"] ||
-                      entity?.specifications?.["Length Overall"] ||
-                      entity?.specifications?.["Beam"] ||
-                      (entity as any)?.length ||
-                      "17.3 m";
+                    const rawSpecs = (entity?.specifications || (entity as any)?.keySpecifications || (entity as any)?.specs || {}) as Record<string, any>;
+                    const specEntries = Object.entries(rawSpecs).filter(
+                      ([, val]) => val !== undefined && val !== null && String(val).trim() !== ""
+                    );
 
-                    const yearSpec =
-                      entity?.specifications?.["Year"] ||
-                      entity?.specifications?.["Model Year"] ||
-                      (entity as any)?.year ||
-                      "2023";
+                    const findSpecByPatterns = (patterns: RegExp[], excludeVal?: string): string | null => {
+                      for (const rx of patterns) {
+                        const hit = specEntries.find(
+                          ([k, v]) => rx.test(k) && String(v).trim() !== excludeVal && String(v).trim().length <= 48
+                        );
+                        if (hit) return String(hit[1]).trim();
+                      }
+                      return null;
+                    };
 
-                    const category = entity?.category || entity?.productType || "Sport Yacht";
+                    const primarySpec =
+                      findSpecByPatterns([
+                        /^length\s*\(loa\)/i,
+                        /^length\s+overall/i,
+                        /\bloa\b/i,
+                        /^overall\s+length/i,
+                        /^length$/i,
+                        /^hull\s+length/i,
+                        /^beam/i,
+                        /^hull\s+beam/i,
+                        /^power\s+rating/i,
+                        /\bpower\s+output/i,
+                        /\bnominal\s+capacity/i,
+                        /\bnominal\s+voltage/i,
+                        /\bcapacity\b/i,
+                      ]) ||
+                      ((entity as any)?.length ? String((entity as any).length).trim() : null) ||
+                      findSpecByPatterns([/./]);
+
+                    const secondarySpec =
+                      findSpecByPatterns(
+                        [
+                          /^year$/i,
+                          /model\s+year/i,
+                          /build\s+year/i,
+                          /^standard\s+engines/i,
+                          /^max(imum)?\s+speed/i,
+                          /^cruising\s+speed/i,
+                          /^service\s+speed/i,
+                          /^guest\s+cabins/i,
+                          /^cabins$/i,
+                          /^hull\s+(type|form)/i,
+                          /^construction/i,
+                          /\bvoltage\b/i,
+                          /\bproduction\s+capacity/i,
+                          /^document\s+type/i,
+                        ],
+                        primarySpec || undefined
+                      ) ||
+                      ((entity as any)?.year ? String((entity as any).year).trim() : null) ||
+                      findSpecByPatterns([/./], primarySpec || undefined);
+
+                    const category = entity?.category || entity?.productType || "Marine Product";
+                    const metaTags = [category, primarySpec, secondarySpec].filter(
+                      (item): item is string => Boolean(item && item.trim())
+                    );
+
                     const shortDesc =
                       entity?.shortDescription ||
                       entity?.description ||
                       (!isAvailable
                         ? "This item is no longer available in the active catalog."
-                        : "Avant-garde maritime performance with precision engineering.");
+                        : "Verified maritime product specification.");
 
                     const productUrl = `/companies/${reference.companyId}/products?product=${entity?.slug || reference.productId}`;
+                    const isProductSelected = selectedProductIds.includes(reference.productId);
 
                     return (
                       <div
                         key={reference.productId}
                         id={`card-saved-product-${reference.productId}`}
-                        className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs hover:border-slate-300 transition"
+                        className={`bg-white border rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition shadow-2xs ${isProductSelected ? "border-royal ring-1 ring-royal bg-royal/5" : "border-slate-200/90 hover:border-slate-300"}`}
                       >
-                        {/* Left: Thumbnail & Info */}
-                        <div className="flex items-start sm:items-center gap-4 sm:gap-5 flex-1 min-w-0">
+                        {/* Left: Checkbox + Thumbnail & Info */}
+                        <div className="flex items-start sm:items-center gap-3 sm:gap-4 flex-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedProductIds((prev) =>
+                                isProductSelected ? prev.filter((id) => id !== reference.productId) : [...prev, reference.productId]
+                              );
+                            }}
+                            className="text-slate-400 hover:text-royal transition p-1 shrink-0 mt-1 sm:mt-0"
+                            title={isProductSelected ? "Deselect" : "Select for collection"}
+                          >
+                            {isProductSelected ? (
+                              <CheckSquare className="w-5 h-5 text-royal" />
+                            ) : (
+                              <Square className="w-5 h-5" />
+                            )}
+                          </button>
+
                           <a
                             href={productUrl}
-                            className="w-28 sm:w-36 h-20 sm:h-24 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-100 relative group/thumb block cursor-pointer"
+                            className="w-24 sm:w-32 h-20 sm:h-24 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-100 relative group/thumb block cursor-pointer"
                             title={`View ${productName}`}
                           >
                             <img
@@ -1741,11 +1871,12 @@ export function PersonalWorkspacePage({
                             </a>
 
                             <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
-                              <span>{category}</span>
-                              <span>•</span>
-                              <span>{lengthSpec}</span>
-                              <span>•</span>
-                              <span>{yearSpec}</span>
+                              {metaTags.map((tag, idx) => (
+                                <React.Fragment key={idx}>
+                                  {idx > 0 && <span>•</span>}
+                                  <span>{tag}</span>
+                                </React.Fragment>
+                              ))}
                             </div>
 
                             <p className="text-xs text-slate-500 line-clamp-1">
@@ -1809,6 +1940,28 @@ export function PersonalWorkspacePage({
                             ) : (
                               <span className="font-mono text-xs text-mute">UNAVAILABLE</span>
                             )}
+
+                            {/* Pin to Collection Button */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPinModalItems([
+                                  {
+                                    id: reference.productId,
+                                    type: "product",
+                                    name: productName,
+                                    companyId: reference.companyId,
+                                    businessId: reference.businessId,
+                                  },
+                                ]);
+                                setPinModalOpen(true);
+                              }}
+                              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 hover:bg-royal hover:text-white hover:border-royal text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-2xs group/pin"
+                              title="Pin to Collection"
+                            >
+                              <BookmarkPlus className="w-3.5 h-3.5 text-royal group-hover/pin:text-white transition-colors" />
+                              <span className="hidden sm:inline">Pin</span>
+                            </button>
 
                             {/* More Options (...) */}
                             <div className="relative">
@@ -1926,33 +2079,54 @@ export function PersonalWorkspacePage({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {savedServices.map(({ reference, entity, isAvailable }) => (
+                {savedServices.map(({ reference, entity, isAvailable }) => {
+                  const isServiceSelected = selectedServiceIds.includes(reference.serviceId);
+                  const serviceName = entity?.name || (!isAvailable ? "ITEM NO LONGER AVAILABLE" : reference.serviceId);
+                  return (
                   <div
                     key={reference.serviceId}
                     id={`card-saved-service-${reference.serviceId}`}
-                    className="bg-white border border-line rounded-2xl p-6 space-y-4 hover:border-slate-300 transition flex flex-col justify-between shadow-xs"
+                    className={`bg-white border rounded-2xl p-6 space-y-4 transition flex flex-col justify-between shadow-xs ${isServiceSelected ? "border-royal ring-1 ring-royal bg-royal/5" : "border-line hover:border-slate-300"}`}
                   >
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                          {entity?.category ? (
-                            <span className="px-2 py-0.5 rounded bg-soft text-royal font-bold uppercase">
-                              {entity.category}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold uppercase">
-                              Service
-                            </span>
-                          )}
-                          {!isAvailable ? (
-                            <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 font-bold border border-rose-200">
-                              ITEM NO LONGER AVAILABLE
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-canvas border border-line text-stone">
-                              {entity?.availability || "AVAILABLE"}
-                            </span>
-                          )}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedServiceIds((prev) =>
+                                isServiceSelected ? prev.filter((id) => id !== reference.serviceId) : [...prev, reference.serviceId]
+                              );
+                            }}
+                            className="text-slate-400 hover:text-royal transition p-0.5"
+                            title={isServiceSelected ? "Deselect" : "Select for collection"}
+                          >
+                            {isServiceSelected ? (
+                              <CheckSquare className="w-4 h-4 text-royal" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                            {entity?.category ? (
+                              <span className="px-2 py-0.5 rounded bg-soft text-royal font-bold uppercase">
+                                {entity.category}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold uppercase">
+                                Service
+                              </span>
+                            )}
+                            {!isAvailable ? (
+                              <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 font-bold border border-rose-200">
+                                ITEM NO LONGER AVAILABLE
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-canvas border border-line text-stone">
+                                {entity?.availability || "AVAILABLE"}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <button
                           id={`btn-remove-saved-service-${reference.serviceId}`}
@@ -2025,10 +2199,31 @@ export function PersonalWorkspacePage({
                         ) : (
                           <span className="font-mono text-[11px] text-mute">UNAVAILABLE</span>
                         )}
+                        {/* Pin to Collection Button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPinModalItems([
+                              {
+                                id: reference.serviceId,
+                                type: "service",
+                                name: serviceName,
+                                companyId: reference.companyId,
+                                businessId: reference.businessId,
+                              },
+                            ]);
+                            setPinModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold uppercase tracking-wider hover:bg-royal hover:text-white hover:border-royal transition cursor-pointer group/spin"
+                          title="Pin to Collection"
+                        >
+                          <BookmarkPlus className="w-3 h-3 text-royal group-hover/spin:text-white" />
+                          <span>PIN</span>
+                        </button>
                       </div>
                     </div>
                   </div>
-                ))}
+                )})}
               </div>
             )}
           </div>
@@ -2161,6 +2356,14 @@ export function PersonalWorkspacePage({
 
                   <div className="flex items-center gap-2">
                     <button
+                      type="button"
+                      onClick={() => setAddItemsToColModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-royal text-white hover:bg-royal-dark text-xs font-bold uppercase tracking-wider transition cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Pin / Add Items</span>
+                    </button>
+                    <button
                       id="btn-delete-selected-collection"
                       onClick={() => handleDeleteCollection(resolvedCollectionData.collection!.id)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold transition cursor-pointer"
@@ -2215,15 +2418,23 @@ export function PersonalWorkspacePage({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setAddItemsToColModalOpen(true)}
+                        className="px-4 py-2 rounded-xl bg-royal text-white text-xs font-bold uppercase hover:bg-royal-dark transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <BookmarkPlus className="w-3.5 h-3.5" />
+                        <span>Pin Saved Items to this Collection</span>
+                      </button>
                       <a
                         href="/companies"
-                        className="px-3.5 py-1.5 rounded-xl bg-royal text-white text-xs font-bold uppercase hover:bg-royal-dark transition"
+                        className="px-3.5 py-2 rounded-xl border border-line bg-white text-graphite text-xs font-semibold hover:bg-slate-50 transition"
                       >
                         Explore Companies
                       </a>
                       <a
                         href="/products"
-                        className="px-3.5 py-1.5 rounded-xl border border-line bg-white text-graphite text-xs font-semibold hover:bg-slate-50 transition"
+                        className="px-3.5 py-2 rounded-xl border border-line bg-white text-graphite text-xs font-semibold hover:bg-slate-50 transition"
                       >
                         Explore Products
                       </a>
@@ -2280,8 +2491,8 @@ export function PersonalWorkspacePage({
                                 item.type === "company"
                                   ? `/companies/${(entity as any)?.slug || item.referenceId}`
                                   : item.type === "product"
-                                  ? `/companies/${item.companyId}/products?product=${(entity as any)?.slug || item.referenceId}`
-                                  : `/companies/${item.companyId}/services?service=${(entity as any)?.slug || item.referenceId}`
+                                    ? `/companies/${item.companyId}/products?product=${(entity as any)?.slug || item.referenceId}`
+                                    : `/companies/${item.companyId}/services?service=${(entity as any)?.slug || item.referenceId}`
                               }
                               className="inline-flex items-center gap-1 font-bold text-royal hover:underline uppercase tracking-wider text-[11px]"
                             >
@@ -2472,17 +2683,15 @@ export function PersonalWorkspacePage({
                     key={f.id}
                     id={`filter-activity-${f.id.toLowerCase()}`}
                     onClick={() => setActivityFilter(f.id as any)}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                      activityFilter === f.id
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${activityFilter === f.id
                         ? "bg-slate-900 text-white shadow-xs"
                         : "bg-white border border-line text-stone hover:text-graphite hover:bg-slate-50"
-                    }`}
+                      }`}
                   >
                     <span>{f.label}</span>
                     <span
-                      className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                        activityFilter === f.id ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
-                      }`}
+                      className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${activityFilter === f.id ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
+                        }`}
                     >
                       {f.count}
                     </span>
@@ -2811,19 +3020,19 @@ export function PersonalWorkspacePage({
                   {(
                     activeAIModal.type === "PRODUCT"
                       ? [
-                          `What are the verified technical specifications of ${activeAIModal.name}?`,
-                          `What certifications and class approvals does it hold?`,
-                          `What are the commercial terms and lead times?`,
-                          `What are the operational environments and marine applications?`,
-                        ]
+                        `What are the verified technical specifications of ${activeAIModal.name}?`,
+                        `What certifications and class approvals does it hold?`,
+                        `What are the commercial terms and lead times?`,
+                        `What are the operational environments and marine applications?`,
+                      ]
                       : activeAIModal.type === "SERVICE"
-                      ? [
+                        ? [
                           `What is the operational scope of ${activeAIModal.name}?`,
                           `What class accreditations and compliance standards apply?`,
                           `What are the mobilization lead times and commercial terms?`,
                           `Which shipyard facilities or regions are supported?`,
                         ]
-                      : [
+                        : [
                           `What is the shipyard profile and facilities of ${activeAIModal.name}?`,
                           `What are the key products and marine services offered?`,
                           `What marine certifications and ISO standards are held?`,
@@ -3073,6 +3282,110 @@ export function PersonalWorkspacePage({
             offering={offerModalOffering}
             parentCompany={offerModalCompany}
           />
+        )}
+
+        {/* Add to Showroom by Inventory URL or Digital ID Modal */}
+        {authSession.uid && (
+          <AddByDigitalIdModal
+            isOpen={isAddByDigitalIdOpen}
+            onClose={() => setIsAddByDigitalIdOpen(false)}
+            userId={authSession.uid}
+            onAdded={() => {
+              reloadData();
+            }}
+          />
+        )}
+
+        {/* Pin to Collection Modal */}
+        {authSession.uid && (
+          <PinToCollectionModal
+            isOpen={pinModalOpen}
+            onClose={() => {
+              setPinModalOpen(false);
+              setPinModalItems([]);
+            }}
+            items={pinModalItems}
+            onSuccess={() => {
+              reloadData();
+              setSelectedCompanyIds([]);
+              setSelectedProductIds([]);
+              setSelectedServiceIds([]);
+            }}
+          />
+        )}
+
+        {/* Add Items to Collection Modal (inside collection view) */}
+        {authSession.uid && resolvedCollectionData?.collection && (
+          <AddItemsToCollectionModal
+            isOpen={addItemsToColModalOpen}
+            onClose={() => setAddItemsToColModalOpen(false)}
+            collection={resolvedCollectionData.collection}
+            savedCompanies={savedCompanies}
+            savedProducts={savedProducts}
+            savedServices={savedServices}
+            onItemsUpdated={() => {
+              reloadData();
+            }}
+          />
+        )}
+
+        {/* Floating Batch Action Bar when items are selected */}
+        {(selectedCompanyIds.length > 0 || selectedProductIds.length > 0 || selectedServiceIds.length > 0) && (
+          <div className="fixed bottom-6 inset-x-0 mx-auto max-w-lg z-40 px-4 animate-in slide-in-from-bottom-4 duration-200">
+            <div className="bg-slate-900 text-white rounded-2xl p-3.5 shadow-2xl border border-slate-700/60 flex items-center justify-between gap-3 backdrop-blur-md">
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-royal flex items-center justify-center text-xs font-bold font-mono">
+                  {selectedCompanyIds.length + selectedProductIds.length + selectedServiceIds.length}
+                </span>
+                <span className="text-xs font-medium text-slate-200">
+                  items selected
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targets: PinItemTarget[] = [];
+                    selectedCompanyIds.forEach((id) => {
+                      const item = savedCompanies.find((c) => c.reference.companyId === id);
+                      const name = (item?.entity as any)?.displayName || (item?.entity as any)?.name || id;
+                      targets.push({ id, type: "company", name, companyId: id, businessId: item?.reference.businessId });
+                    });
+                    selectedProductIds.forEach((id) => {
+                      const item = savedProducts.find((p) => p.reference.productId === id);
+                      const name = item?.entity?.name || id;
+                      targets.push({ id, type: "product", name, companyId: item?.reference.companyId, businessId: item?.reference.businessId });
+                    });
+                    selectedServiceIds.forEach((id) => {
+                      const item = savedServices.find((s) => s.reference.serviceId === id);
+                      const name = item?.entity?.name || id;
+                      targets.push({ id, type: "service", name, companyId: item?.reference.companyId, businessId: item?.reference.businessId });
+                    });
+                    setPinModalItems(targets);
+                    setPinModalOpen(true);
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-royal hover:bg-royal-dark text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span>Pin to Collection</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCompanyIds([]);
+                    setSelectedProductIds([]);
+                    setSelectedServiceIds([]);
+                  }}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                  title="Clear selection"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </main>
 

@@ -45,6 +45,7 @@ import {
 } from "lucide-react";
 import { type CompanyOffering, type CompanyProfile, hasActiveBlueprint } from "@/lib/types";
 import { getCompanyProducts, getCompanyServices } from "@/lib/registry";
+import { getCompanyRecordSync } from "@/lib/repositories/companyRepository";
 import { ShareProtocolModal } from "./ShareProtocolModal";
 import { CommercialInquiryModal } from "./CommercialInquiryModal";
 import { answerOfferingAdvisorQuery, answerOfferingAdvisorQueryAsync, resolvePdfAsBase64, pdfBase64Cache, stripOKFTerminology } from "@/lib/services/offeringAIService";
@@ -52,13 +53,13 @@ import { initializeCanonicalOfferingDefaults } from "@/lib/services/offeringEnti
 import type { OKFDocument } from "@/lib/types/okf";
 import { buildOKFDocument, getCompanyOKFDocuments, buildCompleteOKFDocumentFromOffering } from "@/lib/services/okfService";
 import { OKFDocumentViewerModal } from "@/components/studio/knowledge/OKFDocumentViewerModal";
-import { getCurrentAuthSession, subscribeAuthState, isCompanyOwner } from "@/lib/services/securityService";
+import { getCurrentAuthSession, subscribeAuthState, isCompanyOwner, isCompanyAdmin } from "@/lib/services/securityService";
 import { resolveAccessContext } from "@/lib/services/accessContextService";
 import type { AuthContext } from "@/lib/auth/developmentAuthProvider";
 import { buildOKFSchemaOrg, injectOKFMetaAndLinks, injectJsonLd } from "@/lib/services/schemaOrgService";
 import { TechnicalBlueprint3DViewer } from "@/components/offering/TechnicalBlueprint3DViewer";
 
-export type ModalTab = "overview" | "media" | "blueprint" | "downloads" | "company";
+export type ModalTab = "overview" | "media" | "blueprint" | "okf" | "downloads" | "company";
 
 export const formatMediaImageUrl = (url?: string): string => {
   if (!url) return "";
@@ -249,8 +250,8 @@ export function ProductExperienceModal({
             status: (p.availability as any) || "AVAILABLE",
             code: p.productCode || `PROP-${p.id.slice(0, 4).toUpperCase()}-${idx + 100}`,
             specifications: p.specifications as any,
-            coverImage: (p as any).coverImage || (p as any).primaryImage || (p as any).imageUrl || p.mediaReferences?.[0]?.url,
-            mediaReferences: p.mediaReferences || (p as any).media || [],
+            coverImage: (p as any).coverImage || (p as any).primaryImage || (p as any).imageUrl || (p as any).mediaReferences?.[0]?.url,
+            mediaReferences: (p as any).mediaReferences || (p as any).media || [],
             media: (p as any).media,
             gallery: (p as any).gallery,
             groundingSources: (p as any).groundingSources,
@@ -279,8 +280,8 @@ export function ProductExperienceModal({
             status: "ACTIVE",
             code: `SRV-${company.id.slice(0, 3).toUpperCase()}-${idx + 200}`,
             specifications: (s as any).specifications,
-            coverImage: (s as any).coverImage || (s as any).primaryImage || (s as any).imageUrl || s.mediaReferences?.[0]?.url,
-            mediaReferences: s.mediaReferences || (s as any).media || [],
+            coverImage: (s as any).coverImage || (s as any).primaryImage || (s as any).imageUrl || (s as any).mediaReferences?.[0]?.url,
+            mediaReferences: (s as any).mediaReferences || (s as any).media || [],
             media: (s as any).media,
             gallery: (s as any).gallery,
             groundingSources: (s as any).groundingSources,
@@ -314,7 +315,11 @@ export function ProductExperienceModal({
   const [showFullSpecs, setShowFullSpecs] = useState(false);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [isBlueprintExpanded, setIsBlueprintExpanded] = useState(false);
-
+  const [copiedOkf, setCopiedOkf] = useState(false);
+  const [copiedHash, setCopiedHash] = useState(false);
+  const [okfFilter, setOkfFilter] = useState<string>("ALL");
+  const [showRawOkf, setShowRawOkf] = useState(false);
+  const [isMobileAdvisorOpen, setIsMobileAdvisorOpen] = useState(false);
   // Focus trap refs
   const modalContainerRef = useRef<HTMLDivElement>(null);
   const lightboxContainerRef = useRef<HTMLDivElement>(null);
@@ -340,7 +345,7 @@ export function ProductExperienceModal({
     }
   }, [activeTab, canShowBlueprint]);
 
-  // Track active auth session & check if current user is owner of this offering's company
+  // Track active auth session & check if current user is strictly the owner of this offering's company
   const [authSession, setAuthSession] = useState<AuthContext>(() => getCurrentAuthSession());
 
   useEffect(() => {
@@ -350,30 +355,35 @@ export function ProductExperienceModal({
     return () => unsubscribe();
   }, []);
 
-  const isCompanyOwnerViewer = useMemo(() => {
+  // Determine if the current viewer is strictly the company owner or authorized admin of THIS company
+  const isAuthorizedOwner = useMemo(() => {
+    // If caller explicitly passed ownership boolean (e.g. from studio: true, or from public company page: false)
     if (typeof propIsOwner === "boolean") return propIsOwner;
+
+    // Unauthenticated or guest users NEVER see OKF
     if (!authSession || !authSession.uid) return false;
 
-    const targetCompanyId = company?.id || activeOffering?.companyId;
+    const targetCompanyId = company?.id || activeOffering?.companyId || activeOfferingRaw?.companyId;
+    if (!targetCompanyId) return false;
 
     // 1. Direct match with company profile ownerId
     if (company?.ownerId && company.ownerId === authSession.uid) {
       return true;
     }
 
-    // 2. Canonical isCompanyOwner check
-    if (targetCompanyId && isCompanyOwner(targetCompanyId, authSession)) {
+    // 2. Canonical isCompanyOwner / isCompanyAdmin check for this specific company
+    if (isCompanyOwner(targetCompanyId, authSession) || isCompanyAdmin(targetCompanyId, authSession)) {
       return true;
     }
 
-    // 3. Check accessContext active organization or memberships
+    // 3. Check accessContext active organization or memberships for this specific company
     try {
       const accessCtx = resolveAccessContext(authSession);
       if (
         accessCtx.activeOrganization &&
         (accessCtx.activeOrganization.companyId === targetCompanyId ||
           accessCtx.activeOrganization.organizationId === targetCompanyId) &&
-        accessCtx.activeOrganization.role === "OWNER"
+        (accessCtx.activeOrganization.role === "OWNER" || accessCtx.activeOrganization.role === "ADMIN")
       ) {
         return true;
       }
@@ -383,7 +393,7 @@ export function ProductExperienceModal({
         accessCtx.availableMemberships.some(
           (m) =>
             (m.companyId === targetCompanyId || m.organizationId === targetCompanyId) &&
-            m.role === "OWNER" &&
+            (m.role === "OWNER" || m.role === "ADMIN") &&
             m.memberStatus === "ACTIVE"
         )
       ) {
@@ -395,7 +405,7 @@ export function ProductExperienceModal({
 
     // 4. Contact / official company email match
     const compEmail =
-      (company as any)?.officialEmail || (company as any)?.email || (company as any)?.contactEmail;
+      (company as any)?.officialEmail || (company as any)?.email || (company as any)?.contactEmail || (company as any)?.setupEmail;
     if (
       compEmail &&
       authSession.email &&
@@ -404,8 +414,36 @@ export function ProductExperienceModal({
       return true;
     }
 
+    // Default to strictly FALSE: any other user, visitor, or stranger cannot view OKF
     return false;
-  }, [propIsOwner, authSession, company, activeOffering?.companyId]);
+  }, [propIsOwner, authSession, company, activeOffering?.companyId, activeOfferingRaw?.companyId]);
+
+  // If not authorized as company owner and activeTab is set to "okf", fallback to "overview"
+  useEffect(() => {
+    if (!isAuthorizedOwner && activeTab === "okf") {
+      setActiveTab("overview");
+    }
+  }, [isAuthorizedOwner, activeTab]);
+
+  const handleCopyOkfMarkdown = () => {
+    if (activeOfferingOKFDoc?.fullOkfMarkdown) {
+      navigator.clipboard.writeText(activeOfferingOKFDoc.fullOkfMarkdown);
+      setCopiedOkf(true);
+      setTimeout(() => setCopiedOkf(false), 2000);
+    }
+  };
+
+  const handleDownloadOkfMarkdown = () => {
+    if (activeOfferingOKFDoc?.fullOkfMarkdown) {
+      const blob = new Blob([activeOfferingOKFDoc.fullOkfMarkdown], { type: "text/markdown" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(activeOfferingOKFDoc.title || "offering").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.okf.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
 
   const [isOKFModalOpen, setIsOKFModalOpen] = useState(false);
   const [firestoreOKFDoc, setFirestoreOKFDoc] = useState<OKFDocument | null>(null);
@@ -434,112 +472,246 @@ export function ProductExperienceModal({
     return buildCompleteOKFDocumentFromOffering(activeOffering, company, firestoreOKFDoc);
   }, [activeOffering, company, firestoreOKFDoc]);
 
-
-
+  const isOkfTurkish = activeOfferingOKFDoc?.language === "tr";
 
   const isService = activeOffering.type === "service";
 
-  // Company identity variables
-  const displayName = company.displayName || company.name || "Enterprise Shipyard";
-  const logoSrc = company.logoUrl || (company as any).logo || null;
+  // Company identity variables (hydrated from live Studio canonical record + company prop)
+  const studioRecord =
+    getCompanyRecordSync(company.id) ||
+    (company.slug ? getCompanyRecordSync(company.slug) : undefined);
+  const studioAny = (studioRecord || {}) as any;
+  const compAny = (company || {}) as any;
+
+  const displayName =
+    studioRecord?.displayName ||
+    studioAny.brandName ||
+    company.displayName ||
+    company.name ||
+    studioRecord?.legalName ||
+    "Enterprise Shipyard";
+  const logoSrc =
+    studioRecord?.logoUrl ||
+    studioRecord?.logo ||
+    company.logoUrl ||
+    compAny.logo ||
+    null;
   const [logoError, setLogoError] = useState(false);
-  const rawCityId = (Array.isArray(company.sectorCityIds) && company.sectorCityIds[0]) ||
+
+  const studioHqFacility =
+    studioAny.registeredHeadquarters ||
+    (Array.isArray(studioAny.physicalFacilities)
+      ? studioAny.physicalFacilities.find((f: any) => f?.isHeadquarters) || studioAny.physicalFacilities[0]
+      : undefined) ||
+    compAny.registeredHeadquarters ||
+    (Array.isArray(compAny.physicalFacilities)
+      ? compAny.physicalFacilities.find((f: any) => f?.isHeadquarters) || compAny.physicalFacilities[0]
+      : undefined);
+
+  const companyCountry =
+    studioRecord?.country ||
+    studioHqFacility?.country ||
+    studioAny.registrationCountry ||
+    company.country ||
+    compAny.registrationCountry ||
+    "";
+
+  const candidateIdentityCity =
+    studioRecord?.city ||
+    studioAny.headquartersCity ||
+    company.headquartersCity ||
+    company.city ||
+    "";
+
+  const isUnconfiguredRotterdamFallback =
+    candidateIdentityCity === "Rotterdam" &&
+    companyCountry &&
+    companyCountry.toLowerCase() !== "netherlands";
+
+  const headquartersCity =
+    (!isUnconfiguredRotterdamFallback && candidateIdentityCity) ||
+    studioHqFacility?.city ||
+    compAny.contacts?.city ||
+    (isUnconfiguredRotterdamFallback ? "" : candidateIdentityCity);
+
+  const companyLocationLabel =
+    headquartersCity && companyCountry
+      ? `${headquartersCity}, ${companyCountry}`
+      : headquartersCity || companyCountry || company.location || "";
+
+  const rawCityId =
+    studioAny.registeredSectorCity ||
+    studioRecord?.primarySectorCityId ||
+    studioRecord?.sectorCityId ||
+    (Array.isArray(studioRecord?.sectorCityIds) && studioRecord.sectorCityIds[0]) ||
+    compAny.registeredSectorCity ||
+    compAny.primarySectorCityId ||
+    compAny.sectorCityId ||
+    (Array.isArray(company.sectorCityIds) && company.sectorCityIds[0]) ||
     (Array.isArray(company.cityIds) && company.cityIds[0]) ||
-    "brokerage";
-  const primarySectorCityId = typeof rawCityId === "string" ? rawCityId : "brokerage";
+    "shipyard";
+  const primarySectorCityId = typeof rawCityId === "string" && rawCityId.trim() ? rawCityId.trim() : "shipyard";
   const sectorCityLabel = primarySectorCityId.toLowerCase().endsWith(".city")
     ? primarySectorCityId.toUpperCase()
     : `${primarySectorCityId.toUpperCase()}.CITY`;
 
+  const studioSectorCityLabels: string[] = useMemo(() => {
+    const rawList: string[] =
+      (Array.isArray(studioAny.participatingSectorCities) && studioAny.participatingSectorCities.length > 0
+        ? studioAny.participatingSectorCities
+        : undefined) ||
+      (Array.isArray(studioRecord?.sectorCityIds) && studioRecord.sectorCityIds.length > 0
+        ? studioRecord.sectorCityIds
+        : undefined) ||
+      (Array.isArray(compAny.participatingSectorCities) && compAny.participatingSectorCities.length > 0
+        ? compAny.participatingSectorCities
+        : undefined) ||
+      (Array.isArray(company.sectorCityIds) && company.sectorCityIds.length > 0
+        ? company.sectorCityIds
+        : undefined) ||
+      (Array.isArray(company.cityIds) && company.cityIds.length > 0
+        ? company.cityIds
+        : undefined) ||
+      [primarySectorCityId];
+
+    const ordered = [
+      primarySectorCityId,
+      ...rawList.filter((c) => typeof c === "string" && c.trim()),
+    ];
+    const uniqueLabels: string[] = [];
+    for (const id of ordered) {
+      const clean = id.trim();
+      if (!clean) continue;
+      const formatted = clean.toLowerCase().endsWith(".city")
+        ? clean.toUpperCase()
+        : `${clean.toUpperCase()}.CITY`;
+      if (!uniqueLabels.includes(formatted)) {
+        uniqueLabels.push(formatted);
+      }
+    }
+    return uniqueLabels.length > 0 ? uniqueLabels : [sectorCityLabel];
+  }, [studioAny, studioRecord, compAny, company.sectorCityIds, company.cityIds, primarySectorCityId, sectorCityLabel]);
+
   const offeringCode = activeOffering.code || `REF-${activeOffering.id.slice(-6).toUpperCase()}`;
   const isVerified = String(company.verificationStatus || "VERIFIED").toLowerCase().includes("verified");
 
-  // Multi-item Media Gallery Generation from Real Uploaded Offering Media
-  const primaryCoverImg = (activeOffering as any).coverImage || (activeOffering as any).primaryImage;
+  // Multi-item Media Gallery Generation from Real Uploaded Offering Media (Firebase-first)
+  const primaryCoverImg =
+    (activeOffering as any).coverImage ||
+    (activeOffering as any).primaryImage ||
+    (activeOffering as any).imageUrl;
 
   const mediaGallery: MediaItem[] = useMemo(() => {
     const items: MediaItem[] = [];
+    const seenUrls = new Set<string>();
 
-    // Check canonical mediaReferences first, then media / gallery
-    const customMedia =
-      (activeOffering as any).mediaReferences ||
-      (activeOffering as any).media ||
-      (activeOffering as any).gallery;
+    const addPhoto = (
+      rawUrl: string,
+      title?: string,
+      isCover?: boolean,
+      type: "photo" | "technical_drawing" | "video" = "photo"
+    ) => {
+      if (!rawUrl || typeof rawUrl !== "string") return;
+      const cleanUrl = rawUrl.trim();
+      if (!cleanUrl) return;
+      const lower = cleanUrl.toLowerCase();
+      // Exclude non-image documents (PDFs, docx, etc.) from photo gallery
+      if (
+        lower.includes(".pdf") ||
+        lower.includes(".docx") ||
+        lower.includes(".xlsx") ||
+        lower.includes(".txt") ||
+        lower.includes(".dwg") ||
+        lower.includes(".cad")
+      ) {
+        return;
+      }
+      const formatted = formatMediaImageUrl(cleanUrl);
+      if (seenUrls.has(formatted) || seenUrls.has(cleanUrl)) return;
+      seenUrls.add(formatted);
+      seenUrls.add(cleanUrl);
 
-    if (Array.isArray(customMedia) && customMedia.length > 0) {
-      customMedia.forEach((m: any, idx: number) => {
-        if (!m || (!m.url && !m.src)) return;
-        const rawUrl = m.url || m.src;
-        const lowerUrl = rawUrl.toLowerCase();
-        const isDoc =
-          lowerUrl.includes(".pdf") ||
-          lowerUrl.includes(".docx") ||
-          lowerUrl.includes(".xlsx") ||
-          lowerUrl.includes(".txt") ||
-          lowerUrl.includes(".dwg") ||
-          m.type === "drawing" ||
-          m.type === "document" ||
-          m.type === "datasheet";
-
-        // Filter out non-photo documents so they don't corrupt the photo gallery
-        if (isDoc) return;
-
-        const url = formatMediaImageUrl(rawUrl);
-        const type: "photo" | "technical_drawing" | "video" =
-          m.type === "video"
-            ? "video"
-            : "photo";
-        const typeLabel =
-          type === "video"
-            ? "Video"
-            : "Photo";
-
-        items.push({
-          id: m.id || `m-${idx}`,
-          type,
-          typeLabel,
-          title: m.title || m.caption || `${activeOffering.name} Photo ${idx + 1}`,
-          url,
-          badgeTag: m.isCover ? "COVER IMAGE" : (m.type || typeLabel).toUpperCase(),
-        });
+      const typeLabel: "Technical Drawing" | "Video" | "Photo" =
+        type === "video" ? "Video" : type === "technical_drawing" ? "Technical Drawing" : "Photo";
+      items.push({
+        id: `med-${items.length}-${Math.random().toString(36).slice(2, 6)}`,
+        type,
+        typeLabel,
+        title: title || `${activeOffering.name} Asset ${items.length + 1}`,
+        url: formatted,
+        badgeTag: isCover
+          ? "PRIMARY COVER"
+          : type === "video"
+          ? "VIDEO"
+          : type === "technical_drawing"
+          ? "BLUEPRINT"
+          : "PHOTO ASSET",
       });
+    };
+
+    // 1. Cover Image first if available
+    if (primaryCoverImg) {
+      addPhoto(primaryCoverImg, activeOffering.name, true);
     }
 
-    // Add user-uploaded technical blueprint drawings if available
-    if (canShowBlueprint) {
-      const tbDrawings = activeOffering.technicalBlueprint?.drawings || [];
-      tbDrawings.forEach((d, idx) => {
-        const dwgUrl = d.previewImages && d.previewImages.length > 0 ? d.previewImages[0] : d.fileUrl;
-        if (dwgUrl && !items.some((i) => i.url === formatMediaImageUrl(dwgUrl))) {
-          items.push({
-            id: d.id || `tb-dwg-${idx}`,
-            type: "technical_drawing",
-            typeLabel: "Blueprint",
-            title: d.label || `${activeOffering.name} — Technical Drawing`,
-            url: formatMediaImageUrl(dwgUrl),
-            badgeTag: "BLUEPRINT",
-          });
+    // 2. Canonical mediaReferences and media
+    const rawRefs = (activeOffering as any).mediaReferences || (activeOffering as any).media;
+    if (Array.isArray(rawRefs)) {
+      rawRefs.forEach((m: any, idx: number) => {
+        if (!m) return;
+        if (typeof m === "string") {
+          addPhoto(m, `${activeOffering.name} Photo ${idx + 1}`);
+        } else {
+          const u = m.url || m.src;
+          const isDoc = m.type === "drawing" || m.type === "document" || m.type === "datasheet";
+          if (!isDoc && u) {
+            addPhoto(
+              u,
+              m.title || m.caption || `${activeOffering.name} Photo ${idx + 1}`,
+              m.isCover,
+              m.type === "video" ? "video" : "photo"
+            );
+          }
         }
       });
     }
 
-    if (
-      primaryCoverImg &&
-      !primaryCoverImg.toLowerCase().includes(".pdf") &&
-      !items.some((i) => i.url === formatMediaImageUrl(primaryCoverImg))
-    ) {
-      items.unshift({
-        id: "primary-photo",
-        type: "photo",
-        typeLabel: "Cover Photo",
-        title: `${activeOffering.name} — Cover Asset`,
-        url: formatMediaImageUrl(primaryCoverImg),
-        badgeTag: "PRIMARY COVER",
+    // 3. Firestore gallery array (both strings and objects)
+    const rawGallery = (activeOffering as any).gallery;
+    if (Array.isArray(rawGallery)) {
+      rawGallery.forEach((item: any, idx: number) => {
+        const u = typeof item === "string" ? item : item?.url || item?.src;
+        if (u) addPhoto(u, `${activeOffering.name} Gallery ${idx + 1}`);
+      });
+    }
+
+    // 4. Firestore images array (both strings and objects)
+    const rawImages = (activeOffering as any).images;
+    if (Array.isArray(rawImages)) {
+      rawImages.forEach((item: any, idx: number) => {
+        const u = typeof item === "string" ? item : item?.url || item?.src;
+        if (u) addPhoto(u, `${activeOffering.name} Photo ${idx + 1}`);
+      });
+    }
+
+    // 5. Add user-uploaded technical blueprint drawings if available
+    if (canShowBlueprint) {
+      const tbDrawings = activeOffering.technicalBlueprint?.drawings || [];
+      tbDrawings.forEach((d, idx) => {
+        const dwgUrl = d.previewImages && d.previewImages.length > 0 ? d.previewImages[0] : d.fileUrl;
+        if (dwgUrl) {
+          addPhoto(
+            dwgUrl,
+            d.label || `${activeOffering.name} — Technical Drawing`,
+            false,
+            "technical_drawing"
+          );
+        }
       });
     }
 
     return items;
-  }, [activeOffering, primaryCoverImg]);
+  }, [activeOffering, primaryCoverImg, canShowBlueprint]);
 
   // Fix 1: Helper to locate the first media item with non-empty URL and not failed
   const getFirstValidMediaIndex = (items: MediaItem[], failed: Record<string, boolean>) => {
@@ -741,7 +913,7 @@ export function ProductExperienceModal({
         docs.push({
           id: src.id || `gsrc-${idx}`,
           title: src.title || src.filename || `${activeOffering.name} Datasheet`,
-          type: (src.fileType || "PDF SPEC").toUpperCase(),
+          type: (src.fileType?.toLowerCase().includes("pdf") ? "PDF" : (src.fileType || "PDF SPEC")).toUpperCase(),
           size: src.size || "1.5 MB",
           badge: isDrive ? "GOOGLE DRIVE" : "VERIFIED DOC",
           code: src.filename || `DOC-${offeringCode}-${idx + 1}`,
@@ -893,7 +1065,7 @@ export function ProductExperienceModal({
       `Issuing Node: ${displayName} (${sectorCityLabel})\n` +
       `Verification Timestamp: ${new Date().toISOString()}\n` +
       `=================================================================\n\n` +
-      `EXECUTIVE SUMMARY:\n${activeOffering.shortDescription || activeOffering.description || ""}\n\n` +
+      `EXECUTIVE SUMMARY:\n${activeOffering.shortDescription || (activeOffering as any).description || ""}\n\n` +
       `SPECIFICATION PARAMETERS:\n` +
       Object.entries(activeOffering.specifications || {}).map(([k, v]) => `• ${k}: ${v}`).join("\n") +
       `\n\nCOMMERCIAL & INCOTERMS RULES:\n` +
@@ -984,7 +1156,7 @@ export function ProductExperienceModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="product-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 lg:p-8 font-sans"
+      className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 md:p-6 lg:p-8 font-sans"
     >
       {/* Dark backdrop */}
       <div
@@ -996,14 +1168,28 @@ export function ProductExperienceModal({
       <div
         ref={modalContainerRef}
         tabIndex={-1}
-        className="relative w-full max-w-7xl h-[94vh] max-h-[920px] bg-white rounded-card-lg border border-line shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 z-10 focus:outline-hidden"
+        className="relative w-full max-w-7xl h-[96dvh] sm:h-[94vh] max-h-[920px] bg-white rounded-xl sm:rounded-card-lg border border-line shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 z-10 focus:outline-hidden"
       >
+        {/* Universal AI Grounding & Crawler Semantic OKF Knowledge Base (Hidden visually, readable by Gemini, ChatGPT, Web Crawlers) */}
+        <div
+          id="ai-knowledge-base-okf"
+          className="sr-only select-none pointer-events-none"
+          aria-hidden="false"
+          data-ai-grounding="okf-open-knowledge-format"
+          data-seal-id={activeOfferingOKFDoc?.knowledgeCatalogSeal?.sealId}
+        >
+          <article>
+            <h2>{activeOfferingOKFDoc?.title} — {isOkfTurkish ? "Doğrulanmış Teknik Şartname & OKF Veri Seti" : "Verified Engineering OKF Datasheet"}</h2>
+            <p>{activeOfferingOKFDoc?.summaryText}</p>
+            <pre>{activeOfferingOKFDoc?.fullOkfMarkdown}</pre>
+          </article>
+        </div>
 
         {/* TOP COMPACT VERIFIED OFFERING RECORD BAR (FIX 1) */}
-        <div className="px-6 py-2 bg-canvas/80 border-b border-line flex items-center justify-between gap-3 font-sans text-xs shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="px-3.5 py-1.5 sm:px-6 sm:py-2 bg-canvas/80 border-b border-line flex items-center justify-between gap-2 sm:gap-3 font-sans text-xs shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span className="text-xs font-semibold text-graphite">
+            <span className="text-[11px] sm:text-xs font-semibold text-graphite truncate">
               Verified offering record
             </span>
           </div>
@@ -1012,7 +1198,7 @@ export function ProductExperienceModal({
             <button
               type="button"
               onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 rounded-card-xs bg-white border border-line px-2.5 py-1 text-[11px] font-bold text-graphite hover:text-royal hover:border-royal transition cursor-pointer shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+              className="inline-flex items-center gap-1.5 rounded-card-xs bg-white border border-line px-2 sm:px-2.5 py-1 text-[10.5px] sm:text-[11px] font-bold text-graphite hover:text-royal hover:border-royal transition cursor-pointer shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
               title={`Copy direct link: ${directOfferingUrl}`}
               aria-label={copiedLink ? "Link copied" : "Copy link"}
             >
@@ -1027,7 +1213,7 @@ export function ProductExperienceModal({
           <div className="flex-1 flex flex-col overflow-hidden bg-white">
             <TechnicalBlueprint3DViewer
               offering={activeOffering}
-              mediaGallery={mediaGallery}
+              mediaGallery={mediaGallery as any}
               operationalImageryCount={mediaGallery.length}
               isExpanded={true}
               onToggleExpand={() => setIsBlueprintExpanded(false)}
@@ -1051,14 +1237,14 @@ export function ProductExperienceModal({
           </div>
         ) : (
           /* TOP DUAL-PANE BODY AREA (LEFT: PRODUCT/SERVICE | RIGHT: AI ADVISOR) */
-          <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 divide-y lg:divide-y-0 lg:divide-x divide-line">
+          <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden min-h-0 lg:divide-x divide-line">
 
           {/* LEFT PANE (50%): OFFERING SPECIFICATION RECORD */}
-          <div className="flex-1 lg:w-1/2 flex flex-col overflow-hidden bg-white">
+          <div className="shrink-0 lg:shrink lg:flex-1 lg:w-1/2 flex flex-col lg:overflow-hidden bg-white">
 
             {/* Header Bar */}
-            <div className="px-6 py-3 border-b border-line flex items-center justify-between gap-4 shrink-0 bg-white">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="px-3.5 py-2.5 sm:px-6 sm:py-3 border-b border-line flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-white">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   id="btn-offering-modal-close"
@@ -1070,11 +1256,11 @@ export function ProductExperienceModal({
                   <X className="w-4 h-4" />
                 </button>
 
-                <div className="min-w-0 flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-royal bg-soft px-2.5 py-1 rounded border border-royal/20">
+                <div className="min-w-0 flex items-center gap-1.5 sm:gap-2">
+                  <span className="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-[0.1em] sm:tracking-[0.14em] text-royal bg-soft px-2 sm:px-2.5 py-0.5 sm:py-1 rounded border border-royal/20 truncate">
                     {isService ? "SERVICE SPECIFICATION" : "PRODUCT SPECIFICATION"}
                   </span>
-                  <span className="text-[11px] font-mono font-bold text-stone">
+                  <span className="text-[10px] sm:text-[11px] font-mono font-bold text-stone truncate max-w-[90px] sm:max-w-none">
                     {offeringCode}
                   </span>
                 </div>
@@ -1082,8 +1268,8 @@ export function ProductExperienceModal({
 
               {/* U-Commerce AI-Native Network Badge */}
               <div className="flex items-center gap-2 shrink-0">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-royal/10 text-royal font-mono font-bold text-[10.5px] border border-royal/20 uppercase tracking-wider">
-                  <ShieldCheck className="w-3.5 h-3.5 text-royal" />
+                <span className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded bg-royal/10 text-royal font-mono font-bold text-[9.5px] sm:text-[10.5px] border border-royal/20 uppercase tracking-wider">
+                  <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-royal shrink-0" />
                   <span className="hidden sm:inline">U-Commerce | EaaS</span>
                   <span className="sm:hidden">U-COMMERCE</span>
                 </span>
@@ -1094,12 +1280,13 @@ export function ProductExperienceModal({
             <div
               role="tablist"
               aria-label="Offering sections"
-              className="px-6 py-2 bg-canvas border-b border-line flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+              className="sticky top-0 z-20 lg:static px-3.5 py-2 sm:px-6 sm:py-2 bg-canvas/95 backdrop-blur-xs lg:bg-canvas border-b border-line flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
             >
               {[
                 { id: "overview", label: "OVERVIEW", icon: Info },
                 { id: "media", label: `MEDIA (${mediaGallery.length})`, icon: ImageIcon },
                 ...(canShowBlueprint ? [{ id: "blueprint" as ModalTab, label: "3D BLUEPRINT", icon: Box }] : []),
+                ...(isAuthorizedOwner ? [{ id: "okf" as ModalTab, label: `OKF DATASHEET (${activeOfferingOKFDoc.specifications.length || allSpecEntries.length})`, icon: ShieldCheck, isOkf: true }] : []),
                 { id: "downloads", label: `DOCUMENTS (${downloadDocs.length})`, icon: FolderDown },
                 { id: "company", label: "COMPANY", icon: Building2 },
               ].map((tab) => {
@@ -1114,20 +1301,27 @@ export function ProductExperienceModal({
                     type="button"
                     id={`btn-tab-${tab.id}`}
                     onClick={() => setActiveTab(tab.id as ModalTab)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card-xs text-[10.5px] font-bold uppercase tracking-[0.12em] transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isSelected
-                      ? "bg-white text-royal border border-line shadow-2xs"
-                      : "text-stone hover:text-graphite hover:bg-white/60"
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-card-xs text-[10px] sm:text-[10.5px] font-bold uppercase tracking-[0.1em] sm:tracking-[0.12em] transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isSelected
+                      ? tab.isOkf
+                        ? "bg-slate-900 text-cyan-300 border border-cyan-500/40 shadow-xs"
+                        : "bg-white text-royal border border-line shadow-2xs"
+                      : tab.isOkf
+                        ? "text-cyan-700 hover:text-cyan-900 hover:bg-cyan-50/70 border border-cyan-200/60"
+                        : "text-stone hover:text-graphite hover:bg-white/60"
                       }`}
                   >
-                    <TabIcon className="w-3.5 h-3.5 text-royal" />
+                    <TabIcon className={`w-3.5 h-3.5 ${tab.isOkf ? (isSelected ? "text-cyan-400" : "text-cyan-600") : "text-royal"}`} />
                     <span>{tab.label}</span>
+                    {tab.isOkf && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    )}
                   </button>
                 );
               })}
             </div>
 
             {/* Left Pane Tab Content */}
-            <div className={`flex-1 flex flex-col ${activeTab === "blueprint" ? "overflow-hidden p-0" : "overflow-y-auto p-6 space-y-5"}`}>
+            <div className={`flex-1 flex flex-col ${activeTab === "blueprint" ? "min-h-[420px] sm:min-h-[500px] lg:min-h-0 overflow-hidden p-0" : "lg:overflow-y-auto p-3.5 sm:p-5 lg:p-6 space-y-4 sm:space-y-5"}`}>
 
               {/* TAB 1: OVERVIEW */}
               {activeTab === "overview" && (
@@ -1135,22 +1329,22 @@ export function ProductExperienceModal({
                   role="tabpanel"
                   id="tabpanel-overview"
                   aria-labelledby="btn-tab-overview"
-                  className="space-y-5 animate-in fade-in duration-150"
+                  className="space-y-4 sm:space-y-5 animate-in fade-in duration-150"
                 >
 
                   {/* KICKER LINE + TITLE + ELEVATED COMPANY IDENTITY CARD (FIX 2) */}
                   <div className="space-y-2.5">
                     {/* Quiet Kicker Line above the offering title */}
-                    <div className="text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-1.5 font-sans">
+                    <div className="text-[10.5px] sm:text-[11px] font-bold text-stone uppercase tracking-wider flex items-center gap-1.5 flex-wrap font-sans">
                       <span>{isService ? "Service specification" : "Product specification"}</span>
                       <span className="text-slate-300">·</span>
                       <span className="font-mono text-slate-500">Ref {offeringCode}</span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3 flex-wrap">
                       <h1
                         id="product-modal-title"
-                        className="text-xl sm:text-2xl font-extrabold text-graphite tracking-tight leading-snug uppercase font-sans"
+                        className="text-lg sm:text-2xl font-extrabold text-graphite tracking-tight leading-snug uppercase font-sans break-words"
                       >
                         {activeOffering.name}
                       </h1>
@@ -1164,7 +1358,7 @@ export function ProductExperienceModal({
                           : activeOffering.commercialInformation?.pricingGuidance;
                         if (!formattedPrice) return null;
                         return (
-                          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-bold text-sm shadow-2xs">
+                          <span className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-bold text-xs sm:text-sm shadow-2xs">
                             <span className="text-[10px] text-emerald-600 font-medium">PRICE:</span>
                             <span>{formattedPrice}</span>
                           </span>
@@ -1173,10 +1367,10 @@ export function ProductExperienceModal({
                     </div>
 
                     {/* Elevated Company Identity Card matching Business Twin standard */}
-                    <div className="flex items-center justify-between gap-3 p-3 rounded-card-md border border-line bg-canvas">
-                      <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-card-md border border-line bg-canvas">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                         {/* Medallion avatar (double ring style) */}
-                        <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-royal p-[2px] bg-white shadow-2xs">
+                        <div className="relative flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full border border-royal p-[2px] bg-white shadow-2xs">
                           <div className="flex h-full w-full items-center justify-center rounded-full border border-line bg-canvas overflow-hidden font-sans text-xs font-bold text-graphite">
                             {logoSrc && !logoError ? (
                               <img
@@ -1192,21 +1386,21 @@ export function ProductExperienceModal({
                         </div>
 
                         {/* Name, inline verification, and quiet second line */}
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-graphite text-[13.5px] truncate">
+                            <span className="font-semibold text-graphite text-[13px] sm:text-[13.5px] truncate">
                               {displayName}
                             </span>
                             {isVerified && (
-                              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-medium text-emerald-700 whitespace-nowrap">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                                 <span>Verified</span>
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 text-[11px] text-stone font-medium mt-0.5 truncate">
-                            <span>{sectorCityLabel}</span>
-                            <span className="text-slate-300">·</span>
+                          <div className="flex items-center gap-1.5 text-[10.5px] sm:text-[11px] text-stone font-medium mt-0.5 truncate">
+                            <span className="shrink-0">{sectorCityLabel}</span>
+                            <span className="text-slate-300 shrink-0">·</span>
                             <span className="truncate">{activeOffering.category}</span>
                           </div>
                         </div>
@@ -1222,7 +1416,7 @@ export function ProductExperienceModal({
                           window.dispatchEvent(new PopStateEvent("popstate"));
                           onClose();
                         }}
-                        className="inline-flex items-center gap-1 rounded-card-xs border border-line bg-white hover:bg-slate-50 text-slate-700 hover:text-royal px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0 shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1 rounded-card-xs border border-line bg-white hover:bg-slate-50 text-slate-700 hover:text-royal px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0 shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                         aria-label={`View ${displayName} company profile`}
                       >
                         <span>View company</span>
@@ -1230,7 +1424,7 @@ export function ProductExperienceModal({
                       </button>
                     </div>
 
-                    <p className="text-[13px] text-stone leading-relaxed">
+                    <p className="text-[12.5px] sm:text-[13px] text-stone leading-relaxed">
                       {activeOffering.shortDescription}
                     </p>
                   </div>
@@ -1257,12 +1451,12 @@ export function ProductExperienceModal({
                           setIsLightboxOpen(true);
                         }
                       }}
-                      className="group relative w-full h-52 sm:h-60 rounded-card-md overflow-hidden bg-slate-950 border border-line shadow-xs cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                      className="group relative w-full h-48 sm:h-60 rounded-card-md overflow-hidden bg-slate-100 border border-line shadow-xs cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden flex items-center justify-center"
                     >
                       {mediaGallery.length === 0 ? (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-slate-400 bg-slate-900">
-                          <ImageIcon className="w-10 h-10 text-slate-600 mb-2" />
-                          <p className="text-xs font-bold text-slate-300 uppercase tracking-wide">No Visual Media Uploaded</p>
+                        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-slate-400 bg-slate-100">
+                          <ImageIcon className="w-10 h-10 text-slate-400 mb-2" />
+                          <p className="text-xs font-bold text-slate-700 uppercase tracking-wide">No Visual Media Uploaded</p>
                           <p className="text-[10.5px] text-slate-500 mt-1">Photos and technical drawings added in Studio will appear here</p>
                         </div>
                       ) : mediaGallery[activeMediaIndex]?.url?.toLowerCase().includes(".pdf") ? (
@@ -1285,31 +1479,23 @@ export function ProductExperienceModal({
                           className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                         />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-slate-400 bg-slate-900">
-                          <ImageIcon className="w-10 h-10 text-slate-600 mb-2" />
-                          <p className="text-xs font-bold text-slate-300">Image Record Unavailable</p>
+                        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-slate-400 bg-slate-100">
+                          <ImageIcon className="w-10 h-10 text-slate-400 mb-2" />
+                          <p className="text-xs font-bold text-slate-700">Image Record Unavailable</p>
                           <p className="text-[10.5px] text-slate-500 mt-1">{mediaGallery[activeMediaIndex]?.title}</p>
                         </div>
                       )}
 
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-black/30 pointer-events-none" />
-
-                      {/* Top Left Media Type Badge */}
-                      {mediaGallery.length > 0 && (
+                      {/* Top Left Media Type Badge (hidden for regular photos) */}
+                      {mediaGallery.length > 0 && mediaGallery[activeMediaIndex]?.type !== "photo" && (
                         <div className="absolute top-3 left-3 flex items-center gap-1.5">
                           <span className="inline-flex items-center gap-1.5 rounded-card-xs bg-royal text-white px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-[0.12em] shadow-xs">
                             {mediaGallery[activeMediaIndex]?.type === "video" ? (
                               <Play className="w-3 h-3 fill-current" />
-                            ) : mediaGallery[activeMediaIndex]?.type === "technical_drawing" ? (
-                              <FileCode className="w-3 h-3" />
                             ) : (
-                              <ImageIcon className="w-3 h-3" />
+                              <FileCode className="w-3 h-3" />
                             )}
                             <span>{mediaGallery[activeMediaIndex]?.typeLabel}</span>
-                          </span>
-
-                          <span className="inline-flex items-center rounded-card-xs bg-slate-900/80 backdrop-blur-md text-white/90 px-2 py-1 text-[9px] font-mono font-bold uppercase border border-white/10">
-                            {mediaGallery[activeMediaIndex]?.badgeTag}
                           </span>
                         </div>
                       )}
@@ -1335,11 +1521,8 @@ export function ProductExperienceModal({
                         </div>
                       )}
 
-                      {/* Bottom Info Title & Click to Enlarge Bar */}
-                      <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white text-xs pointer-events-none">
-                        <p className="font-bold text-[11.5px] uppercase tracking-wider text-white truncate max-w-[80%]">
-                          {mediaGallery[activeMediaIndex]?.title}
-                        </p>
+                      {/* Bottom Right Click to Enlarge Bar */}
+                      <div className="absolute bottom-3 right-3 flex items-center pointer-events-none">
                         <span className="text-[10px] font-bold text-royal bg-white/90 px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
                           Click to enlarge
                         </span>
@@ -1360,7 +1543,7 @@ export function ProductExperienceModal({
                             key={m.id}
                             type="button"
                             onClick={() => setActiveMediaIndex(idx)}
-                            className={`group relative w-20 h-14 rounded-card-xs overflow-hidden border transition shrink-0 cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isActive
+                            className={`group relative w-16 h-12 sm:w-20 sm:h-14 rounded-card-xs overflow-hidden border transition shrink-0 cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isActive
                               ? "border-royal ring-2 ring-royal/40 shadow-sm scale-105"
                               : "border-line opacity-75 hover:opacity-100 hover:border-slate-400"
                               }`}
@@ -1386,10 +1569,12 @@ export function ProductExperienceModal({
 
                             <div className="absolute inset-0 bg-black/15 group-hover:bg-transparent transition" />
 
-                            <span className={`absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded text-[7.5px] font-bold uppercase tracking-tighter ${isPdf ? "bg-rose-950/95 text-rose-300 border border-rose-800/60" : "bg-slate-950/90 text-white"
-                              }`}>
-                              {isPdf ? "PDF" : m.type === "video" ? "VIDEO" : "PHOTO"}
-                            </span>
+                            {(isPdf || m.type === "video") && (
+                              <span className={`absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded text-[7.5px] font-bold uppercase tracking-tighter ${isPdf ? "bg-rose-950/95 text-rose-300 border border-rose-800/60" : "bg-slate-950/90 text-white"
+                                }`}>
+                                {isPdf ? "PDF" : "VIDEO"}
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -1480,17 +1665,17 @@ export function ProductExperienceModal({
                       </div>
 
                       <div className="flex items-center gap-2">
-                        {isCompanyOwnerViewer && (
+                        {isAuthorizedOwner && (
                           <button
                             type="button"
-                            onClick={() => setIsOKFModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-cyan-400 hover:bg-slate-800 border border-cyan-500/30 text-[10.5px] font-mono font-bold transition shadow-2xs"
-                            title="Inspect Open Knowledge Format and Google Knowledge Catalog Seal (Only visible to you)"
+                            onClick={() => setActiveTab("okf")}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-cyan-300 hover:bg-slate-800 border border-cyan-500/40 text-[10.5px] font-mono font-bold transition shadow-2xs hover:border-cyan-400 cursor-pointer"
+                            title="Open Verified Open Knowledge Format (OKF) Datasheet (Owner & AI Only)"
                           >
                             <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-                            <span>SEALED OKF DATASHEET</span>
-                            <span className="text-[9.5px] font-sans font-medium text-cyan-300/80 normal-case tracking-normal">
-                              (Only visible to you)
+                            <span>OKF DATASHEET</span>
+                            <span className="px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 text-[9px] border border-cyan-500/40">
+                              SEALED
                             </span>
                           </button>
                         )}
@@ -1510,22 +1695,22 @@ export function ProductExperienceModal({
                     </div>
 
                     {/* 4 Highlight Metric Cards - Icon-Led Fact Rows matching Business Twin standard */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3 text-xs">
                       {keySpecs.map((item, idx) => {
                         const SpecIcon = getAttributeIcon(item.label);
                         return (
                           <div
                             key={idx}
-                            className="flex items-center gap-3.5 p-3.5 rounded-card-md border border-line bg-canvas"
+                            className="flex items-start sm:items-center gap-3 sm:gap-3.5 p-3 sm:p-3.5 rounded-card-md border border-line bg-canvas"
                           >
-                            <div className="h-9 w-9 shrink-0 flex items-center justify-center rounded-card-sm border border-line bg-white text-stone shadow-2xs">
+                            <div className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 flex items-center justify-center rounded-card-sm border border-line bg-white text-stone shadow-2xs">
                               <SpecIcon className="h-4 w-4 text-slate-600" />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <span className="text-[11px] font-bold text-stone uppercase tracking-wider block truncate">
+                              <span className="text-[10.5px] sm:text-[11px] font-bold text-stone uppercase tracking-wider block break-words sm:truncate">
                                 {item.label}
                               </span>
-                              <span className="font-semibold text-graphite text-[13.5px] block truncate">
+                              <span className="font-semibold text-graphite text-[13px] sm:text-[13.5px] block break-words sm:truncate">
                                 {item.value}
                               </span>
                             </div>
@@ -1536,7 +1721,7 @@ export function ProductExperienceModal({
 
                     {/* Progressive Disclosure: Full Specifications Expansion */}
                     {showFullSpecs && allSpecEntries.length > 0 && (
-                      <div className="p-4 rounded-card-sm border border-royal/30 bg-soft/40 space-y-3 animate-in fade-in duration-200">
+                      <div className="p-3 sm:p-4 rounded-card-sm border border-royal/30 bg-soft/40 space-y-3 animate-in fade-in duration-200">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-royal">
                             Complete Specification Dataset
@@ -1549,13 +1734,13 @@ export function ProductExperienceModal({
                           {allSpecEntries.map(([k, v], i) => {
                             const SpecIcon = getAttributeIcon(k);
                             return (
-                              <div key={i} className="flex items-center gap-2.5 p-2.5 rounded-card-xs bg-white border border-line">
+                              <div key={i} className="flex items-start sm:items-center gap-2.5 p-2.5 rounded-card-xs bg-white border border-line">
                                 <div className="h-7 w-7 shrink-0 flex items-center justify-center rounded-card-xs border border-line bg-canvas text-stone">
                                   <SpecIcon className="h-3.5 w-3.5 text-slate-600" />
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                  <span className="text-[10px] font-bold text-stone uppercase tracking-wider block truncate">{k}</span>
-                                  <span className="font-semibold text-graphite text-xs block truncate">{String(v)}</span>
+                                  <span className="text-[10px] font-bold text-stone uppercase tracking-wider block break-words sm:truncate">{k}</span>
+                                  <span className="font-semibold text-graphite text-xs block break-words sm:truncate">{String(v)}</span>
                                 </div>
                               </div>
                             );
@@ -1606,7 +1791,7 @@ export function ProductExperienceModal({
                         className={`group relative rounded-card-md overflow-hidden border transition cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${activeMediaIndex === idx ? "border-royal ring-1 ring-royal/20" : "border-line hover:border-slate-400"
                           }`}
                       >
-                        <div className="aspect-video relative bg-slate-900">
+                        <div className="aspect-video relative bg-slate-100">
                           {!failedImages[m.url] ? (
                             <img
                               src={m.url}
@@ -1615,16 +1800,18 @@ export function ProductExperienceModal({
                               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                             />
                           ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-slate-400">
-                              <ImageIcon className="w-8 h-8 text-slate-600 mb-1" />
-                              <p className="text-[11px] font-bold text-slate-300">No media uploaded yet</p>
+                            <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-slate-400 bg-slate-100">
+                              <ImageIcon className="w-8 h-8 text-slate-400 mb-1" />
+                              <p className="text-[11px] font-bold text-slate-700">No media uploaded yet</p>
                             </div>
                           )}
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/40 via-transparent to-transparent pointer-events-none" />
 
-                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-card-xs text-[9px] font-bold bg-royal text-white uppercase tracking-wider">
-                            {m.typeLabel}
-                          </span>
+                          {m.type !== "photo" && (
+                            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-card-xs text-[9px] font-bold bg-royal text-white uppercase tracking-wider">
+                              {m.typeLabel}
+                            </span>
+                          )}
 
                           {m.type === "video" && (
                             <div className="absolute inset-0 flex items-center justify-center">
@@ -1654,7 +1841,7 @@ export function ProductExperienceModal({
                 >
                   <TechnicalBlueprint3DViewer
                     offering={activeOffering}
-                    mediaGallery={mediaGallery}
+                    mediaGallery={mediaGallery as any}
                     operationalImageryCount={mediaGallery.length}
                     isExpanded={false}
                     onToggleExpand={() => setIsBlueprintExpanded(true)}
@@ -1703,16 +1890,16 @@ export function ProductExperienceModal({
                       {downloadDocs.map((doc) => (
                         <div
                           key={doc.id}
-                          className="flex items-center justify-between p-3.5 rounded-card-sm border border-line bg-white hover:border-royal/60 hover:shadow-2xs transition"
+                          className="flex items-center justify-between gap-2 p-3 sm:p-3.5 rounded-card-sm border border-line bg-white hover:border-royal/60 hover:shadow-2xs transition"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-card-xs bg-soft text-royal flex items-center justify-center shrink-0 border border-royal/20">
+                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-card-xs bg-soft text-royal flex items-center justify-center shrink-0 border border-royal/20">
                               <FileText className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
-                              <p className="text-[12px] font-bold text-graphite truncate uppercase">{doc.title}</p>
-                              <div className="flex items-center gap-2 text-[10px] text-stone font-medium mt-0.5">
-                                <span className="font-bold text-graphite">{doc.code}</span>
+                              <p className="text-[11.5px] sm:text-[12px] font-bold text-graphite truncate uppercase">{doc.title}</p>
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[9.5px] sm:text-[10px] text-stone font-medium mt-0.5">
+                                <span className="font-bold text-graphite truncate max-w-[140px] sm:max-w-none">{doc.code}</span>
                                 <span>•</span>
                                 <span>{doc.size}</span>
                                 <span>•</span>
@@ -1724,7 +1911,7 @@ export function ProductExperienceModal({
                           <button
                             type="button"
                             onClick={() => handleDownloadDoc(doc.title, doc.code, doc.url)}
-                            className="inline-flex items-center gap-1.5 rounded-card-xs bg-canvas hover:bg-slate-950 hover:text-white text-graphite px-3 py-1.5 text-xs font-bold transition cursor-pointer shrink-0 ml-3 border border-line focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                            className="inline-flex items-center gap-1.5 rounded-card-xs bg-canvas hover:bg-slate-950 hover:text-white text-graphite px-2.5 sm:px-3 py-1.5 text-xs font-bold transition cursor-pointer shrink-0 ml-1 sm:ml-3 border border-line focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                             aria-label={`Download ${doc.title} (${doc.code})`}
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1737,6 +1924,356 @@ export function ProductExperienceModal({
                 </div>
               )}
 
+              {/* TAB 3.5: OKF VERIFIED DATASHEET SECTION (COMPLETELY COMPREHENSIVE & FLAWLESS - OWNER ONLY) */}
+              {activeTab === "okf" && isAuthorizedOwner && (
+                <div
+                  role="tabpanel"
+                  id="tabpanel-okf"
+                  aria-labelledby="btn-tab-okf"
+                  className="space-y-5 animate-in fade-in duration-150 font-sans"
+                >
+                  {/* Google Knowledge Catalog Seal & Digital Notarization Hero Header */}
+                  <div className="relative overflow-hidden rounded-2xl border border-cyan-500/40 bg-gradient-to-br from-slate-950 via-slate-900 to-cyan-950 p-5 text-white shadow-md">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shrink-0 shadow-xs">
+                          <ShieldCheck className="w-6 h-6" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              SEALED OKF v1.0 • NOTARIZED
+                            </span>
+                            <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/80 px-2 py-0.5 rounded border border-cyan-500/30">
+                              ID: {activeOfferingOKFDoc.knowledgeCatalogSeal.sealId}
+                            </span>
+                          </div>
+                          <h3 className="text-base font-bold text-white tracking-tight mt-1 truncate">
+                            {activeOfferingOKFDoc.title}
+                          </h3>
+                          <p className="text-xs text-slate-300/90 mt-0.5 line-clamp-2">
+                            {activeOfferingOKFDoc.summaryText || `${activeOffering.name} verified engineering datasheet & technical specifications dataset.`}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Header Actions */}
+                      <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => setIsOKFModalOpen(true)}
+                          className="px-3 py-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                          title="Open Full Knowledge Catalog Seal Inspector"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                          <span>Inspect Seal</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleCopyOkfMarkdown}
+                          className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                          title="Copy Authoritative OKF Markdown (.okf.md)"
+                        >
+                          {copiedOkf ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-300" />}
+                          <span>{copiedOkf ? "Copied!" : "Copy OKF"}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleDownloadOkfMarkdown}
+                          className="p-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 transition shadow-2xs cursor-pointer"
+                          title="Download .okf.md"
+                          aria-label="Download OKF Document"
+                        >
+                          <Download className="w-4 h-4 text-slate-300" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Notarization Ledger Line */}
+                    <div className="mt-4 pt-3 border-t border-cyan-500/20 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px] font-mono">
+                      <div className="flex items-center gap-1.5 text-slate-400">
+                        <span className="text-slate-500">Authority:</span>
+                        <span className="text-slate-200 truncate">{activeOfferingOKFDoc.knowledgeCatalogSeal.authority}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-400">
+                        <span className="text-slate-500">SHA-256:</span>
+                        <span className="text-cyan-300 truncate font-semibold" title={activeOfferingOKFDoc.knowledgeCatalogSeal.hashSha256}>
+                          {activeOfferingOKFDoc.knowledgeCatalogSeal.hashSha256.slice(0, 16)}...
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(activeOfferingOKFDoc.knowledgeCatalogSeal.hashSha256);
+                            setCopiedHash(true);
+                            setTimeout(() => setCopiedHash(false), 2000);
+                          }}
+                          className="text-slate-400 hover:text-white"
+                          title="Copy SHA-256 Digest"
+                        >
+                          {copiedHash ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-400">
+                        <span className="text-slate-500">Origin:</span>
+                        <span className="text-emerald-300 truncate font-medium">
+                          {activeOfferingOKFDoc.lineage.sourceOrigin} ({activeOfferingOKFDoc.lineage.originalFileName || "Direct Verified Input"})
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 1: EXHAUSTIVE TECHNICAL SPECIFICATION MATRIX */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-2">
+                      <div className="flex items-center gap-2">
+                        <SlidersHorizontal className="w-4 h-4 text-royal" />
+                        <h4 className="text-xs font-bold text-graphite uppercase tracking-wider">
+                          {isOkfTurkish ? "Doğrulanmış Teknik Parametre Matrisi" : "Verified Technical Specifications Matrix"}
+                        </h4>
+                        <span className="px-2 py-0.5 rounded-full bg-soft text-royal text-[10px] font-mono font-bold">
+                          {activeOfferingOKFDoc.specifications.length > 0 ? activeOfferingOKFDoc.specifications.length : allSpecEntries.length} {isOkfTurkish ? "Parametre" : "Parameters"}
+                        </span>
+                      </div>
+
+                      {/* Category Filter Pills */}
+                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                        {["ALL", "PHYSICAL", "ELECTRICAL", "PERFORMANCE", "GENERAL"].map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setOkfFilter(cat)}
+                            className={`px-2.5 py-0.5 rounded-full text-[9.5px] font-mono font-bold transition shrink-0 cursor-pointer ${
+                              okfFilter === cat
+                                ? "bg-royal text-white shadow-2xs"
+                                : "bg-canvas text-stone hover:bg-soft hover:text-graphite border border-line"
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Specification Table */}
+                    <div className="rounded-xl border border-line bg-white overflow-x-auto shadow-2xs">
+                      <table className="w-full text-left text-xs border-collapse min-w-[480px] sm:min-w-0">
+                        <thead>
+                          <tr className="bg-canvas border-b border-line text-[10.5px] font-mono font-bold text-stone uppercase tracking-wider">
+                            <th className="py-2.5 px-4 w-1/3">{isOkfTurkish ? "Parametre" : "Parameter"}</th>
+                            <th className="py-2.5 px-4">{isOkfTurkish ? "Değer / Derece" : "Value / Rating"}</th>
+                            <th className="py-2.5 px-3 text-center w-28">{isOkfTurkish ? "Kategori" : "Category"}</th>
+                            <th className="py-2.5 px-3 text-right w-24">{isOkfTurkish ? "Doğrulama" : "Verification"}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line/70">
+                          {activeOfferingOKFDoc.specifications.length > 0 ? (
+                            activeOfferingOKFDoc.specifications
+                              .filter((spec) => {
+                                if (okfFilter === "ALL") return true;
+                                return (spec.category || "GENERAL").toUpperCase() === okfFilter;
+                              })
+                              .map((spec, idx) => (
+                                <tr key={idx} className="hover:bg-canvas/60 transition-colors">
+                                  <td className="py-2.5 px-4 font-semibold text-graphite text-xs">
+                                    {spec.label || spec.key}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono font-bold text-slate-800 text-xs">
+                                    {spec.value} {spec.unit ? <span className="text-stone font-normal">{spec.unit}</span> : null}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-center">
+                                    <span className="px-2 py-0.5 rounded text-[9.5px] font-mono font-bold bg-soft text-royal border border-royal/20 uppercase">
+                                      {spec.category || "GENERAL"}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                      {((spec.confidence || 0.99) * 100).toFixed(0)}%
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))
+                          ) : allSpecEntries.length > 0 ? (
+                            allSpecEntries.map(([k, v], idx) => (
+                              <tr key={idx} className="hover:bg-canvas/60 transition-colors">
+                                <td className="py-2.5 px-4 font-semibold text-graphite text-xs">{k}</td>
+                                <td className="py-2.5 px-4 font-mono font-bold text-slate-800 text-xs">{String(v)}</td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <span className="px-2 py-0.5 rounded text-[9.5px] font-mono font-bold bg-soft text-royal border border-royal/20 uppercase">
+                                    GENERAL
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right">
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                    99%
+                                  </span>
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
+                            <tr>
+                              <td colSpan={4} className="py-6 text-center text-xs text-stone italic">
+                                {isOkfTurkish ? "Tanımlı teknik parametre bulunmuyor. Şartnameler kaynak belgelerden türetilmektedir." : "No technical parameters defined. Specifications are derived from source datasheets."}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* SECTION 2: CLASSIFICATION APPROVALS & STANDARDS */}
+                  {((activeOfferingOKFDoc.certifications && activeOfferingOKFDoc.certifications.length > 0) ||
+                    (activeOfferingOKFDoc.standards && activeOfferingOKFDoc.standards.length > 0)) && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2 border-b border-line pb-1.5">
+                        <Award className="w-4 h-4 text-emerald-600" />
+                        <h4 className="text-xs font-bold text-graphite uppercase tracking-wider">
+                          {isOkfTurkish ? "Klas Kuruluşları & Düzenleyici Standartlar" : "Classification Societies & Regulatory Standards"}
+                        </h4>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                        {Array.from(new Set([
+                          ...(activeOfferingOKFDoc.certifications || []),
+                          ...(activeOfferingOKFDoc.standards || []),
+                        ])).map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 flex items-center gap-2.5 shadow-2xs"
+                          >
+                            <span className="w-7 h-7 rounded-lg bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-700 shrink-0">
+                              <ShieldCheck className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-mono text-emerald-800 font-bold block uppercase tracking-wider">
+                                {isOkfTurkish ? "AKREDİTASYON" : "ACCREDITATION"}
+                              </span>
+                              <span className="text-xs font-bold text-slate-900 truncate block">
+                                {item}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SECTION 3: OPERATIONAL BOUNDARIES & APPLICATION DOMAINS */}
+                  {(activeOfferingOKFDoc.operationalBoundaries && activeOfferingOKFDoc.operationalBoundaries.length > 0) && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2 border-b border-line pb-1.5">
+                        <Compass className="w-4 h-4 text-royal" />
+                        <h4 className="text-xs font-bold text-graphite uppercase tracking-wider">
+                          {isOkfTurkish ? "Operasyonel Sınırlar & Hedef Tekne Uyumluluğu" : "Operational Boundaries & Target Vessel Compatibility"}
+                        </h4>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {activeOfferingOKFDoc.operationalBoundaries.map((app, idx) => (
+                          <span
+                            key={idx}
+                            className="px-3 py-1.5 rounded-lg border border-line bg-canvas text-graphite text-xs font-medium flex items-center gap-1.5 shadow-2xs"
+                          >
+                            <Anchor className="w-3.5 h-3.5 text-royal shrink-0" />
+                            <span>{app}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SECTION 4: COMMERCIAL PARAMETERS & RFQ TERMS */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2 border-b border-line pb-1.5">
+                      <Tag className="w-4 h-4 text-royal" />
+                      <h4 className="text-xs font-bold text-graphite uppercase tracking-wider">
+                        {isOkfTurkish ? "Ticari Parametreler & RFQ Yönetimi" : "Commercial Parameters & RFQ Governance"}
+                      </h4>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+                      <div className="p-3 rounded-xl border border-line bg-canvas space-y-1">
+                        <span className="text-[10px] font-mono text-stone font-bold uppercase tracking-wider block">
+                          {isOkfTurkish ? "Fiyatlandırma Modeli" : "Pricing Mode"}
+                        </span>
+                        <span className="text-xs font-bold text-graphite block truncate">
+                          {activeOfferingOKFDoc.commercialParameters?.pricingModel || (isOkfTurkish ? "Talep Üzerine / RFQ" : "Available upon RFQ")}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl border border-line bg-canvas space-y-1">
+                        <span className="text-[10px] font-mono text-stone font-bold uppercase tracking-wider block">
+                          {isOkfTurkish ? "Teslimat Şekli" : "Incoterms"}
+                        </span>
+                        <span className="text-xs font-bold text-graphite block truncate">
+                          {activeOfferingOKFDoc.commercialParameters?.paymentTerms || (isOkfTurkish ? "EXW Tersane Teslim" : "EXW / FOB Shipyard Gate")}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl border border-line bg-canvas space-y-1">
+                        <span className="text-[10px] font-mono text-stone font-bold uppercase tracking-wider block">
+                          {isOkfTurkish ? "Teslimat Süresi" : "Lead Time"}
+                        </span>
+                        <span className="text-xs font-bold text-graphite block truncate">
+                          {activeOfferingOKFDoc.commercialParameters?.leadTimeDays
+                            ? `${activeOfferingOKFDoc.commercialParameters.leadTimeDays} ${isOkfTurkish ? "Gün" : "Days"}`
+                            : (isOkfTurkish ? "4 - 8 Hafta" : "4 - 8 Weeks")}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl border border-line bg-canvas space-y-1">
+                        <span className="text-[10px] font-mono text-stone font-bold uppercase tracking-wider block">
+                          {isOkfTurkish ? "Garanti Şartları" : "Warranty Terms"}
+                        </span>
+                        <span className="text-xs font-bold text-graphite block truncate" title={activeOfferingOKFDoc.commercialParameters?.warrantyPeriod || (isOkfTurkish ? "24 Ay Kapsamlı Üretici Garantisi" : "24-Month Comprehensive Marine Manufacturer Warranty")}>
+                          {activeOfferingOKFDoc.commercialParameters?.warrantyPeriod || (isOkfTurkish ? "24 Ay Kapsamlı Üretici Garantisi" : "24-Month Comprehensive Marine Manufacturer Warranty")}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 5: INTERACTIVE RAW OKF SPECIFICATION CODE VIEWER */}
+                  <div className="space-y-2 pt-2">
+                    <div className="flex items-center justify-between border-b border-line pb-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowRawOkf(!showRawOkf)}
+                        className="flex items-center gap-2 text-xs font-bold text-royal hover:underline cursor-pointer"
+                      >
+                        <FileCode className="w-4 h-4 text-royal" />
+                        <span className="uppercase tracking-wider">
+                          {showRawOkf
+                            ? (isOkfTurkish ? "Kanonik .okf.md Şemasını Gizle" : "Hide Canonical .okf.md Schema")
+                            : (isOkfTurkish ? "Kanonik .okf.md Şemasını İncele" : "Inspect Canonical .okf.md Schema")}
+                        </span>
+                        {showRawOkf ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </button>
+
+                      {showRawOkf && (
+                        <button
+                          type="button"
+                          onClick={handleCopyOkfMarkdown}
+                          className="text-[11px] font-mono font-bold text-stone hover:text-graphite flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedOkf ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedOkf ? "Copied" : "Copy Schema"}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {showRawOkf && (
+                      <div className="relative rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs font-mono text-slate-300 overflow-x-auto max-h-80 animate-in fade-in duration-150">
+                        <pre className="text-[11px] leading-relaxed whitespace-pre-wrap">
+                          {activeOfferingOKFDoc.fullOkfMarkdown}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* TAB 4: COMPANY PROFILE (FIX 4: ENHANCED VISUAL HIERARCHY) */}
               {activeTab === "company" && (
                 <div
@@ -1745,22 +2282,22 @@ export function ProductExperienceModal({
                   aria-labelledby="btn-tab-company"
                   className="space-y-4 animate-in fade-in duration-150"
                 >
-                  <div className="p-5 rounded-card-md border border-line bg-canvas space-y-4 shadow-xs">
-                    <div className="flex items-center justify-between border-b border-line pb-3">
-                      <div>
+                  <div className="p-3.5 sm:p-5 rounded-card-md border border-line bg-canvas space-y-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                      <div className="min-w-0">
                         <span className="text-[9.5px] font-bold text-royal uppercase tracking-widest block">
                           ISSUING COMPANY
                         </span>
-                        <h3 className="text-base font-extrabold text-graphite uppercase mt-0.5 tracking-tight">{displayName}</h3>
+                        <h3 className="text-sm sm:text-base font-extrabold text-graphite uppercase mt-0.5 tracking-tight break-words">{displayName}</h3>
                       </div>
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-card-xs bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-200 shadow-2xs">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-card-xs bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-200 shadow-2xs shrink-0">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                         AUDIT VERIFIED
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3.5">
-                      <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-royal p-[2px] bg-white shadow-2xs">
+                    <div className="flex items-center gap-3 sm:gap-3.5">
+                      <div className="relative flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-full border border-royal p-[2px] bg-white shadow-2xs">
                         <div className="flex h-full w-full items-center justify-center rounded-full border border-line bg-canvas overflow-hidden font-sans text-sm font-bold text-graphite">
                           {logoSrc && !logoError ? (
                             <img
@@ -1775,21 +2312,30 @@ export function ProductExperienceModal({
                         </div>
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-graphite">{company.headquartersCity || "Rotterdam"}, {company.country || "Netherlands"}</p>
-                        <p className="text-[11px] text-royal font-mono font-bold mt-0.5">{sectorCityLabel}</p>
+                        {companyLocationLabel && (
+                          <p className="text-xs font-bold text-graphite">{companyLocationLabel}</p>
+                        )}
+                        <p className="text-[11px] text-royal font-mono font-bold mt-0.5 break-words">
+                          {studioSectorCityLabels.join(" • ")}
+                        </p>
                       </div>
                     </div>
 
                     <p className="text-[12.5px] text-stone leading-relaxed">
-                      {company.description || `${displayName} is an accredited marine engineering corporation maintaining certified facilities across global maritime corridors.`}
+                      {studioRecord?.description || company.description || `${displayName} is an accredited marine engineering corporation maintaining certified facilities across global maritime corridors.`}
                     </p>
 
                     <div className="pt-3 border-t border-line/70 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-card-xs bg-white text-royal text-[10.5px] font-bold border border-line shadow-2xs">
-                          <Globe2 className="w-3.5 h-3.5 text-royal" />
-                          {sectorCityLabel}
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {studioSectorCityLabels.map((cityLabel) => (
+                          <span
+                            key={cityLabel}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-card-xs bg-white text-royal text-[10.5px] font-bold border border-line shadow-2xs"
+                          >
+                            <Globe2 className="w-3.5 h-3.5 text-royal" />
+                            {cityLabel}
+                          </span>
+                        ))}
                       </div>
 
                       <button
@@ -1801,7 +2347,7 @@ export function ProductExperienceModal({
                           window.dispatchEvent(new PopStateEvent("popstate"));
                           onClose();
                         }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-card-xs bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider transition shadow-2xs cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-card-xs bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider transition shadow-2xs cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                         aria-label={`Open complete profile for ${displayName}`}
                       >
                         <span>OPEN COMPANY PROFILE</span>
@@ -1818,20 +2364,24 @@ export function ProductExperienceModal({
           {/* RIGHT PANE (50%): AI SPECIALIST ADVISOR WORKSPACE */}
           <div
             id="advisor-pane"
-            className="flex-1 lg:w-1/2 flex flex-col bg-white overflow-hidden"
+            className={`${
+              isMobileAdvisorOpen
+                ? "absolute inset-0 z-40 flex flex-col bg-white overflow-hidden lg:static lg:inset-auto lg:z-auto"
+                : "hidden lg:flex"
+            } shrink-0 lg:shrink lg:flex-1 lg:w-1/2 flex-col bg-white lg:overflow-hidden`}
           >
             {/* Generic Short Header (Problem 1 Fix: No full title repetition) */}
-            <div className="px-6 py-3.5 border-b border-line flex items-center justify-between gap-4 shrink-0 bg-white">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="px-3.5 py-3 sm:px-6 sm:py-3.5 border-b border-line flex items-center justify-between gap-3 sm:gap-4 shrink-0 bg-white">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                 <div className="w-8 h-8 rounded-card-xs bg-royal/10 border border-royal/20 flex items-center justify-center text-royal shrink-0 shadow-2xs">
                   <Handshake className="w-4 h-4" />
                 </div>
 
                 <div className="min-w-0">
-                  <h3 className="text-sm font-extrabold text-graphite tracking-tight uppercase truncate">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-graphite tracking-tight uppercase truncate">
                     {isService ? "Ask about this service" : "Ask about this product"}
                   </h3>
-                  <p className="text-[11px] font-medium text-stone truncate">
+                  <p className="text-[10.5px] sm:text-[11px] font-medium text-stone truncate">
                     Direct Commercial & Technical Advisory
                   </p>
                 </div>
@@ -1860,11 +2410,22 @@ export function ProductExperienceModal({
                 >
                   <Share2 className="w-3.5 h-3.5" />
                 </button>
+
+                <button
+                  type="button"
+                  id="btn-advisor-mobile-close"
+                  onClick={() => setIsMobileAdvisorOpen(false)}
+                  className="lg:hidden w-8 h-8 rounded-card-xs border border-line bg-canvas text-stone hover:text-graphite hover:bg-soft transition flex items-center justify-center cursor-pointer shadow-2xs focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                  title="Close AI Chat"
+                  aria-label="Close AI Advisor Chat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
             {/* Conversation Area */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-canvas/30">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-4 bg-canvas/30">
 
               {/* Initial Clean Workspace with SINGLE UNIFIED Quick-Prompt Chips (Problem 3 Fix) */}
               {chatMessages.length === 0 && (
@@ -1948,18 +2509,18 @@ export function ProductExperienceModal({
                               Official commercial parameters compiled under reference <strong className="font-mono text-royal">{msg.offerDetails.referenceCode}</strong>.
                             </p>
 
-                            <div className="grid grid-cols-2 gap-2 p-2.5 rounded-card-xs border border-line bg-canvas text-[11px]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-card-xs border border-line bg-canvas text-[11px]">
                               <div>
                                 <span className="text-mute font-bold uppercase text-[9px] block">Incoterms:</span>
-                                <span className="font-semibold text-graphite truncate">{msg.offerDetails.incotermsRules}</span>
+                                <span className="font-semibold text-graphite break-words sm:truncate block">{msg.offerDetails.incotermsRules}</span>
                               </div>
                               <div>
                                 <span className="text-mute font-bold uppercase text-[9px] block">Milestones:</span>
-                                <span className="font-semibold text-graphite truncate">{msg.offerDetails.milestonePricing}</span>
+                                <span className="font-semibold text-graphite break-words sm:truncate block">{msg.offerDetails.milestonePricing}</span>
                               </div>
                             </div>
 
-                            <div className="pt-1 flex items-center justify-between gap-3">
+                            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                               <p className="text-[10.5px] text-stone">
                                 Digitally verified by {displayName}.
                               </p>
@@ -2037,6 +2598,7 @@ export function ProductExperienceModal({
                                     onClick={() => {
                                       setActiveTab("overview");
                                       setShowFullSpecs(true);
+                                      setIsMobileAdvisorOpen(false);
                                     }}
                                     className="inline-flex items-center gap-1.5 rounded-card-xs border border-line bg-canvas hover:bg-white text-graphite hover:text-royal px-3 py-1.5 text-xs font-bold transition shadow-2xs cursor-pointer uppercase tracking-wider focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                                     aria-label="View full technical specifications"
@@ -2105,13 +2667,13 @@ export function ProductExperienceModal({
             </div>
 
             {/* Bottom Chat Input Bar */}
-            <div className="p-3.5 bg-white border-t border-line shrink-0">
+            <div className="p-2.5 sm:p-3.5 bg-white border-t border-line shrink-0">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleSendMessage();
                 }}
-                className="flex items-center gap-2 rounded-card-sm border border-line bg-canvas p-1 shadow-2xs focus-within:border-royal focus-within:bg-white transition"
+                className="flex items-center gap-1.5 sm:gap-2 rounded-card-sm border border-line bg-canvas p-1 shadow-2xs focus-within:border-royal focus-within:bg-white transition"
               >
                 <input
                   ref={inputRef}
@@ -2121,7 +2683,7 @@ export function ProductExperienceModal({
                   value={advisorInput}
                   onChange={(e) => setAdvisorInput(e.target.value)}
                   placeholder={`Ask about specs, applications, class compliance, or terms...`}
-                  className="flex-1 bg-transparent px-3 py-1.5 text-xs sm:text-sm text-graphite placeholder:text-mute focus:outline-none font-medium"
+                  className="flex-1 min-w-0 bg-transparent px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm text-graphite placeholder:text-mute focus:outline-none font-medium"
                   disabled={isGenerating}
                 />
 
@@ -2129,7 +2691,7 @@ export function ProductExperienceModal({
                   type="submit"
                   id="btn-product-ai-send"
                   disabled={!advisorInput.trim() || isGenerating}
-                  className="px-3.5 py-1.5 rounded-card-xs bg-royal hover:bg-royal-dark text-white disabled:opacity-40 disabled:hover:bg-royal transition shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer text-xs font-bold uppercase tracking-wider focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                  className="px-3 sm:px-3.5 py-1.5 rounded-card-xs bg-royal hover:bg-royal-dark text-white disabled:opacity-40 disabled:hover:bg-royal transition shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer text-xs font-bold uppercase tracking-wider shrink-0 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                   title="Send Query"
                   aria-label="Send AI advisor query"
                 >
@@ -2141,11 +2703,111 @@ export function ProductExperienceModal({
 
           </div>
 
+          {/* MOBILE/TABLET CATALOG ITEMS CAROUSEL (Inside scroll on < lg: so it never steals fixed screen height) */}
+          <div className="lg:hidden px-3.5 pt-3 pb-16 sm:px-6 bg-canvas border-t border-line flex flex-col gap-2 shrink-0 font-sans">
+            <div className="flex items-center justify-between gap-2 leading-tight">
+              <div className="text-[10px] font-bold text-graphite uppercase tracking-[0.12em] truncate">
+                MORE FROM {displayName}
+              </div>
+              <div className="text-[9px] font-bold text-royal uppercase tracking-wider shrink-0">
+                {sectorCityLabel}
+              </div>
+            </div>
+
+            <div
+              role="region"
+              aria-label="Other offerings from company"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5"
+            >
+              {allOfferings.map((item) => {
+                const isCurrent = item.id === activeOffering.id || item.name === activeOffering.name;
+                const rawImage =
+                  (item as any).coverImage ||
+                  (item as any).primaryImage ||
+                  (item as any).imageUrl ||
+                  item.mediaReferences?.find((m: any) => m.isCover)?.url ||
+                  item.mediaReferences?.[0]?.url ||
+                  (item as any).media?.[0]?.url ||
+                  (item as any).gallery?.[0]?.url ||
+                  "";
+                const isPdf = Boolean(rawImage && rawImage.toLowerCase().includes(".pdf"));
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveOfferingRaw(item);
+                      if (onSelectOffering) onSelectOffering(item);
+                      document.getElementById("btn-tab-overview")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                    className={`flex items-center gap-2 p-1.5 pr-3 rounded-card-sm border transition-all shrink-0 cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden ${isCurrent
+                      ? "bg-white border-royal ring-1 ring-royal/30 shadow-xs"
+                      : "bg-white/80 border-line hover:border-slate-300 hover:bg-white"
+                      }`}
+                    aria-label={`View offering: ${item.name}`}
+                  >
+                    <div className="w-9 h-7 rounded-card-xs overflow-hidden bg-slate-100 border border-line flex items-center justify-center shrink-0">
+                      {isPdf ? (
+                        <div className="w-full h-full bg-slate-900 text-rose-400 flex items-center justify-center">
+                          <FileText className="w-3.5 h-3.5" />
+                        </div>
+                      ) : rawImage ? (
+                        <img
+                          src={rawImage}
+                          alt={item.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-slate-100 text-stone flex items-center justify-center">
+                          {item.type === "service" ? (
+                            <Wrench className="w-3.5 h-3.5" />
+                          ) : (
+                            <Package className="w-3.5 h-3.5" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 max-w-[130px] sm:max-w-[160px]">
+                      <div className="text-[10.5px] font-bold text-graphite truncate uppercase">
+                        {item.name}
+                      </div>
+                      <div className="text-[8.5px] font-semibold text-stone uppercase truncate">
+                        {item.type === "service" ? "SERVICE" : "PRODUCT"}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
         </div>
         )}
 
-        {/* BOTTOM ROW: CATALOG ITEMS CAROUSEL (PROBLEM 5 FIX: SINGLE BROWSE STRIP) */}
-        <div className="px-6 py-2.5 bg-canvas border-t border-line flex flex-col sm:flex-row sm:items-center gap-3 shrink-0 font-sans">
+        {/* MOBILE FLOATING BOTTOM-LEFT AI ADVISOR CHAT ICON (ONLY ON MOBILE < lg:) */}
+        {!isBlueprintExpanded && !isMobileAdvisorOpen && (
+          <button
+            type="button"
+            id="btn-mobile-floating-ai-advisor"
+            onClick={() => setIsMobileAdvisorOpen(true)}
+            className="lg:hidden absolute bottom-3.5 left-3.5 z-30 w-12 h-12 rounded-full bg-royal hover:bg-royal-dark text-white shadow-xl border-2 border-white flex items-center justify-center transition-all active:scale-95 cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+            title={isService ? "Ask AI about this service" : "Ask AI about this product"}
+            aria-label="Open AI Advisor Chat"
+          >
+            <MessageSquare className="w-5 h-5 text-white" />
+            <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-white" />
+            {chatMessages.length > 0 && (
+              <span className="absolute -bottom-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 text-white text-[9px] font-extrabold flex items-center justify-center border border-white">
+                {chatMessages.length}
+              </span>
+            )}
+          </button>
+        )}
+
+        {/* DESKTOP BOTTOM ROW: CATALOG ITEMS CAROUSEL (PROBLEM 5 FIX: SINGLE BROWSE STRIP) */}
+        <div className="hidden lg:flex px-6 py-2.5 bg-canvas border-t border-line flex-col sm:flex-row sm:items-center gap-3 shrink-0 font-sans">
           <div className="shrink-0 leading-tight">
             <div className="text-[10px] font-bold text-graphite uppercase tracking-[0.12em]">
               MORE FROM {displayName}
@@ -2231,33 +2893,28 @@ export function ProductExperienceModal({
           role="dialog"
           aria-modal="true"
           aria-label="Enlarged media view"
-          className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-6 animate-in fade-in duration-200 font-sans"
+          className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 md:p-6 animate-in fade-in duration-200 font-sans"
           onClick={() => setIsLightboxOpen(false)}
         >
           <div
             ref={lightboxContainerRef}
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-5xl h-[88vh] max-h-[820px] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col justify-between p-4 sm:p-5 overflow-hidden animate-in zoom-in-95 duration-200 focus:outline-hidden"
+            className="relative w-full max-w-5xl h-[92dvh] sm:h-[88vh] max-h-[820px] bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-2xl flex flex-col justify-between p-3 sm:p-5 overflow-hidden animate-in zoom-in-95 duration-200 focus:outline-hidden"
           >
             {/* Lightbox Top Bar */}
-            <div className="flex items-center justify-between gap-4 border-b border-slate-200/90 pb-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="px-2.5 py-1 rounded-md bg-royal text-white text-[10px] font-bold uppercase tracking-wider shrink-0">
-                  {mediaGallery[lightboxIndex]?.typeLabel}
-                </span>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-slate-900 truncate uppercase">
-                    {mediaGallery[lightboxIndex]?.title}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 truncate font-medium">
-                    {activeOffering.name} — <span className="font-semibold text-slate-800">{displayName}</span>
-                  </p>
-                </div>
+            <div className="flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200/90 pb-2.5 sm:pb-3 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-bold text-slate-900 truncate uppercase">
+                  {mediaGallery[lightboxIndex]?.title}
+                </h3>
+                <p className="text-[10.5px] sm:text-[11px] text-slate-500 truncate font-medium">
+                  {activeOffering.name} — <span className="font-semibold text-slate-800">{displayName}</span>
+                </p>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0 font-mono text-xs">
-                <span className="text-slate-700 font-bold bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0 font-mono text-xs">
+                <span className="text-slate-700 font-bold bg-slate-100 border border-slate-200 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs">
                   {lightboxIndex + 1} / {mediaGallery.length}
                 </span>
                 <button
@@ -2273,26 +2930,26 @@ export function ProductExperienceModal({
             </div>
 
             {/* Lightbox Center Content */}
-            <div className="flex-1 relative flex items-center justify-between my-3 overflow-hidden min-h-0">
+            <div className="flex-1 relative flex items-center justify-between my-2 sm:my-3 overflow-hidden min-h-0">
               <button
                 type="button"
                 onClick={() => setLightboxIndex((prev) => (prev - 1 + mediaGallery.length) % mediaGallery.length)}
-                className="w-10 h-10 rounded-full bg-white hover:bg-slate-100 text-slate-700 hover:text-royal border border-slate-200 flex items-center justify-center transition shrink-0 z-10 cursor-pointer shadow-sm ml-1 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                className="max-sm:absolute max-sm:left-2 max-sm:bg-white/90 max-sm:backdrop-blur-xs w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-slate-100 text-slate-700 hover:text-royal border border-slate-200 flex items-center justify-center transition shrink-0 z-10 cursor-pointer shadow-sm sm:ml-1 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                 title="Previous Media (Left Arrow)"
                 aria-label="View previous media item"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
 
-              <div className="flex-1 flex flex-col items-center justify-center p-2 max-h-[62vh] min-h-0 bg-slate-50/50 rounded-xl border border-slate-200/80 mx-2 overflow-auto">
+              <div className="flex-1 flex flex-col items-center justify-center p-1.5 sm:p-2 max-h-[68dvh] sm:max-h-[62vh] min-h-0 bg-slate-50/50 rounded-xl border border-slate-200/80 sm:mx-2 overflow-auto">
                 {mediaGallery[lightboxIndex]?.url?.toLowerCase().includes(".pdf") ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center space-y-3 p-4">
+                  <div className="w-full h-full flex flex-col items-center justify-center space-y-3 p-2 sm:p-4">
                     <iframe
                       src={getEmbeddableDocumentUrl(mediaGallery[lightboxIndex]?.url)}
                       title={mediaGallery[lightboxIndex]?.title || "PDF Document"}
                       className="w-full h-[55vh] rounded-xl border border-slate-300 bg-white shadow-sm"
                     />
-                    <div className="flex items-center justify-between w-full px-2 text-xs text-stone">
+                    <div className="flex flex-wrap items-center justify-between gap-2 w-full px-2 text-xs text-stone">
                       <span>Official PDF Blueprint Document</span>
                       <a
                         href={mediaGallery[lightboxIndex]?.url}
@@ -2311,7 +2968,7 @@ export function ProductExperienceModal({
                       src={formatMediaImageUrl(mediaGallery[lightboxIndex]?.url)}
                       alt={mediaGallery[lightboxIndex]?.title}
                       onError={() => handleImageError(mediaGallery[lightboxIndex]?.url)}
-                      className="max-h-[58vh] max-w-[75vw] object-contain rounded-card-sm shadow-xs"
+                      className="max-h-[62dvh] sm:max-h-[58vh] max-w-full sm:max-w-[75vw] object-contain rounded-card-sm shadow-xs"
                     />
                     {mediaGallery[lightboxIndex]?.type === "video" && (
                       <div className="absolute inset-0 flex items-center justify-center bg-slate-950/20 rounded-card-sm">
@@ -2333,7 +2990,7 @@ export function ProductExperienceModal({
               <button
                 type="button"
                 onClick={() => setLightboxIndex((prev) => (prev + 1) % mediaGallery.length)}
-                className="w-10 h-10 rounded-full bg-white hover:bg-soft text-graphite hover:text-royal border border-line flex items-center justify-center transition shrink-0 z-10 cursor-pointer shadow-xs mr-1 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                className="max-sm:absolute max-sm:right-2 max-sm:bg-white/90 max-sm:backdrop-blur-xs w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-soft text-graphite hover:text-royal border border-line flex items-center justify-center transition shrink-0 z-10 cursor-pointer shadow-xs sm:mr-1 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                 title="Next Media (Right Arrow)"
                 aria-label="View next media item"
               >
@@ -2397,19 +3054,17 @@ export function ProductExperienceModal({
         initialMode={inquiryModalMode}
         onOpenAIAdvisor={(prefillPrompt) => {
           setIsInquiryModalOpen(false);
+          setIsMobileAdvisorOpen(true);
           if (prefillPrompt) {
             handleSendMessage(prefillPrompt);
-            if (window.innerWidth < 1024) {
-              document.getElementById("advisor-pane")?.scrollIntoView({ behavior: "smooth" });
-            }
           }
         }}
       />
 
-      {/* Sealed OKF Document & Knowledge Catalog Seal Inspector Modal */}
-      {isCompanyOwnerViewer && isOKFModalOpen && (
+      {/* Sealed OKF Document & Knowledge Catalog Seal Inspector Modal (Owner only) */}
+      {isOKFModalOpen && isAuthorizedOwner && (
         <OKFDocumentViewerModal
-          isOpen={isOKFModalOpen}
+          isOpen={isOKFModalOpen && isAuthorizedOwner}
           onClose={() => setIsOKFModalOpen(false)}
           okfDoc={activeOfferingOKFDoc}
         />
@@ -2435,28 +3090,28 @@ export function ProductExperienceModal({
           <meta itemProp="name" content={displayName} />
         </span>
 
-        <h2>{activeOfferingOKFDoc.title} — Verified Engineering Datasheet</h2>
+        <h2>{activeOfferingOKFDoc.title} — {isOkfTurkish ? "Doğrulanmış Teknik Şartname & Veri Seti" : "Verified Engineering Datasheet"}</h2>
         <p>{activeOfferingOKFDoc.summaryText}</p>
 
         <div>
-          <h3>Google Knowledge Catalog Seal & Digital Notarization</h3>
-          <p>Seal ID: {activeOfferingOKFDoc.knowledgeCatalogSeal.sealId}</p>
-          <p>Cryptographic Digest SHA-256: {activeOfferingOKFDoc.knowledgeCatalogSeal.hashSha256}</p>
-          <p>Status: {activeOfferingOKFDoc.knowledgeCatalogSeal.status}</p>
-          <p>Authority: {activeOfferingOKFDoc.knowledgeCatalogSeal.authority}</p>
-          <p>Source Origin: {activeOfferingOKFDoc.lineage.sourceOrigin} ({activeOfferingOKFDoc.lineage.originalFileName || "Direct Input"})</p>
+          <h3>{isOkfTurkish ? "Google Knowledge Catalog Mührü & Dijital Noter Onayı" : "Google Knowledge Catalog Seal & Digital Notarization"}</h3>
+          <p>{isOkfTurkish ? "Mühür ID" : "Seal ID"}: {activeOfferingOKFDoc.knowledgeCatalogSeal.sealId}</p>
+          <p>{isOkfTurkish ? "Kriptografik Özet SHA-256" : "Cryptographic Digest SHA-256"}: {activeOfferingOKFDoc.knowledgeCatalogSeal.hashSha256}</p>
+          <p>{isOkfTurkish ? "Durum" : "Status"}: {activeOfferingOKFDoc.knowledgeCatalogSeal.status}</p>
+          <p>{isOkfTurkish ? "Yetkili Otorite" : "Authority"}: {activeOfferingOKFDoc.knowledgeCatalogSeal.authority}</p>
+          <p>{isOkfTurkish ? "Kaynak Menşei" : "Source Origin"}: {activeOfferingOKFDoc.lineage.sourceOrigin} ({activeOfferingOKFDoc.lineage.originalFileName || (isOkfTurkish ? "Doğrudan Giriş" : "Direct Input")})</p>
         </div>
 
         {activeOfferingOKFDoc.specifications.length > 0 && (
           <div>
-            <h3>Verified Technical Specifications</h3>
+            <h3>{isOkfTurkish ? "Doğrulanmış Teknik Parametreler" : "Verified Technical Specifications"}</h3>
             <table>
               <thead>
                 <tr>
-                  <th>Parameter</th>
-                  <th>Value</th>
-                  <th>Unit</th>
-                  <th>Confidence</th>
+                  <th>{isOkfTurkish ? "Parametre" : "Parameter"}</th>
+                  <th>{isOkfTurkish ? "Değer" : "Value"}</th>
+                  <th>{isOkfTurkish ? "Birim" : "Unit"}</th>
+                  <th>{isOkfTurkish ? "Doğrulama" : "Confidence"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -2465,7 +3120,7 @@ export function ProductExperienceModal({
                     <td itemProp="name">{spec.label || spec.key}</td>
                     <td itemProp="value">{spec.value}</td>
                     <td>{spec.unit || ""}</td>
-                    <td itemProp="valueReference">{(spec.confidence * 100).toFixed(0)}% AI Verified</td>
+                    <td itemProp="valueReference">{(spec.confidence * 100).toFixed(0)}% {isOkfTurkish ? "AI Doğrulandı" : "AI Verified"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -2475,7 +3130,7 @@ export function ProductExperienceModal({
 
         {activeOfferingOKFDoc.certifications.length > 0 && (
           <div>
-            <h3>Certifications & Class Standards</h3>
+            <h3>{isOkfTurkish ? "Klas Standartları & Sertifikalar" : "Certifications & Class Standards"}</h3>
             <ul>
               {activeOfferingOKFDoc.certifications.map((cert, idx) => (
                 <li key={idx} itemProp="hasCertification" itemScope itemType="https://schema.org/Certification">
@@ -2488,21 +3143,21 @@ export function ProductExperienceModal({
 
         {activeOfferingOKFDoc.commercialParameters && (
           <div itemProp="offers" itemScope itemType="https://schema.org/Offer">
-            <h3>Commercial Terms</h3>
+            <h3>{isOkfTurkish ? "Ticari Koşullar & Şartname" : "Commercial Terms"}</h3>
             <p>
-              Price: <span itemProp="price">{activeOfferingOKFDoc.commercialParameters.price || "Contact for Quote"}</span>{" "}
+              {isOkfTurkish ? "Fiyat" : "Price"}: <span itemProp="price">{activeOfferingOKFDoc.commercialParameters.price || (isOkfTurkish ? "Resmi Teklif İsteyiniz" : "Contact for Quote")}</span>{" "}
               <span itemProp="priceCurrency">{activeOfferingOKFDoc.commercialParameters.currency || "USD"}</span>
             </p>
-            <p>Pricing Model: {activeOfferingOKFDoc.commercialParameters.pricingModel || "Standard"}</p>
+            <p>{isOkfTurkish ? "Fiyatlandırma Modeli" : "Pricing Model"}: {activeOfferingOKFDoc.commercialParameters.pricingModel || (isOkfTurkish ? "Standart" : "Standard")}</p>
             {activeOfferingOKFDoc.commercialParameters.leadTimeDays && (
-              <p>Lead Time: {activeOfferingOKFDoc.commercialParameters.leadTimeDays} days</p>
+              <p>{isOkfTurkish ? "Teslimat Süresi" : "Lead Time"}: {activeOfferingOKFDoc.commercialParameters.leadTimeDays} {isOkfTurkish ? "gün" : "days"}</p>
             )}
           </div>
         )}
 
         {activeOfferingOKFDoc.operationalBoundaries && activeOfferingOKFDoc.operationalBoundaries.length > 0 && (
           <div>
-            <h3>Operational Scope & Applications</h3>
+            <h3>{isOkfTurkish ? "Operasyonel Kapsam & Uygulamalar" : "Operational Scope & Applications"}</h3>
             <ul>
               {activeOfferingOKFDoc.operationalBoundaries.map((b, idx) => (
                 <li key={idx}>{b}</li>

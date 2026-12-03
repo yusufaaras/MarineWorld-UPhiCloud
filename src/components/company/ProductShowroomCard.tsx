@@ -19,6 +19,7 @@ export function ProductShowroomCard({
 }) {
   return (
     <UnifiedOfferingCard
+      key={offering.id}
       offering={offering}
       company={company}
       isFeatured={variant === "featured"}

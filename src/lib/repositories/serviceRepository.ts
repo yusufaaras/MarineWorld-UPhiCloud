@@ -1,5 +1,5 @@
 import type { ServiceEntity } from "@/lib/types";
-import { db } from "@/lib/firebase";
+import { db, cleanFirestorePayload } from "@/lib/firebase";
 import {
   collection,
   doc,
@@ -52,7 +52,7 @@ export async function saveService(service: ServiceEntity): Promise<ServiceEntity
   if (service.companyId && service.id) {
     try {
       const docRef = doc(db, "companies", service.companyId, "services", service.id);
-      await setDoc(docRef, payload, { merge: true });
+      await setDoc(docRef, cleanFirestorePayload(payload), { merge: true });
     } catch (err) {
       console.warn(`[ServiceRepository] Firestore saveService error for ${service.id}:`, err);
     }

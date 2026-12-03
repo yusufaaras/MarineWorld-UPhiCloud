@@ -39,9 +39,26 @@ async function callGeminiEnrichment(
   operationalBoundaries: string[];
   classifications: string[];
 }> {
+  const prompt = `You are a precision technical data extractor. Analyze the document "${title}":
+${rawText.slice(0, 15000)}
+
+CRITICAL LANGUAGE RULE:
+- Preserve the exact language of the document. If the document is in English, EVERY FIELD MUST BE IN ENGLISH. Do NOT translate to Turkish or any other language.
+- Only respond in Turkish if the document itself is in Turkish.
+
+Extract and output pure JSON matching:
+{
+  "summary": "High-level summary in source language",
+  "specifications": [{"key": "Param name", "label": "Param label", "value": "Value with unit", "confidence": 0.99}],
+  "certifications": ["DNV", "ISO"],
+  "commercial": {"price": "", "currency": "USD", "pricingModel": "UPON_REQUEST"},
+  "operationalBoundaries": ["Commercial Marine"],
+  "classifications": ["Propulsion"]
+}`;
+
   const text = await generateAIContent(
     prompt,
-    "You are a strict data extraction system. Return ONLY pure valid JSON."
+    "You are a strict data extraction system. Preserve source document language strictly. Return ONLY pure valid JSON."
   );
   const cleaned = text.replace(/```json/g, "").replace(/```/g, "").trim();
   return JSON.parse(cleaned);

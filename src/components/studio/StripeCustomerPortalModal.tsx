@@ -18,6 +18,7 @@ import {
   getCompanyPaymentMethods,
   getCompanyInvoices,
   StripePaymentMethodRecord,
+  triggerDirectInvoicePdfDownload,
 } from "@/lib/services/commercialBillingService";
 
 interface StripeCustomerPortalModalProps {
@@ -271,14 +272,13 @@ export function StripeCustomerPortalModal({
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <a
-                            href={inv.pdfUrl || "#"}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-blue-600 hover:text-blue-700 font-semibold inline-flex items-center gap-1"
+                          <button
+                            type="button"
+                            onClick={() => triggerDirectInvoicePdfDownload(inv, companyName)}
+                            className="text-blue-600 hover:text-blue-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" /> PDF
-                          </a>
+                          </button>
                         </td>
                       </tr>
                     ))}

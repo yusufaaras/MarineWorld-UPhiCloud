@@ -4,6 +4,8 @@ import { hasActiveBlueprint } from "@/lib/types";
 import {
   resolveCanonicalOffering,
   resolveCanonicalOfferingAsync,
+  resolveVesselDigitalIdInfo,
+  isPassiveOffering,
   ResolvedCanonicalOffering,
 } from "@/lib/services/offeringEntityService";
 import { getCurrentAuthSession } from "@/lib/services/securityService";
@@ -121,6 +123,19 @@ export function OfferingStandalonePage({
     const companyDisplayName =
       parentCompany.displayName || (parentCompany as any).name || parentCompany.legalName || "MarineWorld";
     document.title = `${offering.name} — ${companyDisplayName} | MarineWorld`;
+
+    // If this is a passive (Inventory URL / Link-Only) offering, normalize the browser URL
+    // to its globally unique Digital ID route (/{port}/yacht-id/{digitalId}) so slug collisions never occur
+    if (isPassiveOffering(offering) && typeof window !== "undefined") {
+      const vesselInfo = resolveVesselDigitalIdInfo(offering, parentCompany);
+      const currentPath = window.location.pathname;
+      if (
+        !currentPath.includes(vesselInfo.digitalId) &&
+        !/\/(digital-id|yacht-id|vessel-id|id)\//i.test(currentPath)
+      ) {
+        window.history.replaceState({}, "", vesselInfo.routePath);
+      }
+    }
 
     // Record view in personal workspace
     const session = getCurrentAuthSession();
@@ -282,12 +297,27 @@ export function OfferingStandalonePage({
     <div className="min-h-screen bg-canvas flex flex-col font-sans text-graphite antialiased">
       {/* Global Navigation & Breadcrumb Bar */}
       <nav className="bg-white border-b border-line sticky top-0 z-30 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4">
-          {/* Breadcrumbs */}
-          <div className="flex items-center gap-1.5 text-xs text-stone truncate font-mono">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Mobile Back & Compact Context (Small screens only) */}
+          <div className="flex sm:hidden items-center gap-2 min-w-0 flex-1">
+            <a
+              href={`/companies/${companySlug}`}
+              className="inline-flex items-center gap-1 text-xs font-bold text-graphite hover:text-royal transition truncate"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-royal shrink-0" />
+              <span className="truncate max-w-[140px]">{companyDisplayName}</span>
+            </a>
+            <span className="text-slate-300">/</span>
+            <span className="text-[11px] font-medium text-stone truncate max-w-[120px]">
+              {offering.name}
+            </span>
+          </div>
+
+          {/* Desktop Breadcrumbs (Tablets and larger) */}
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-sans font-bold uppercase tracking-wider text-stone truncate">
             <a href="/" className="text-stone hover:text-royal transition flex items-center gap-1">
-              <Home className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">MarineWorld</span>
+              <Home className="w-3.5 h-3.5 text-royal" />
+              <span>MarineWorld</span>
             </a>
             <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
             <a
@@ -299,31 +329,34 @@ export function OfferingStandalonePage({
             <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
             <a
               href={`/companies/${companySlug}`}
-              className="text-stone hover:text-royal transition truncate font-medium max-w-[120px] sm:max-w-none"
+              className="text-stone hover:text-royal transition truncate max-w-[160px]"
             >
               {companyDisplayName}
             </a>
             <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
-            <span className="text-graphite font-bold truncate max-w-[140px] sm:max-w-[240px]">
+            <span className="text-graphite font-bold normal-case tracking-normal text-[12px] truncate max-w-[240px]">
               {offering.name}
             </span>
           </div>
 
           {/* Quick Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <a
               href={`/companies/${companySlug}`}
-              className="px-3 py-1.5 rounded-lg border border-line bg-canvas hover:bg-white text-xs font-semibold text-graphite transition flex items-center gap-1.5"
+              className="px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg border border-line bg-canvas hover:bg-white text-[11px] sm:text-xs font-semibold text-graphite transition flex items-center gap-1 sm:gap-1.5"
+              title="Company Profile"
             >
               <Building className="w-3.5 h-3.5 text-royal" />
               <span className="hidden sm:inline">Company Profile</span>
+              <span className="sm:hidden">Company</span>
             </a>
             <a
               href="/workspace"
               id="btn-nav-my-marineworld"
-              className="px-3.5 py-1.5 rounded-lg bg-royal hover:bg-royal-dark text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5"
+              className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-lg bg-royal hover:bg-royal-dark text-white text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1"
             >
-              <span>MY MARINEWORLD</span>
+              <span className="hidden sm:inline">MY MARINEWORLD</span>
+              <span className="sm:hidden">Workspace</span>
             </a>
           </div>
         </div>
@@ -387,8 +420,8 @@ export function OfferingStandalonePage({
       </main>
 
       {/* Institutional Footer */}
-      <footer className="bg-white border-t border-line mt-12 py-8 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono text-stone">
+      <footer className="bg-white border-t border-line mt-12 py-8 px-4 sm:px-6 lg:px-8 font-sans">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-sans text-stone">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold text-graphite">MarineWorld.City</span>
             <span>&bull;</span>
@@ -443,7 +476,11 @@ export function OfferingStandalonePage({
         isOpen={isShareOpen}
         onClose={() => setIsShareOpen(false)}
         offering={offering}
-        canonicalUrl={canonicalUrl}
+        canonicalUrl={
+          isPassiveOffering(offering)
+            ? `${typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}${resolveVesselDigitalIdInfo(offering, parentCompany).routePath}`
+            : canonicalUrl
+        }
       />
 
       <CompanyConnectPortalModal

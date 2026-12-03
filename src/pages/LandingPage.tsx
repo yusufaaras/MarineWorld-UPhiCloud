@@ -17,6 +17,7 @@ import { SectorNetworkAccess } from "@/components/sector/SectorNetworkAccess";
 import { SectorClosing } from "@/components/sector/SectorClosing";
 import { ChevronUp, ChevronDown, CheckCircle2, ArrowRight } from "lucide-react";
 import { parseGcpMarketplaceTokenFromUrl, resolveGcpMarketplaceToken, DIGIONE_GCP_PARTNER_INFO } from "@/lib/services/gcpMarketplaceService";
+import { buildMarineWorldMasterGraphSchema, injectJsonLd } from "@/lib/services/schemaOrgService";
 
 export function LandingPage({
   config,
@@ -30,6 +31,10 @@ export function LandingPage({
   error?: string | null;
 }) {
   const [gcpTokenData, setGcpTokenData] = useState<ReturnType<typeof resolveGcpMarketplaceToken> | null>(null);
+
+  useEffect(() => {
+    injectJsonLd(buildMarineWorldMasterGraphSchema(config), "schema-org-jsonld");
+  }, [config]);
 
   useEffect(() => {
     const rawToken = parseGcpMarketplaceTokenFromUrl();

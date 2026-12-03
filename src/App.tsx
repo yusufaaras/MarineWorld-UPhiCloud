@@ -23,22 +23,48 @@ import { FlagshipPropertyPage } from "@/pages/FlagshipPropertyPage";
 import { MarineWorldCommercialConsolePage } from "@/pages/MarineWorldCommercialConsolePage";
 import { MarineWorldBillingPage } from "@/pages/MarineWorldBillingPage";
 import { OfferingStandalonePage } from "@/pages/OfferingStandalonePage";
+import { DigitalIdResolverPage } from "@/pages/DigitalIdResolverPage";
 import { BillingSubView } from "@/components/studio/CompanyStudioBillingView";
 import { CompaniesDirectoryPage } from "@/pages/CompaniesDirectoryPage";
 import { InstitutionalLegalPage, type LegalDocTab } from "@/pages/InstitutionalLegalPage";
 import { GettingStartedPage } from "@/pages/GettingStartedPage";
 import { CookieConsentBanner } from "@/components/foundation/CookieConsentBanner";
 import { PublicOrganizationProfile } from "@/components/organization/PublicOrganizationProfile";
+import { EmailStudioPage } from "@/pages/EmailStudioPage";
+import { PersonalizedCompanyIntroPage } from "@/pages/PersonalizedCompanyIntroPage";
+import { HelpCenterPage } from "@/pages/HelpCenterPage";
+import { ClaimCompanyPage } from "@/pages/ClaimCompanyPage";
+import { NotFoundPage } from "@/pages/NotFoundPage";
 import {
   getEcosystemOrganizationById,
+  getEcosystemSessionToken,
   isInstitutionalOrganization,
+  resolveRegionalDigitalCity,
+  resolveValidMarineSectorCitySlug,
+  subscribeEcosystemOrganizationsRegistry,
 } from "@/lib/services/ecosystemOrganizationService";
+import { getCompanyRecordSync } from "@/lib/repositories/companyRepository";
 
 import { getCurrentAuthSession } from "@/lib/services/securityService";
-import { isCompanyAccount } from "@/lib/services/accessContextService";
+import { isCompanyAccount, isEcosystemAccount } from "@/lib/services/accessContextService";
 
 export default function App() {
-  const [path, setPath] = useState(() => window.location.pathname);
+  const [rawPath, setRawPath] = useState(() => window.location.pathname);
+  const path = rawPath.split("?")[0].split("#")[0] || "/";
+  const setPath = (nextPath: string) => {
+    setRawPath((nextPath || "/").split("?")[0].split("#")[0] || "/");
+  };
+  const [, setOrgRegistryTick] = useState(0);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+  }, [path]);
+
+  useEffect(() => {
+    return subscribeEcosystemOrganizationsRegistry(() => {
+      setOrgRegistryTick((t) => t + 1);
+    });
+  }, []);
 
   useEffect(() => {
     const onPopState = () => setPath(window.location.pathname);
@@ -50,8 +76,20 @@ export default function App() {
       if (!target) return;
       const href = target.getAttribute("href");
 
+      // Never intercept download links, API endpoints, new-tab targets, or external schemes
+      if (
+        !href ||
+        target.hasAttribute("download") ||
+        target.getAttribute("target") === "_blank" ||
+        href.startsWith("/api/") ||
+        href.startsWith("blob:") ||
+        href.startsWith("data:")
+      ) {
+        return;
+      }
+
       // Internal routing intercept for links starting with /
-      if (href && href.startsWith("/") && !href.startsWith("//")) {
+      if (href.startsWith("/") && !href.startsWith("//")) {
         e.preventDefault();
         try {
           const url = new URL(href, window.location.origin);
@@ -82,6 +120,16 @@ export default function App() {
   const config = MARITIME_CONFIG;
 
   const renderContent = () => {
+    // Canonical clean route path without trailing slashes and query strings
+    const cleanRoutePath = path.split("?")[0].replace(/\/$/, "");
+    const trimmedRoutePath = cleanRoutePath;
+
+    // Never render client-side SPA fallback for native /api endpoints
+    if (path.startsWith("/api/")) {
+      window.location.replace(window.location.href);
+      return null;
+    }
+
     // Check if user is a company user attempting to visit visitor/personal workspace routes
     if (
       path.startsWith("/workspace") ||
@@ -98,15 +146,130 @@ export default function App() {
       path === "/account"
     ) {
       const currentAuth = getCurrentAuthSession();
-      // SECURITY & ROUTING POLICY: Company accounts must NEVER view visitor workspace routes —
-      // uses the shared isCompanyAccount() check so this criterion can never drift from the
-      // full gate below.
+      if (currentAuth.uid && isEcosystemAccount(currentAuth)) {
+        window.history.replaceState({}, "", "/ecosystem/dashboard");
+        setPath("/ecosystem/dashboard");
+        return null;
+      }
       if (currentAuth.uid && isCompanyAccount(currentAuth)) {
         window.history.replaceState({}, "", "/studio");
         setPath("/studio");
         return null;
       }
     }
+    // UNIVERSAL INDEPENDENT DIGITAL ID ROUTE: /digital-id/{mw-XXXXXX-XXXXX} (Primary clean format)
+    const lowerCleanPath = decodeURIComponent(cleanRoutePath).toLowerCase();
+    if (
+      lowerCleanPath.startsWith("/digital-id/") ||
+      lowerCleanPath.startsWith("/digital id/")
+    ) {
+      const parts = decodeURIComponent(cleanRoutePath).split("/").filter(Boolean);
+      const digitalIdParam = parts[1];
+      if (digitalIdParam) {
+        return (
+          <DigitalIdResolverPage
+            config={config}
+            digitalId={digitalIdParam}
+            onNavigate={(newPath) => {
+              window.history.pushState({}, "", newPath);
+              setPath(newPath);
+            }}
+          />
+        );
+      }
+    }
+
+    // HIERARCHICAL REGIONAL DIGITAL CITY & 3-TIER ECOSYSTEM ROUTES:
+    //  Layer 1 (Public):          /{port}                             -> Regional Digital Marine City Hub
+    //  Tier 1 (Public Portal):    /{port}/yacht-id (or /vessel-id)    -> YACHT ID | {PORT} (IDENTITY.CITY)
+    //  Tier 1 (Secret / URL):     /{port}/yacht-id/{mw-XXXXXX-XXXXX}  -> Sealed OKF Vessel Digital ID Passport
+    //  Tier 2 (Public Showcase):  /{port}/go-charter (or /charter)    -> GO·CHARTER | {PORT} (CHARTER.CITY)
+    //  Tier 3 (MLS / Brokerage):  /{port}/co-brokerage (or /brokerage)-> CO·BROKERAGE | {PORT} (YACHTSALES.CITY / BROKERAGE.CITY)
+    //  Backward-compatible aliases: /yacht-id/{port}/{key}, /vessel-id/{port}/{key}, /id/{key}
+    const routeSegments = cleanRoutePath.split("/").filter(Boolean);
+    if (
+      routeSegments.length >= 2 &&
+      routeSegments[0].toLowerCase() !== "companies" &&
+      routeSegments[0].toLowerCase() !== "company" &&
+      routeSegments[0].toLowerCase() !== "cities" &&
+      routeSegments[0].toLowerCase() !== "api"
+    ) {
+      const seg1 = routeSegments[1].toLowerCase();
+      if (seg1 === "yacht-id" || seg1 === "vessel-id") {
+        const portSlug = decodeURIComponent(routeSegments[0]);
+        // Layer 3: /{port}/yacht-id/{digitalId} -> Sealed OKF Digital ID Passport
+        if (routeSegments.length >= 3 && routeSegments[2]) {
+          return (
+            <DigitalIdResolverPage
+              config={config}
+              digitalId={decodeURIComponent(routeSegments[2])}
+              onNavigate={(newPath) => {
+                window.history.pushState({}, "", newPath);
+                setPath(newPath);
+              }}
+            />
+          );
+        }
+
+        // Tier 1 Portal: /{port}/yacht-id -> YACHT ID | {PORT}
+        const regionalOrg = resolveRegionalDigitalCity(portSlug);
+        return (
+          <PublicOrganizationProfile
+            key={`${regionalOrg.slug || regionalOrg.id}-vessel-ids`}
+            organization={regionalOrg}
+            config={config}
+            initialTab="vessel-ids"
+          />
+        );
+      }
+
+      if (seg1 === "go-charter" || seg1 === "charter") {
+        const portSlug = decodeURIComponent(routeSegments[0]);
+        const regionalOrg = resolveRegionalDigitalCity(portSlug);
+        return (
+          <PublicOrganizationProfile
+            key={`${regionalOrg.slug || regionalOrg.id}-go-charter`}
+            organization={regionalOrg}
+            config={config}
+            initialTab="go-charter"
+          />
+        );
+      }
+
+      if (seg1 === "co-brokerage" || seg1 === "brokerage") {
+        const portSlug = decodeURIComponent(routeSegments[0]);
+        const regionalOrg = resolveRegionalDigitalCity(portSlug);
+        return (
+          <PublicOrganizationProfile
+            key={`${regionalOrg.slug || regionalOrg.id}-co-brokerage`}
+            organization={regionalOrg}
+            config={config}
+            initialTab="co-brokerage"
+          />
+        );
+      }
+    }
+
+    if (path.startsWith("/yacht-id/") || path.startsWith("/vessel-id/") || path.startsWith("/id/")) {
+      const parts = path.split("/").filter(Boolean);
+      const digitalIdParam =
+        (parts[0] === "yacht-id" || parts[0] === "vessel-id") && parts.length >= 3
+          ? parts[2]
+          : parts[1];
+      if (digitalIdParam) {
+        return (
+          <DigitalIdResolverPage
+            config={config}
+            digitalId={decodeURIComponent(digitalIdParam)}
+            onNavigate={(newPath) => {
+              window.history.pushState({}, "", newPath);
+              setPath(newPath);
+            }}
+          />
+        );
+      }
+    }
+
     // CANONICAL STANDALONE PRODUCT & SERVICE ROUTES ({slug}.{sector}.marineworld.city / /products/:slug / /services/:slug):
     if (path.startsWith("/products/") || path.startsWith("/services/") || path.startsWith("/offerings/")) {
       const parts = path.split("/").filter(Boolean);
@@ -170,6 +333,65 @@ export default function App() {
           />
         );
       }
+    }
+
+    // CANONICAL EMAIL STUDIO ROUTE (Dedicated internal team tool):
+    const decodedLowerPath = decodeURIComponent(path).toLowerCase().trim();
+    if (
+      decodedLowerPath === "/email-studio" ||
+      decodedLowerPath === "/email-studio/" ||
+      decodedLowerPath === "/e-mail studio" ||
+      decodedLowerPath === "/e-mail-studio" ||
+      decodedLowerPath === "/emailstudio" ||
+      decodedLowerPath === "/studio/email"
+    ) {
+      return (
+        <EmailStudioPage
+          config={config}
+          onNavigate={(newPath) => {
+            window.history.pushState({}, "", newPath);
+            setPath(newPath);
+          }}
+        />
+      );
+    }
+
+    // CANONICAL LINKEDIN INTRO ROUTE (/intro/:companySlug/:seriesSlug):
+    if (path.startsWith("/intro/") || path === "/intro") {
+      const parts = path.split("/").filter(Boolean);
+      const companySlug = parts[1] || "northstar-marine";
+      const seriesSlug = parts[2] || "business-url";
+      return (
+        <PersonalizedCompanyIntroPage
+          config={config}
+          companySlug={companySlug}
+          seriesSlug={seriesSlug}
+          onNavigate={(newPath) => {
+            window.history.pushState({}, "", newPath);
+            setPath(newPath);
+          }}
+        />
+      );
+    }
+
+    // CANONICAL HELP CENTER ROUTE:
+    if (
+      path === "/help" ||
+      path === "/help/" ||
+      path === "/help-center" ||
+      path === "/help-center/" ||
+      path === "/support" ||
+      path === "/support/"
+    ) {
+      return (
+        <HelpCenterPage
+          config={config}
+          onNavigate={(newPath) => {
+            window.history.pushState({}, "", newPath);
+            setPath(newPath);
+          }}
+        />
+      );
     }
 
     // VISUAL PROTOTYPE ROUTE (ISOLATED)
@@ -237,11 +459,31 @@ export default function App() {
 
     // CANONICAL ECOSYSTEM ORGANIZATION ROUTES:
     if (
-      path === "/ecosystem" ||
-      path === "/ecosystem/access" ||
-      path === "/ecosystem/dashboard" ||
-      path === "/ecosystem/onboarding"
+      cleanRoutePath === "/ecosystem" ||
+      cleanRoutePath.startsWith("/ecosystem/")
     ) {
+      const currentAuth = getCurrentAuthSession();
+      const ecoToken = getEcosystemSessionToken();
+      // If user has NO active ecosystem token AND is strictly a company account, gate them out
+      if (
+        cleanRoutePath === "/ecosystem/dashboard" &&
+        !ecoToken?.organizationId &&
+        currentAuth.uid &&
+        isCompanyAccount(currentAuth) &&
+        !isEcosystemAccount(currentAuth)
+      ) {
+        window.history.replaceState({}, "", "/studio");
+        return (
+          <CompanyStudioShell
+            onNavigateToPublicPage={(targetSlug) => {
+              const targetPath = `/companies/${targetSlug}`;
+              window.history.pushState({}, "", targetPath);
+              setPath(targetPath);
+            }}
+          />
+        );
+      }
+
       return (
         <EcosystemOrganizationPage
           onNavigate={(newPath) => {
@@ -261,6 +503,17 @@ export default function App() {
             setPath(newPath);
           }}
           onLoginSuccess={() => {
+            const auth = getCurrentAuthSession();
+            if (auth.uid && isEcosystemAccount(auth)) {
+              window.history.pushState({}, "", "/ecosystem/dashboard");
+              setPath("/ecosystem/dashboard");
+              return;
+            }
+            if (auth.uid && isCompanyAccount(auth)) {
+              window.history.pushState({}, "", "/studio");
+              setPath("/studio");
+              return;
+            }
             window.history.pushState({}, "", "/workspace");
             setPath("/workspace");
           }}
@@ -283,9 +536,20 @@ export default function App() {
       path === "/workspace/activity" ||
       path === "/account"
     ) {
-      // SECURITY & ROUTING POLICY: Company accounts must NEVER view visitor workspace, route to Studio
+      // SECURITY & ROUTING POLICY: Ecosystem accounts route to Ecosystem Hub; Company accounts route to Studio
       const auth = getCurrentAuthSession();
       if (auth.uid) {
+        if (isEcosystemAccount(auth)) {
+          window.history.replaceState({}, "", "/ecosystem/dashboard");
+          return (
+            <EcosystemOrganizationPage
+              onNavigate={(newPath) => {
+                window.history.pushState({}, "", newPath);
+                setPath(newPath);
+              }}
+            />
+          );
+        }
         if (isCompanyAccount(auth)) {
           window.history.replaceState({}, "", "/studio");
           return (
@@ -301,7 +565,7 @@ export default function App() {
       }
 
       let initialTab: "overview" | "companies" | "products" | "services" | "inquiries" | "collections" | "activity" | "account" = "overview";
-      
+
       // Check search params first
       const searchParams = new URLSearchParams(window.location.search);
       const tabParam = searchParams.get("tab");
@@ -424,7 +688,11 @@ export default function App() {
     }
 
     // CANONICAL ONBOARDING & STUDIO ROUTES:
-    if (path === "/company/onboarding" || path === "/onboarding" || path === "/ecosystem/onboarding") {
+    if (
+      cleanRoutePath === "/company/onboarding" ||
+      cleanRoutePath === "/onboarding" ||
+      cleanRoutePath === "/ecosystem/onboarding"
+    ) {
       return (
         <CompanyOnboardingPage
           config={config}
@@ -436,10 +704,33 @@ export default function App() {
       );
     }
 
-    if (path.startsWith("/studio")) {
-      const parts = path.split("/").filter(Boolean);
+    if (
+      path === "/studio" ||
+      path.startsWith("/studio/") ||
+      path === "/company/studio" ||
+      path.startsWith("/company/studio/")
+    ) {
+      const currentAuth = getCurrentAuthSession();
+      if (!currentAuth.uid) {
+        window.history.replaceState({}, "", "/login");
+        return (
+          <LoginPage
+            onNavigate={(newPath) => {
+              window.history.pushState({}, "", newPath);
+              setPath(newPath);
+            }}
+            onLoginSuccess={() => {
+              window.history.pushState({}, "", "/studio");
+              setPath("/studio");
+            }}
+          />
+        );
+      }
+
+      const cleanPath = path.replace(/^\/company\/studio/, "/studio");
+      const parts = cleanPath.split("/").filter(Boolean);
       const initialModule = parts.length > 1 ? parts[1].toUpperCase() : undefined;
-      
+
       return (
         <CompanyStudioShell
           initialModule={initialModule as any}
@@ -528,10 +819,10 @@ export default function App() {
     }
 
     // 4. /companies/:companySlug / :moduleSlug / :productSlug | :serviceSlug (or /company/:slug) -> Company Operating Environment or Public Organization Profile
-    if (path.startsWith("/companies/") || path.startsWith("/company/")) {
+    if ((path.startsWith("/companies/") || path.startsWith("/company/")) && !path.startsWith("/company/studio") && !path.startsWith("/company/onboarding") && !path.startsWith("/company/billing") && !path.startsWith("/company/invoices")) {
       const parts = path.split("/").filter(Boolean);
       const companySlug = parts[1] || "crest-group-materials";
-      const moduleSlug = parts[2] || "solutions";
+      const explicitModuleSlug = parts[2];
       const searchParams = new URLSearchParams(window.location.search);
       const queryProduct = searchParams.get("product") || searchParams.get("offering") || undefined;
       const queryService = searchParams.get("service") || searchParams.get("offering") || undefined;
@@ -540,29 +831,41 @@ export default function App() {
 
       const institutionalOrg = getEcosystemOrganizationById(companySlug);
       const isInstitutional =
-        Boolean(institutionalOrg) ||
+        Boolean(institutionalOrg && institutionalOrg.organizationType && institutionalOrg.organizationType !== "COMPANY") ||
         isInstitutionalOrganization(companySlug);
 
       if (isInstitutional) {
-        const orgData = institutionalOrg || getEcosystemOrganizationById(companySlug);
-        if (orgData) {
-          return (
-            <PublicOrganizationProfile
-              key={orgData.slug || orgData.id}
-              organization={orgData}
-              config={config}
-              initialTab={moduleSlug}
-            />
-          );
-        }
+        const resolvedOrg =
+          institutionalOrg ||
+          ({
+            id: companySlug,
+            slug: companySlug,
+            name: companySlug.replace(/-/g, " ").toUpperCase(),
+            organizationType: "INSTITUTION",
+            status: "HUB_ACTIVE",
+            hubStatus: "ACTIVE",
+            verificationStatus: "VERIFIED",
+            enrollmentCode: "MW-ECOS-2026",
+          } as any);
+
+        return (
+          <PublicOrganizationProfile
+            key={resolvedOrg.slug || resolvedOrg.id}
+            organization={resolvedOrg}
+            config={config}
+            initialTab={explicitModuleSlug || "members"}
+          />
+        );
       }
+
+      const existingCompany = getCompanyRecordSync(companySlug);
 
       return (
         <CompanyPage
           key={companySlug}
           config={config}
           companySlug={companySlug}
-          initialModule={moduleSlug}
+          initialModule={explicitModuleSlug}
           initialProductSlug={productSlug}
           initialServiceSlug={serviceSlug}
         />
@@ -577,8 +880,121 @@ export default function App() {
       return <SectorCityEntrancePage config={config} citySlug={citySlug} />;
     }
 
+    // 6. /:companySlug/claim -> Claim & Verification Page for Reserved Company
+    const cleanNormalizedPath = path.replace(/\/$/, "");
+    if (cleanNormalizedPath.endsWith("/claim")) {
+      const parts = cleanNormalizedPath.split("/").filter(Boolean);
+      // Handles /azimut-yacht/claim or /company/azimut-yacht/claim
+      const targetSlug = parts.length >= 2 ? parts[parts.length - 2] : null;
+      if (targetSlug && targetSlug !== "company" && targetSlug !== "companies") {
+        return (
+          <ClaimCompanyPage
+            config={config}
+            companySlug={targetSlug}
+            onNavigate={(newPath) => {
+              window.history.pushState({}, "", newPath);
+              setPath(newPath);
+            }}
+          />
+        );
+      }
+    }
+
+    // Dedicated 404 Route
+    if (cleanNormalizedPath === "/404" || cleanNormalizedPath === "/not-found") {
+      const state = (typeof window !== "undefined" ? window.history.state : null) as
+        | { from?: string; requestedSlug?: string }
+        | null;
+      return (
+        <NotFoundPage
+          requestedSlug={state?.requestedSlug}
+          requestedPath={state?.from}
+          entityType={state?.requestedSlug ? "company" : "page"}
+        />
+      );
+    }
+
+    // 7. /:companySlug -> Business Twin direct URL (e.g. /azimut-yacht)
+    const singlePathParts = cleanNormalizedPath.split("/").filter(Boolean);
+    if (singlePathParts.length === 1) {
+      const candidateSlug = singlePathParts[0].toLowerCase();
+      const KNOWN_SYSTEM_ROOTS = new Set([
+        "",
+        "404",
+        "not-found",
+        "explore",
+        "cities",
+        "sectors",
+        "companies",
+        "onboarding",
+        "ecosystem",
+        "login",
+        "register",
+        "auth",
+        "studio",
+        "admin",
+        "help",
+        "help-center",
+        "support",
+        "terms",
+        "acceptable-use",
+        "aup",
+        "intellectual-property",
+        "ip",
+        "platform-license",
+        "license",
+        "privacy",
+        "privacy-policy",
+        "getting-started",
+        "guide",
+        "gateway",
+        "access",
+        "email-studio",
+        "intro",
+        "city-entrance-prototype",
+        "properties",
+        "workspace",
+        "visitor",
+        "inquiries",
+        "collections",
+        "activity",
+        "account",
+      ]);
+
+      if (!KNOWN_SYSTEM_ROOTS.has(candidateSlug)) {
+        const singleInstitutionalOrg = getEcosystemOrganizationById(candidateSlug);
+        if (singleInstitutionalOrg) {
+          return (
+            <PublicOrganizationProfile
+              key={singleInstitutionalOrg.slug || singleInstitutionalOrg.id}
+              organization={singleInstitutionalOrg}
+              config={config}
+            />
+          );
+        }
+
+        const matchedSectorCitySlug = resolveValidMarineSectorCitySlug(candidateSlug);
+        if (matchedSectorCitySlug) {
+          return <SectorCityEntrancePage config={config} citySlug={matchedSectorCitySlug} />;
+        }
+
+        return (
+          <CompanyPage
+            key={candidateSlug}
+            config={config}
+            companySlug={candidateSlug}
+          />
+        );
+      }
+    }
+
     // Default root route -> MarineWorld Master Landing Page
-    return <LandingPage config={config} />;
+    if (cleanNormalizedPath === "" || cleanNormalizedPath === "/") {
+      return <LandingPage config={config} />;
+    }
+
+    // Unmatched route -> 404 Not Found
+    return <NotFoundPage requestedPath={path} entityType="page" />;
   };
 
   return (

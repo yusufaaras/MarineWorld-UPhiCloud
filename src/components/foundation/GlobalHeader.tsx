@@ -162,6 +162,12 @@ export function GlobalHeader({
                 >
                   Companies
                 </a>
+                <a
+                  href="/help"
+                  className="text-[13.5px] font-medium text-stone hover:text-graphite transition-colors"
+                >
+                  Help Center
+                </a>
               </>
             )}
 
@@ -253,11 +259,11 @@ export function GlobalHeader({
           {/* Action Area: Guest (Sign In + Enter Gateway) vs Personal Visitor (<displayName> ▾) vs Active Organization Switcher */}
           <div className="flex items-center gap-3">
             {!isAuthenticated ? (
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2 sm:gap-2.5">
                 <a
                   id="btn-global-header-signin"
                   href="/login/personal"
-                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-line bg-white hover:bg-slate-50 hover:border-royal/40 px-3.5 text-xs font-semibold text-graphite shadow-2xs transition-all duration-200"
+                  className="hidden sm:inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-line bg-white hover:bg-slate-50 hover:border-royal/40 px-3.5 text-xs font-semibold text-graphite shadow-2xs transition-all duration-200"
                 >
                   <User className="w-3.5 h-3.5 text-stone" />
                   <span>Sign In</span>
@@ -266,9 +272,9 @@ export function GlobalHeader({
                 <a
                   id="btn-global-header-enter"
                   href="/gateway"
-                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-royal hover:bg-royal-dark px-4 text-xs font-bold tracking-wide text-white shadow-sm transition-all duration-200 hover:shadow"
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-royal hover:bg-royal-dark px-3 sm:px-4 text-xs font-bold tracking-wide text-white shadow-sm transition-all duration-200 hover:shadow shrink-0"
                 >
-                  <span>ENTER GATEWAY</span>
+                  <span>ENTER<span className="hidden sm:inline"> GATEWAY</span></span>
                   <ArrowRight className="w-3.5 h-3.5 text-white/80" />
                 </a>
               </div>
@@ -575,13 +581,29 @@ export function GlobalHeader({
                   >
                     Companies
                   </a>
-                  <div className="pt-2">
+                  <a
+                    href="/help"
+                    onClick={() => setOpen(false)}
+                    className="text-[14px] font-medium text-graphite py-1 px-2 rounded hover:bg-slate-50"
+                  >
+                    Help Center
+                  </a>
+                  <div className="pt-2 border-t border-line/60 flex flex-col gap-2">
+                    <a
+                      href="/login/personal"
+                      onClick={() => setOpen(false)}
+                      className="w-full flex items-center justify-center gap-2 rounded-xl border border-line bg-white hover:bg-slate-50 text-graphite font-semibold text-xs py-2.5 transition"
+                    >
+                      <User className="w-4 h-4 text-stone" />
+                      <span>Sign In</span>
+                    </a>
                     <a
                       href="/gateway"
                       onClick={() => setOpen(false)}
-                      className="w-full flex items-center justify-center rounded-xl bg-royal text-white font-bold text-xs uppercase tracking-wider py-3 shadow-md"
+                      className="w-full flex items-center justify-center gap-2 rounded-xl bg-royal text-white font-bold text-xs uppercase tracking-wider py-2.5 shadow-md"
                     >
-                      ENTER
+                      <span>ENTER GATEWAY</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-white/80" />
                     </a>
                   </div>
                 </>

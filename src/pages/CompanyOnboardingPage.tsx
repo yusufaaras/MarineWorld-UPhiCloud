@@ -29,18 +29,31 @@ import {
 import {
   getUserPlan,
   getUserPlanSync,
+  saveUserPlan,
   getUserInvoices,
   getUserInvoicesSync,
 } from "@/lib/repositories/userPlanRepository";
 import { findActiveSubscriptionByCompanyIdSync } from "@/lib/repositories/subscriptionRepository";
-import { getCompanyById } from "@/lib/services/companyService";
-import { setActiveOrganizationContext, getUserMemberships } from "@/lib/services/accessContextService";
+import { getCompanyById, saveCompany } from "@/lib/services/companyService";
+import {
+  setActiveOrganizationContext,
+  getUserMemberships,
+  registerOrganizationalMembership,
+} from "@/lib/services/accessContextService";
 import { getCurrentAuthSession, setCurrentAuthSession, getCompanyMember, registerCompanyMember, type AuthContext } from "@/lib/services/securityService";
 import { getCompanyVerificationStatus, submitCompanyVerification } from "@/lib/services/governanceService";
-import { verifyAndSyncStripeSessionStatus } from "@/lib/services/stripeService";
+import {
+  verifyAndSyncStripeSessionStatus,
+  createReservedCompanyClaimStripeSession,
+  verifyReservedCompanyClaimStripeSession,
+} from "@/lib/services/stripeService";
 import {
   validateOrganizationEnrollmentCode,
   applyOrganizationEnrollmentToCompany,
+  signInToOrganizationHubAsync,
+  getEcosystemOrganizationById,
+  isInstitutionalOrganization,
+  switchOrganizationContext,
   type EcosystemOrganizationSummary,
 } from "@/lib/services/ecosystemOrganizationService";
 import {
@@ -78,7 +91,9 @@ import {
 } from "lucide-react";
 import { hashPassword } from "@/lib/crypto";
 import { createUserWithEmail, signInWithEmail } from "@/lib/services/securityService";
-import { findCompanyByEmailOrName, findCompaniesByOwnerOrEmail, getCompanyRecord, saveCompanyRecord } from "@/lib/repositories/companyRepository";
+import { findCompanyByEmailOrName, findCompaniesByOwnerOrEmail, getCompanyRecord, saveCompanyRecord, saveInMemoryCompany } from "@/lib/repositories/companyRepository";
+import { invalidateCompanyDetailsCache } from "@/services/companyService";
+import { validateReservationCode, claimReservedCompany } from "@/lib/services/reservedCompanyService";
 
 interface CompanyOnboardingPageProps {
   config: SectorConfig;
@@ -136,6 +151,52 @@ function clearOnboardingDraft() {
     localStorage.removeItem(ONBOARDING_DRAFT_KEY);
   } catch (e) {
     console.warn("[Onboarding] Failed to clear draft from localStorage:", e);
+  }
+}
+
+const RESERVED_CLAIM_PENDING_KEY = "mw_reserved_claim_pending_v1";
+
+interface ReservedClaimPendingDraft {
+  reservationCode: string;
+  companyId: string;
+  slug: string;
+  displayName: string;
+  legalName: string;
+  businessId?: string;
+  email: string;
+  passwordHash: string;
+  plainPassword: string;
+  planCode: "FREE" | "STARTER" | "GROWTH";
+  billingCycle: "MONTHLY" | "ANNUAL";
+  intentId?: string;
+  createdAt: string;
+}
+
+function saveReservedClaimPending(draft: ReservedClaimPendingDraft) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(RESERVED_CLAIM_PENDING_KEY, JSON.stringify(draft));
+  } catch (e) {
+    console.warn("[Onboarding] Failed to save reserved claim draft:", e);
+  }
+}
+
+function loadReservedClaimPending(): ReservedClaimPendingDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(RESERVED_CLAIM_PENDING_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearReservedClaimPending() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(RESERVED_CLAIM_PENDING_KEY);
+  } catch {
+    // ignore
   }
 }
 
@@ -204,15 +265,52 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
   const [currentStep, setCurrentStep] = useState<number>(initialStep);
   const [maxUnlockedStep, setMaxUnlockedStep] = useState<number>(initialMaxStep);
 
-  // Helper to change step deterministically with instant scroll
+  // Helper to change step deterministically with instant scroll & security checks
   const goToStep = (stepNum: number) => {
+    // Security Gate: cannot proceed to steps 5, 6, or 7 without confirmed paid plan or confirmed free activation
+    if (stepNum >= 5) {
+      const compId = activeCompanyId || companyEntity?.id;
+      const sPlan = compId ? getUserPlanSync(compId) : null;
+      const effPlan = userPlanRecord || sPlan;
+      const cSub = compId ? getCompanySubscription(compId) : null;
+      const hasConfirmedPaid = Boolean(
+        (effPlan && effPlan.isPaid && effPlan.status === "ACTIVE" && effPlan.planCode !== "FREE") ||
+        (cSub && cSub.status === "ACTIVE" && cSub.planCode !== "FREE") ||
+        (subscriptionIntent && subscriptionIntent.paymentState === "SUCCEEDED" && subscriptionIntent.planCode !== "FREE")
+      );
+      const isFreeConfirmed = (companyEntity?.requestedPlanCode === "FREE" || selectedPlanCode === "FREE") && (companyEntity?.onboardingStep || 0) >= 5;
+
+      if (!hasConfirmedPaid && !isFreeConfirmed) {
+        setErrorMessage("Payment confirmation is required for paid plans before proceeding. Please complete payment or select FREE activation.");
+        setCurrentStep(4);
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "instant" });
+        }
+        return;
+      }
+    }
+
     setCurrentStep(stepNum);
     setMaxUnlockedStep((prev) => Math.max(prev, stepNum));
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
   };
-  const [mode, setMode] = useState<"COMPANY" | "ECOSYSTEM">("COMPANY");
+  const [mode, setMode] = useState<"COMPANY" | "ECOSYSTEM">(() => {
+    if (typeof window !== "undefined") {
+      const p = new URLSearchParams(window.location.search);
+      if (
+        p.get("mode") === "reserved" ||
+        p.get("reserved_claim_stripe") ||
+        p.get("code") ||
+        p.get("reservationCode") ||
+        p.get("claim")
+      ) {
+        return "ECOSYSTEM";
+      }
+    }
+    return "COMPANY";
+  });
   const [authSession, setAuthSession] = useState<AuthContext>(() => getCurrentAuthSession());
 
   // Form State for Company Identity
@@ -228,6 +326,115 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
     return initialDraft?.primaryCityId || "shipyard";
   });
   const [sectorCities, setSectorCities] = useState<SectorCity[]>(() => getCities(config));
+
+  // Reserved Company Claim & Code States
+  const initialReservedPending = useMemo(() => loadReservedClaimPending(), []);
+  const [reservedAccountCode, setReservedAccountCode] = useState<string>(
+    initialReservedPending?.reservationCode || ""
+  );
+  const [reservedCompanyMatch, setReservedCompanyMatch] = useState<any>(null);
+  const [isValidatingReservedCode, setIsValidatingReservedCode] = useState<boolean>(false);
+  const [reservedCodeError, setReservedCodeError] = useState<string | null>(null);
+
+  // Reserved Company Tab Credentials & Plan Selection States
+  const [reservedClaimEmail, setReservedClaimEmail] = useState<string>(
+    initialReservedPending?.email || ""
+  );
+  const [reservedClaimPassword, setReservedClaimPassword] = useState<string>(
+    initialReservedPending?.plainPassword || ""
+  );
+  const [reservedClaimConfirmPassword, setReservedClaimConfirmPassword] = useState<string>(
+    initialReservedPending?.plainPassword || ""
+  );
+  const [showReservedPassword, setShowReservedPassword] = useState<boolean>(false);
+  const [showReservedConfirmPassword, setShowReservedConfirmPassword] = useState<boolean>(false);
+  const [reservedBillingCycle, setReservedBillingCycle] = useState<"MONTHLY" | "ANNUAL">(
+    initialReservedPending?.billingCycle || "MONTHLY"
+  );
+  const [reservedSelectedPlanCode, setReservedSelectedPlanCode] = useState<"FREE" | "STARTER" | "GROWTH">(
+    initialReservedPending?.planCode || "STARTER"
+  );
+  const [reservedClaimError, setReservedClaimError] = useState<string | null>(null);
+  const [isProcessingReservedClaim, setIsProcessingReservedClaim] = useState<boolean>(false);
+  const [reservedClaimActivatedInfo, setReservedClaimActivatedInfo] = useState<{
+    companyId: string;
+    displayName: string;
+    slug: string;
+    email: string;
+    planCode: string;
+    billingCycle: string;
+    logoUrl?: string;
+  } | null>(null);
+
+  const handleVerifyReservedCode = async (
+    codeToVerify?: string,
+    claimSlug?: string,
+    switchToReservedTab: boolean = true
+  ) => {
+    const targetCode = (codeToVerify || reservedAccountCode).trim().toUpperCase();
+    if (!targetCode || targetCode.length !== 6) {
+      setReservedCodeError("Please enter a valid 6-character Reserved Account Code.");
+      return;
+    }
+    setIsValidatingReservedCode(true);
+    setReservedCodeError(null);
+    setReservedClaimError(null);
+    try {
+      const res = await validateReservationCode(targetCode, claimSlug);
+      if (res.valid && res.company) {
+        setReservedAccountCode(targetCode);
+        setReservedCompanyMatch(res.company);
+        const comp = res.company as any;
+        if (comp.legalName) setLegalName(comp.legalName);
+        if (comp.displayName) setDisplayName(comp.displayName);
+        if (comp.slug) setSlug(comp.slug);
+        if (comp.primarySectorCityId || comp.sectorCityId) {
+          setPrimaryCityId(comp.primarySectorCityId || comp.sectorCityId);
+        }
+        if (comp.website || comp.websiteUrl) {
+          setOfficialWebsite(comp.website || comp.websiteUrl);
+        }
+        if (comp.id) {
+          setActiveCompanyId(comp.id);
+        }
+        if (switchToReservedTab) {
+          setMode("ECOSYSTEM");
+          if (typeof window !== "undefined") {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
+        }
+        setSuccessMessage(
+          `✓ Reserved Company Verified: "${comp.displayName || comp.legalName}" (${comp.slug}). Enter your official email, password, and select a plan below to activate your live account.`
+        );
+      } else {
+        setReservedCodeError(res.error || "Invalid or already claimed reservation code.");
+        setReservedCompanyMatch(null);
+      }
+    } catch (err: any) {
+      setReservedCodeError(err?.message || "Verification failed.");
+      setReservedCompanyMatch(null);
+    } finally {
+      setIsValidatingReservedCode(false);
+    }
+  };
+
+  // Auto-verify if code passed via URL (?claim=slug&code=XXXXXX)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get("reserved_claim_stripe") === "success") {
+        // Handled by the dedicated Stripe verification effect below
+        return;
+      }
+      const codeParam = p.get("code") || p.get("reservationCode");
+      const claimParam = p.get("claim");
+      if (codeParam && codeParam.trim().length === 6) {
+        setMode("ECOSYSTEM");
+        setReservedAccountCode(codeParam.trim().toUpperCase());
+        handleVerifyReservedCode(codeParam.trim().toUpperCase(), claimParam || undefined, true);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     listSectorCities()
@@ -247,7 +454,11 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
       groups[cat].push(city);
     });
     Object.keys(groups).forEach((cat) => {
-      groups[cat].sort((a, b) => (a.domain || a.slug).localeCompare(b.domain || b.slug));
+      groups[cat].sort((a, b) =>
+        String(a.domain || a.slug || (a as any).name || a.id || "").localeCompare(
+          String(b.domain || b.slug || (b as any).name || b.id || "")
+        )
+      );
     });
     return groups;
   }, [sectorCities]);
@@ -314,6 +525,10 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
           companyName: displayName || legalName || "Valued Enterprise",
         }),
       });
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        throw new Error(`Email service returned an unexpected response (${res.status}). Please try again shortly.`);
+      }
       const data = await res.json();
       if (res.ok && data.success) {
         setOtpSent(true);
@@ -361,6 +576,10 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
           code: cleanCode,
         }),
       });
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        throw new Error(`Verification service returned an unexpected response (${res.status}). Please try again shortly.`);
+      }
       const data = await res.json();
       if (res.ok && data.success) {
         setIsEmailVerified(true);
@@ -495,6 +714,486 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
       console.warn("[Onboarding] Error syncing User_Plans / User_Invoices:", err);
     }
   };
+
+  // Validate Reserved Company Claim Form (Code + Email + Password + Confirm Password)
+  const validateReservedClaimForm = async (): Promise<{
+    valid: boolean;
+    cleanEmail: string;
+    cleanPass: string;
+    cleanCode: string;
+  }> => {
+    setReservedClaimError(null);
+    setErrorMessage(null);
+
+    const cleanCode = reservedAccountCode.trim().toUpperCase();
+    if (!cleanCode || cleanCode.length !== 6 || !reservedCompanyMatch) {
+      setReservedClaimError(
+        "Please enter and verify your 6-character Reserved Account Code first."
+      );
+      return { valid: false, cleanEmail: "", cleanPass: "", cleanCode };
+    }
+
+    const cleanEmail = reservedClaimEmail.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setReservedClaimError("Please enter a valid official email address for your company account.");
+      return { valid: false, cleanEmail, cleanPass: "", cleanCode };
+    }
+
+    if (cleanEmail.startsWith("setup.")) {
+      setReservedClaimError(
+        "Please enter your real official company email address (cannot start with 'setup.')."
+      );
+      return { valid: false, cleanEmail, cleanPass: "", cleanCode };
+    }
+
+    const cleanPass = reservedClaimPassword;
+    const cleanConfirm = reservedClaimConfirmPassword;
+    if (!cleanPass || cleanPass.length < 6) {
+      setReservedClaimError("Password must be at least 6 characters long.");
+      return { valid: false, cleanEmail, cleanPass, cleanCode };
+    }
+
+    if (cleanPass !== cleanConfirm) {
+      setReservedClaimError(
+        "Passwords do not match. Please verify your password and password confirmation."
+      );
+      return { valid: false, cleanEmail, cleanPass, cleanCode };
+    }
+
+    // Ensure email is not already bound to another active live company
+    const targetCompId =
+      reservedCompanyMatch.companyId || reservedCompanyMatch.id || reservedCompanyMatch.slug;
+    try {
+      const existingByEmail = await findCompanyByEmailOrName(cleanEmail);
+      if (
+        existingByEmail &&
+        existingByEmail.id !== targetCompId &&
+        existingByEmail.slug !== reservedCompanyMatch.slug &&
+        !(existingByEmail as any).isReserved
+      ) {
+        setReservedClaimError(
+          `Another active company is already registered with '${cleanEmail}'. Please use a dedicated official email or sign in.`
+        );
+        return { valid: false, cleanEmail, cleanPass, cleanCode };
+      }
+    } catch {
+      // ignore lookup warning
+    }
+
+    return { valid: true, cleanEmail, cleanPass, cleanCode };
+  };
+
+  // Finalize Transition from Reserved/Demo Account -> Live Account under New Email & Plan
+  const finalizeReservedCompanyLiveActivation = async (params: {
+    reservationCode: string;
+    companyId: string;
+    slug: string;
+    displayName: string;
+    legalName: string;
+    businessId?: string;
+    email: string;
+    passwordHash: string;
+    plainPassword?: string;
+    planCode: "FREE" | "STARTER" | "GROWTH";
+    billingCycle: "MONTHLY" | "ANNUAL";
+    stripeSessionId?: string;
+    amountPaid?: number;
+  }) => {
+    const {
+      reservationCode,
+      companyId,
+      slug: targetSlug,
+      displayName: targetDisplayName,
+      legalName: targetLegalName,
+      businessId: targetBusinessId,
+      email: rawEmail,
+      passwordHash,
+      plainPassword,
+      planCode,
+      billingCycle: targetCycle,
+      stripeSessionId,
+      amountPaid,
+    } = params;
+
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    const resolvedCompId = companyId || targetSlug;
+
+    // 1. Create or authenticate Firebase Auth session for the new live owner email
+    let resolvedAuth: AuthContext | null = null;
+    if (plainPassword) {
+      try {
+        resolvedAuth = await createUserWithEmail(
+          cleanEmail,
+          plainPassword,
+          targetDisplayName || targetLegalName
+        );
+      } catch {
+        try {
+          resolvedAuth = await signInWithEmail(cleanEmail, plainPassword);
+        } catch {
+          resolvedAuth = null;
+        }
+      }
+    }
+
+    if (!resolvedAuth || !resolvedAuth.uid) {
+      resolvedAuth = {
+        uid: `usr-${resolvedCompId}`,
+        email: cleanEmail,
+        displayName: targetDisplayName || targetLegalName || resolvedCompId,
+        emailVerified: true,
+        providerId: "password",
+      };
+    }
+
+    setCurrentAuthSession(resolvedAuth);
+    setAuthSession(resolvedAuth);
+
+    // 2. Claim the reserved company in Firestore (preserves name, logos, catalog, media; burns code; sets isReserved=false, isDemo=false)
+    const claimRes = await claimReservedCompany(reservationCode, {
+      userId: resolvedAuth.uid!,
+      email: cleanEmail,
+      passwordHash,
+      plainPassword,
+      planCode,
+      billingCycle: targetCycle,
+    });
+
+    if (!claimRes.success) {
+      throw new Error(claimRes.error || "Failed to activate reserved company.");
+    }
+
+    const finalCompId = claimRes.companyId || resolvedCompId;
+    const updatedCompany = claimRes.company;
+
+    // Clear any cached public details so /companies and /companies/:slug immediately load fresh data
+    invalidateCompanyDetailsCache(finalCompId);
+    if (updatedCompany?.slug) {
+      invalidateCompanyDetailsCache(updatedCompany.slug);
+    }
+
+    if (updatedCompany) {
+      setActiveCompanyId(finalCompId);
+      setCompanyEntity(updatedCompany);
+      // Hydrate authoritative Firestore record into memory ONLY — DO NOT re-save/overwrite Firestore!
+      saveInMemoryCompany(updatedCompany);
+    }
+
+    // 3. Persist active User_Plans record for the newly live company
+    const planObj = AVAILABLE_PLANS[planCode] || AVAILABLE_PLANS.FREE;
+    const isAnnual = targetCycle === "ANNUAL";
+    const resolvedPrice =
+      planCode === "FREE"
+        ? 0
+        : amountPaid ?? (isAnnual ? planObj.annualPrice ?? planObj.price * 10 : planObj.price);
+    const nowIso = new Date().toISOString();
+
+    const savedPlan = await saveUserPlan({
+      id: finalCompId,
+      userId: resolvedAuth.uid!,
+      userEmail: cleanEmail,
+      companyId: finalCompId,
+      companyName:
+        updatedCompany?.displayName || targetDisplayName || targetLegalName || finalCompId,
+      businessId:
+        updatedCompany?.businessId ||
+        targetBusinessId ||
+        generateBusinessId(targetSlug || finalCompId),
+      planId: planObj.id,
+      planCode,
+      planName: planObj.name,
+      billingCycle: targetCycle,
+      amount: resolvedPrice,
+      currency: planObj.currency || "USD",
+      status: "ACTIVE",
+      paymentMethod: planCode === "FREE" ? "FREE_ACTIVATION" : "STRIPE",
+      paymentReference:
+        stripeSessionId || `RESERVED_CLAIM_${planCode}_${Date.now()}`,
+      purchasedAt: nowIso,
+      currentPeriodStart: nowIso,
+      currentPeriodEnd: new Date(
+        Date.now() + (isAnnual ? 365 : 30) * 86400 * 1000
+      ).toISOString(),
+      features: planObj.features,
+      limits: planObj.limits,
+      isPaid: planCode !== "FREE",
+      updatedAt: nowIso,
+    });
+    setUserPlanRecord(savedPlan);
+
+    // 4. Register OWNER membership & active studio organization context
+    registerCompanyMember({
+      userId: resolvedAuth.uid!,
+      companyId: finalCompId,
+      role: "OWNER",
+      status: "ACTIVE",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    registerOrganizationalMembership(resolvedAuth.uid!, {
+      organizationId: finalCompId,
+      companyId: finalCompId,
+      businessId:
+        updatedCompany?.businessId ||
+        targetBusinessId ||
+        generateBusinessId(targetSlug || finalCompId),
+      organizationName:
+        updatedCompany?.displayName || targetDisplayName || targetLegalName || finalCompId,
+      organizationType: "COMPANY",
+      role: "OWNER",
+      memberStatus: "ACTIVE",
+      verificationStatus: "VERIFIED",
+      authorityState: "ACTIVE",
+    });
+
+    setActiveOrganizationContext(resolvedAuth.uid!, finalCompId);
+
+    // 5. Clear temporary drafts & show activation state before entering Company Studio
+    clearReservedClaimPending();
+    clearOnboardingDraft();
+
+    setReservedClaimActivatedInfo({
+      companyId: finalCompId,
+      displayName:
+        updatedCompany?.displayName || targetDisplayName || targetLegalName || finalCompId,
+      slug: updatedCompany?.slug || targetSlug || finalCompId,
+      email: cleanEmail,
+      planCode,
+      billingCycle: targetCycle,
+      logoUrl: (updatedCompany as any)?.logoUrl || (updatedCompany as any)?.logo || undefined,
+    });
+
+    setSuccessMessage(
+      `✓ Live Account Activated! "${
+        updatedCompany?.displayName || targetDisplayName
+      }" is now live under ${cleanEmail} with the ${planObj.name} plan. Redirecting to Company Studio...`
+    );
+
+    setTimeout(() => {
+      if (onEnterStudio) {
+        onEnterStudio(finalCompId);
+      } else {
+        window.history.pushState({}, "", "/studio");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }
+    }, 1200);
+  };
+
+  // Trigger Plan Selection / Direct Stripe Checkout inside the Reserved Company Tab
+  const handleReservedPlanActivateOrCheckout = async (
+    chosenPlan: "FREE" | "STARTER" | "GROWTH"
+  ) => {
+    setReservedSelectedPlanCode(chosenPlan);
+    const check = await validateReservedClaimForm();
+    if (!check.valid || !reservedCompanyMatch) {
+      if (typeof window !== "undefined") {
+        const credEl = document.getElementById("reserved-credentials-card");
+        if (credEl) {
+          credEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+      return;
+    }
+
+    setIsProcessingReservedClaim(true);
+    setReservedClaimError(null);
+    setErrorMessage(null);
+
+    const compId =
+      reservedCompanyMatch.companyId || reservedCompanyMatch.id || reservedCompanyMatch.slug;
+    const compSlug = reservedCompanyMatch.slug || compId;
+    const compDisplay =
+      reservedCompanyMatch.displayName || reservedCompanyMatch.legalName || compSlug;
+    const compLegal = reservedCompanyMatch.legalName || compDisplay;
+    const compBusinessId =
+      reservedCompanyMatch.businessId || generateBusinessId(compSlug || compId);
+
+    try {
+      const passwordHash = await hashPassword(check.cleanPass);
+
+      if (chosenPlan === "FREE") {
+        // Free plan ($0): create subscription intent & transition directly to live under new email
+        const freeIntent = createSubscriptionIntent(
+          compId,
+          "FREE",
+          undefined,
+          reservedBillingCycle
+        );
+        await processPayment(freeIntent.id, true, `free-reserved-claim-${Date.now()}`);
+
+        await finalizeReservedCompanyLiveActivation({
+          reservationCode: check.cleanCode,
+          companyId: compId,
+          slug: compSlug,
+          displayName: compDisplay,
+          legalName: compLegal,
+          businessId: compBusinessId,
+          email: check.cleanEmail,
+          passwordHash,
+          plainPassword: check.cleanPass,
+          planCode: "FREE",
+          billingCycle: reservedBillingCycle,
+          amountPaid: 0,
+        });
+        return;
+      }
+
+      // Paid Plan (STARTER or GROWTH): Store pending claim WITHOUT converting demo account yet,
+      // then redirect directly to Stripe Checkout!
+      saveReservedClaimPending({
+        reservationCode: check.cleanCode,
+        companyId: compId,
+        slug: compSlug,
+        displayName: compDisplay,
+        legalName: compLegal,
+        businessId: compBusinessId,
+        email: check.cleanEmail,
+        passwordHash,
+        plainPassword: check.cleanPass,
+        planCode: chosenPlan,
+        billingCycle: reservedBillingCycle,
+        createdAt: new Date().toISOString(),
+      });
+
+      const sessionRes = await createReservedCompanyClaimStripeSession({
+        reservationCode: check.cleanCode,
+        companyId: compId,
+        companyName: compDisplay,
+        businessId: compBusinessId,
+        customerEmail: check.cleanEmail,
+        planCode: chosenPlan,
+        billingCycle: reservedBillingCycle,
+      });
+
+      if (!sessionRes.success || !sessionRes.url) {
+        setReservedClaimError(
+          sessionRes.error || "Could not start Stripe Checkout session. Please try again."
+        );
+        setIsProcessingReservedClaim(false);
+        return;
+      }
+
+      // Redirect directly to Stripe Checkout
+      window.location.href = sessionRes.url;
+    } catch (err: any) {
+      console.error("[ReservedClaim] Activation / Stripe error:", err);
+      setReservedClaimError(err?.message || "An error occurred while processing your activation.");
+      setIsProcessingReservedClaim(false);
+    }
+  };
+
+  // Handle Return from Stripe Checkout for Reserved Company Claim (?reserved_claim_stripe=success|canceled)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const claimStripeStatus = params.get("reserved_claim_stripe");
+    if (!claimStripeStatus) return;
+
+    const sessionId = params.get("session_id") || "";
+    const intentId = params.get("intent_id") || "";
+    const urlPlanCode = (params.get("plan_code") || "STARTER").toUpperCase() as
+      | "STARTER"
+      | "GROWTH";
+    const urlBillingCycle = (params.get("billing_cycle") || "MONTHLY").toUpperCase() as
+      | "MONTHLY"
+      | "ANNUAL";
+    const urlCompanyId = params.get("company_id") || "";
+    const urlCode = (params.get("code") || "").trim().toUpperCase();
+
+    setMode("ECOSYSTEM");
+
+    // Clean Stripe params from URL immediately
+    window.history.replaceState({}, document.title, "/company/onboarding?mode=reserved");
+
+    const pending = loadReservedClaimPending();
+    const effectiveCode = pending?.reservationCode || urlCode;
+
+    if (claimStripeStatus === "canceled") {
+      if (effectiveCode && effectiveCode.length === 6) {
+        setReservedAccountCode(effectiveCode);
+        handleVerifyReservedCode(effectiveCode, undefined, true);
+      }
+      setReservedClaimError(
+        "Stripe payment was incomplete or canceled. Your reserved account remains in demo state and has NOT been activated yet."
+      );
+      return;
+    }
+
+    if (claimStripeStatus === "success") {
+      const handledKey = `mw_reserved_stripe_done_${sessionId}`;
+      if (sessionId && window.sessionStorage.getItem(handledKey)) {
+        return;
+      }
+      if (sessionId) {
+        window.sessionStorage.setItem(handledKey, "true");
+      }
+
+      (async () => {
+        setIsProcessingReservedClaim(true);
+        setReservedClaimError(null);
+        try {
+          const verifyRes = await verifyReservedCompanyClaimStripeSession({
+            sessionId,
+            intentId,
+            companyId: pending?.companyId || urlCompanyId,
+            planCode: pending?.planCode === "GROWTH" ? "GROWTH" : urlPlanCode,
+            billingCycle: pending?.billingCycle || urlBillingCycle,
+          });
+
+          if (!verifyRes.verified || !verifyRes.planCode) {
+            if (effectiveCode && effectiveCode.length === 6) {
+              setReservedAccountCode(effectiveCode);
+              await handleVerifyReservedCode(effectiveCode, undefined, true);
+            }
+            setReservedClaimError(
+              verifyRes.error ||
+                "Stripe payment could not be verified as PAID. Reserved account was NOT converted to live."
+            );
+            setIsProcessingReservedClaim(false);
+            return;
+          }
+
+          const finalCode = effectiveCode || verifyRes.reservationCode || "";
+          if (!finalCode || !pending) {
+            setReservedClaimError(
+              "Payment verified, please re-enter your Reserved Account Code and credentials to complete binding."
+            );
+            setIsProcessingReservedClaim(false);
+            return;
+          }
+
+          await finalizeReservedCompanyLiveActivation({
+            reservationCode: finalCode,
+            companyId: pending.companyId || verifyRes.companyId || urlCompanyId,
+            slug: pending.slug || pending.companyId || urlCompanyId,
+            displayName: pending.displayName || pending.slug,
+            legalName: pending.legalName || pending.displayName || pending.slug,
+            businessId: pending.businessId,
+            email: pending.email || verifyRes.customerEmail || "",
+            passwordHash: pending.passwordHash,
+            plainPassword: pending.plainPassword,
+            planCode: verifyRes.planCode,
+            billingCycle: verifyRes.billingCycle || pending.billingCycle || "MONTHLY",
+            stripeSessionId: verifyRes.sessionId || sessionId,
+            amountPaid: verifyRes.amountPaid,
+          });
+        } catch (err: any) {
+          console.error("[ReservedClaim] Stripe return verification error:", err);
+          if (effectiveCode && effectiveCode.length === 6) {
+            setReservedAccountCode(effectiveCode);
+            await handleVerifyReservedCode(effectiveCode, undefined, true);
+          }
+          setReservedClaimError(
+            err?.message || "Failed to finalize live account activation after payment."
+          );
+        } finally {
+          setIsProcessingReservedClaim(false);
+        }
+      })();
+    }
+  }, []);
 
   // Official Invoice Download & Print Handler
   const handleDownloadInvoice = (inv: UserInvoiceRecord) => {
@@ -694,7 +1393,7 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
             </span>
             {userInvoices.length > 0 && (
               <span className="text-xs font-mono font-bold text-royal bg-blue-50 border border-royal/20 px-3 py-1 rounded-full">
-                Total Settled: ${totalAmount.toFixed(2)} USD
+                Total Settled: <span translate="no" className="notranslate">${totalAmount.toFixed(2)} USD</span>
               </span>
             )}
           </div>
@@ -711,7 +1410,7 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
             </div>
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
               <span className="text-[10px] font-mono uppercase text-stone font-bold block">CUMULATIVE PAID</span>
-              <span className="text-sm font-bold text-royal font-mono mt-0.5 block">
+              <span translate="no" className="notranslate text-sm font-bold text-royal font-mono mt-0.5 block">
                 ${totalAmount.toFixed(2)} USD
               </span>
             </div>
@@ -773,8 +1472,8 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                       <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
                         {coverageText}
                       </td>
-                      <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
-                        ${Number(inv.amount || 0).toFixed(2)} {inv.currency || "USD"}
+                      <td translate="no" className="notranslate py-2.5 px-3 font-mono font-bold text-slate-900">
+                        ${Number(inv.amount || 0).toFixed(2)} USD
                       </td>
                       <td className="py-2.5 px-3">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
@@ -872,9 +1571,10 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
     if (comp.primarySectorCityId) setPrimaryCityId(comp.primarySectorCityId);
     if (comp.plainPasswordDraft) setPassword(comp.plainPasswordDraft);
 
-    if (comp.enrolledOrganizationCode) {
-      setEnrollmentCodeInput(comp.enrolledOrganizationCode);
-      const val = validateOrganizationEnrollmentCode(comp.enrolledOrganizationCode);
+    const savedEnrollmentCode = comp.enrolledOrganizationCode || comp.pendingOrganizationCode;
+    if (savedEnrollmentCode) {
+      setEnrollmentCodeInput(savedEnrollmentCode);
+      const val = validateOrganizationEnrollmentCode(savedEnrollmentCode);
       if (val.valid && val.organization) {
         setValidatedOrg(val.organization);
         setCodeValidationState("VALID");
@@ -994,22 +1694,25 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
           setSuccessMessage("Payment confirmed! Your subscription plan has been activated.");
         })
         .catch(async (err) => {
-          console.warn("[Onboarding] Direct Stripe verify fallback:", err);
+          console.error("[Onboarding] Direct Stripe verify failed:", err);
           const compId = draftCompId || "argento-marine";
           setActiveCompanyId(compId);
           await syncUserPlanAndInvoices(compId);
           const comp = getCompanyById(compId);
           const sub = getCompanySubscription(compId);
-          if (comp) {
-            comp.requestedPlanCode = (selectedPlanCode || "STARTER") as PlanCode;
-            comp.lifecycleStatus = "PENDING_VERIFICATION";
-            comp.onboardingStep = 5;
-            hydrateCompanyIntoState(comp, sub, 5);
+          const planRec = getUserPlanSync(compId);
+          if (planRec && planRec.isPaid && planRec.status === "ACTIVE" && planRec.planCode !== "FREE") {
+            if (comp) {
+              comp.requestedPlanCode = planRec.planCode;
+              hydrateCompanyIntoState(comp, sub, 5);
+            } else {
+              goToStep(5);
+            }
+            setSuccessMessage("Payment confirmed! Your subscription plan is active.");
           } else {
-            setMaxUnlockedStep((prev) => Math.max(prev, 5));
-            goToStep(5);
+            setErrorMessage("Payment verification was not completed or failed. Paid plans require confirmed payment to activate.");
+            goToStep(4);
           }
-          setSuccessMessage("Payment confirmed! Your subscription plan is active.");
         });
 
       return;
@@ -1149,6 +1852,10 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
       companyEntity.enrolledOrganizationId = undefined;
       companyEntity.enrolledOrganizationName = undefined;
       companyEntity.enrolledOrganizationCode = undefined;
+      companyEntity.enrollmentApprovalStatus = undefined;
+      companyEntity.pendingOrganizationId = undefined;
+      companyEntity.pendingOrganizationName = undefined;
+      companyEntity.pendingOrganizationCode = undefined;
     }
   };
 
@@ -1166,11 +1873,69 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
 
     setIsSigningIn(true);
     try {
+      const ecoHubRes = await signInToOrganizationHubAsync({
+        officialEmail: cleanMail,
+        passwordOrCode: signInPassword,
+      });
+      if (ecoHubRes.success && ecoHubRes.organization) {
+        clearOnboardingDraft();
+        setShowSignInModal(false);
+        window.history.pushState(
+          {},
+          "",
+          `/ecosystem/dashboard?orgId=${encodeURIComponent(ecoHubRes.organization.id)}`
+        );
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        return;
+      }
+
       const auth = await signInWithEmail(cleanMail, signInPassword);
       setAuthSession(auth);
 
       // Resolve company from Firestore or in-memory
       const comp = await findCompanyByEmailOrName(cleanMail);
+      const matchedEcoOrg =
+        getEcosystemOrganizationById(cleanMail) ||
+        (comp
+          ? getEcosystemOrganizationById(
+              (comp as any).ecosystemOrganizationId || comp.slug || comp.id
+            )
+          : undefined);
+
+      // Strict distinction: If user has a commercial company, route to Company Studio (/studio).
+      // Only route to Ecosystem Hub if the entity is strictly a non-commercial institutional organization.
+      const isEcoEntity = Boolean(
+        (!comp && matchedEcoOrg && matchedEcoOrg.organizationType && matchedEcoOrg.organizationType !== "COMPANY" && matchedEcoOrg.organizationType !== "ENTERPRISE") ||
+        (comp &&
+          (comp.id === "comp-sirena-ecosystem" ||
+            comp.slug === "sirena-ecosystem" ||
+            (comp.organizationType &&
+              ["ASSOCIATION", "CHAMBER", "FEDERATION", "PUBLIC_ORGANIZATION", "INSTITUTION"].includes(
+                String(comp.organizationType).toUpperCase()
+              ) && comp.organizationType !== "COMPANY")))
+      );
+
+      if (isEcoEntity) {
+        const targetEcoId =
+          matchedEcoOrg?.id ||
+          (comp?.slug === "sirena-ecosystem" || comp?.id === "comp-sirena-ecosystem"
+            ? "sirena-global-ecosystem"
+            : (comp as any)?.ecosystemOrganizationId || comp?.slug || comp?.id || "sirena-global-ecosystem");
+        clearOnboardingDraft();
+        switchOrganizationContext(targetEcoId);
+        if (auth.uid) {
+          setActiveOrganizationContext(auth.uid, targetEcoId);
+        }
+        setShowSignInModal(false);
+        window.history.pushState(
+          {},
+          "",
+          `/ecosystem/dashboard?orgId=${encodeURIComponent(targetEcoId)}`
+        );
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        return;
+      }
+
       if (comp) {
         if (comp.lifecycleStatus === "ACTIVE" || comp.status === "ACTIVE" || comp.onboardingCompleted) {
           clearOnboardingDraft();
@@ -1275,7 +2040,10 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
 
     // If an existing company is found that doesn't match our active company ID
     if (existing && existing.id !== activeCompanyId) {
-      if (!isEmailVerified) {
+      if (reservedCompanyMatch && (existing.id === reservedCompanyMatch.id || existing.slug === reservedCompanyMatch.slug || (existing as any).isReserved)) {
+        // Allowed: user is claiming this pre-created reserved company
+        setActiveCompanyId(existing.id);
+      } else if (!isEmailVerified) {
         if (existing.lifecycleStatus === "ACTIVE" || existing.status === "ACTIVE" || existing.onboardingCompleted) {
           setErrorMessage(
             `An active company account already exists for '${cleanEmail}'. Please sign in with your company password to access your dashboard.`
@@ -1711,7 +2479,8 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
     if (companyEntity) {
       const updatedComp: CompanyEntity = {
         ...companyEntity,
-        requestedPlanCode: code,
+        // Keep requestedPlanCode as FREE until confirmed paid via Stripe checkout
+        requestedPlanCode: (companyEntity.requestedPlanCode === "FREE" ? "FREE" : companyEntity.requestedPlanCode || "FREE"),
         billingCycle: billingCycle,
         onboardingStep: Math.max(companyEntity.onboardingStep || 1, 4),
         lifecycleStatus: (companyEntity.lifecycleStatus === "ACTIVE" ? "ACTIVE" : "PENDING_PAYMENT") as any,
@@ -1838,6 +2607,20 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
       delete (updatedComp as any).plainPasswordDraft;
       setCompanyEntity(updatedComp);
       await saveCompanyRecord(updatedComp);
+
+      // If registered with a reserved account code, transfer reserved company data & burn code
+      if (reservedAccountCode && reservedCompanyMatch) {
+        try {
+          await claimReservedCompany(reservedAccountCode, {
+            userId: authSession.uid!,
+            email: officialEmail.trim().toLowerCase(),
+            passwordHash: passwordHash || res.company.passwordHash,
+          });
+        } catch (claimErr) {
+          console.warn("[Onboarding] claimReservedCompany warning:", claimErr);
+        }
+      }
+
       setActiveOrganizationContext(authSession.uid!, activeCompanyId);
       clearOnboardingDraft();
       setSuccessMessage("Congratulations! Your company has been successfully activated. Redirecting to Company Studio...");
@@ -2025,10 +2808,26 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                 </span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-graphite tracking-tight">
-                Build Your Verified Marine Business Presence
+                {mode === "ECOSYSTEM"
+                  ? "Reserved Company Activation"
+                  : "Build Your Verified Marine Business Presence"}
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed font-medium">
-                Step {currentStep} of 7 — <strong className="text-graphite font-extrabold">{steps[currentStep - 1]?.label}</strong>
+                {mode === "ECOSYSTEM" ? (
+                  <span>
+                    Pre-Configured Account Claim —{" "}
+                    <strong className="text-emerald-700 font-extrabold">
+                      ENTER KEY, SET EMAIL &amp; PASSWORD, AND SELECT PLAN
+                    </strong>
+                  </span>
+                ) : (
+                  <>
+                    Step {currentStep} of 7 —{" "}
+                    <strong className="text-graphite font-extrabold">
+                      {steps[currentStep - 1]?.label}
+                    </strong>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -2100,14 +2899,14 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
               <button
                 type="button"
                 onClick={() => setMode("ECOSYSTEM")}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
                   mode === "ECOSYSTEM"
                     ? "bg-emerald-700 text-white shadow-sm"
                     : "bg-white text-stone hover:text-graphite border border-line"
                 }`}
               >
-                <Globe className="w-4 h-4" />
-                FOR ASSOCIATIONS, CHAMBERS &amp; INSTITUTIONS
+                <KeyRound className="w-4 h-4" />
+                RESERVED COMPANY
               </button>
             </div>
 
@@ -2119,85 +2918,919 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
             )}
           </div>
 
-          {/* ECOSYSTEM INSTITUTIONAL ENTRY VIEW */}
+          {/* RESERVED COMPANY CLAIM & LIVE ACTIVATION VIEW */}
           {mode === "ECOSYSTEM" ? (
-            <div className="bg-white border border-line rounded-2xl p-6 md:p-8 space-y-6 shadow-sm">
-              <div className="flex items-center gap-3 border-b border-line pb-4">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
-                  <Globe className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-graphite">
-                    FOR ASSOCIATIONS, CHAMBERS &amp; INSTITUTIONS
-                  </h2>
-                  <p className="text-xs text-stone mt-0.5">
-                    Dedicated onboarding portal for Maritime Associations, Port Authorities, Chambers of Commerce, and Public Bodies.
-                  </p>
-                </div>
-              </div>
+            <div className="space-y-6">
+              {/* Top Card: Reserved Company Header + Key Input */}
+              <div className="bg-white border border-line rounded-2xl p-6 md:p-8 space-y-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-line pb-5">
+                  <div className="flex items-start sm:items-center gap-3.5">
+                    <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                      <KeyRound className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[11px] font-mono font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                          RESERVED COMPANY
+                        </span>
+                        <span className="text-[11px] font-mono text-stone uppercase tracking-wider">
+                          PRE-CONFIGURED ACCOUNT CLAIM
+                        </span>
+                      </div>
+                      <h2 className="text-xl sm:text-2xl font-extrabold text-graphite mt-1">
+                        Reserved Company — Claim &amp; Live Activation
+                      </h2>
+                      <p className="text-xs sm:text-sm text-stone mt-0.5">
+                        Enter your 6-character Reserved Account Code to load your pre-configured company profile, set your official email and password, and activate your live account by choosing your plan below.
+                      </p>
+                    </div>
+                  </div>
 
-              <div>
-                <div className="text-xs font-mono text-royal font-bold uppercase tracking-wider">
-                  INSTITUTIONAL ENROLLMENT PROGRAM
-                </div>
-                <h2 className="text-xl font-bold text-graphite mt-1">
-                  Ecosystem Chamber &amp; Authority Registration
-                </h2>
-                <p className="text-xs text-stone mt-0.5">
-                  Enter your official ecosystem registration voucher or enrollment authorization code to redeem special pricing, pre-verified status, and direct governance.
-                </p>
-              </div>
-
-              <div className="p-6 rounded-2xl bg-slate-50 border border-line space-y-4 max-w-xl">
-                <label className="text-xs font-bold text-graphite block">
-                  Official Ecosystem Enrollment Code
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={enrollmentCodeInput}
-                    onChange={(e) => setEnrollmentCodeInput(e.target.value.toUpperCase())}
-                    placeholder="e.g. ECO-ROTTERDAM-2026"
-                    className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-line text-xs font-mono text-royal focus:outline-none focus:border-royal font-semibold"
-                  />
                   <button
                     type="button"
-                    onClick={handleApplyEnrollmentCode}
-                    className="px-5 py-2.5 rounded-xl bg-royal text-white text-xs font-bold hover:bg-blue-600 transition"
+                    onClick={() => setMode("COMPANY")}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-graphite text-xs font-semibold border border-line transition shrink-0 self-start sm:self-center cursor-pointer"
                   >
-                    Validate Code
+                    Standard Registration
                   </button>
                 </div>
 
-                {codeValidationState === "VALID" && validatedOrg && (
-                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
-                    <div className="font-bold text-emerald-900 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>Code Verified: {validatedOrg.name} ({validatedOrg.organizationType})</span>
+                {/* Global Processing Overlay / Status when verifying Stripe return */}
+                {isProcessingReservedClaim && (
+                  <div className="p-5 rounded-2xl bg-blue-50 border border-blue-200 flex items-center gap-3.5 text-blue-950">
+                    <RefreshCw className="w-5 h-5 text-royal animate-spin shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold font-mono uppercase tracking-wider text-royal">
+                        PROCESSING SECURE ACTIVATION &amp; PAYMENT VERIFICATION...
+                      </div>
+                      <p className="text-xs text-slate-700 mt-0.5">
+                        Please wait while we verify your Stripe transaction and transition your reserved company from demo to live.
+                      </p>
                     </div>
-                    <p className="text-emerald-700">
-                      Entitlement: 15% ecosystem member discount applied to commercial tier subscriptions.
-                    </p>
                   </div>
                 )}
 
-                {codeValidationState === "INVALID" && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                    <span>{codeErrorMsg || "Invalid ecosystem code. Please verify and retry."}</span>
+                {/* Completed Live Activation Confirmation Card */}
+                {reservedClaimActivatedInfo && (
+                  <div className="p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-400 space-y-4 shadow-sm">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3.5">
+                        {reservedClaimActivatedInfo.logoUrl ? (
+                          <div className="w-14 h-14 rounded-2xl bg-white border border-emerald-200 p-1.5 flex items-center justify-center overflow-hidden shrink-0">
+                            <img
+                              src={reservedClaimActivatedInfo.logoUrl}
+                              alt={reservedClaimActivatedInfo.displayName}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                        ) : (
+                          <div className="w-14 h-14 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-black text-lg shrink-0">
+                            <CheckCircle2 className="w-7 h-7" />
+                          </div>
+                        )}
+                        <div>
+                          <div className="text-xs font-mono font-extrabold text-emerald-800 uppercase tracking-wider">
+                            ✓ DEMO → LIVE TRANSITION COMPLETE
+                          </div>
+                          <h3 className="text-lg font-extrabold text-emerald-950 mt-0.5">
+                            {reservedClaimActivatedInfo.displayName} is Now Live!
+                          </h3>
+                          <p className="text-xs text-emerald-800 mt-0.5">
+                            Bound to <strong>{reservedClaimActivatedInfo.email}</strong> • Active Plan:{" "}
+                            <strong className="font-mono">{reservedClaimActivatedInfo.planCode}</strong> (
+                            {reservedClaimActivatedInfo.billingCycle})
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onEnterStudio) {
+                            onEnterStudio(reservedClaimActivatedInfo.companyId);
+                          } else {
+                            window.history.pushState({}, "", "/studio");
+                            window.dispatchEvent(new PopStateEvent("popstate"));
+                          }
+                        }}
+                        className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition cursor-pointer shrink-0"
+                      >
+                        <span>Enter Company Studio</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 1: RESERVED ACCOUNT CODE INPUT */}
+                <div className="p-5 sm:p-6 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-xs font-bold text-graphite uppercase tracking-wider font-mono flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-royal" />
+                      <span>Reserved Account Code</span>
+                    </label>
+                    {reservedCompanyMatch && (
+                      <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>KEY VERIFIED</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-stone">
+                    Enter the 6-character Reserved Account Code provided for your company to load your existing name, logos, and catalog.
+                  </p>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 max-w-xl pt-1">
+                    <input
+                      type="text"
+                      maxLength={6}
+                      translate="no"
+                      value={reservedAccountCode}
+                      onChange={(e) => {
+                        setReservedAccountCode(e.target.value.toUpperCase());
+                        setReservedCodeError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleVerifyReservedCode(undefined, undefined, false);
+                        }
+                      }}
+                      placeholder="E.G. A7X9K2"
+                      className="notranslate flex-1 px-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 font-mono font-extrabold text-sm uppercase tracking-[0.25em] text-center sm:text-left focus:outline-none focus:border-royal focus:ring-2 focus:ring-royal/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyReservedCode(undefined, undefined, false)}
+                      disabled={isValidatingReservedCode || reservedAccountCode.trim().length !== 6}
+                      className={`px-6 py-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shrink-0 ${
+                        reservedAccountCode.trim().length === 6 && !isValidatingReservedCode
+                          ? "bg-royal hover:bg-blue-700 text-white shadow-sm cursor-pointer"
+                          : "bg-slate-200 text-slate-400 cursor-not-allowed"
+                      }`}
+                    >
+                      {isValidatingReservedCode ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Verifying...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Verify Key</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </>
+                      )}
+                    </button>
+
+                    {reservedCompanyMatch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReservedCompanyMatch(null);
+                          setReservedAccountCode("");
+                          setReservedCodeError(null);
+                          setReservedClaimError(null);
+                          clearReservedClaimPending();
+                        }}
+                        className="px-3.5 py-3 rounded-xl bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold transition cursor-pointer shrink-0"
+                      >
+                        Clear Key
+                      </button>
+                    )}
+                  </div>
+
+                  {reservedCodeError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2 mt-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{reservedCodeError}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* STEP 2: PRE-CONFIGURED COMPANY SUMMARY (DISPLAYED ONCE KEY IS VERIFIED) */}
+                {reservedCompanyMatch && (() => {
+                  const compLogo =
+                    reservedCompanyMatch.logoUrl ||
+                    reservedCompanyMatch.logo ||
+                    "";
+                  const compDisplay =
+                    reservedCompanyMatch.displayName ||
+                    reservedCompanyMatch.legalName ||
+                    reservedCompanyMatch.slug;
+                  const compLegal =
+                    reservedCompanyMatch.legalName || compDisplay;
+                  const compSlug =
+                    reservedCompanyMatch.slug || reservedCompanyMatch.id;
+                  const compBizId =
+                    reservedCompanyMatch.businessId ||
+                    generateBusinessId(compSlug || "company");
+                  const compCityId =
+                    reservedCompanyMatch.primarySectorCityId ||
+                    reservedCompanyMatch.sectorCityId ||
+                    "shipyard";
+                  const matchedCityObj = sectorCities.find(
+                    (c) => c.id === compCityId || c.slug === compCityId
+                  );
+                  const compCityLabel =
+                    matchedCityObj?.domain ||
+                    (matchedCityObj as any)?.name ||
+                    reservedCompanyMatch.sectorCityName ||
+                    compCityId;
+                  const offeringsCount = Number(
+                    reservedCompanyMatch.preloadedOfferingsCount || 0
+                  );
+                  const initials = String(compDisplay || "MW")
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((w: string) => w.charAt(0).toUpperCase())
+                    .join("");
+
+                  return (
+                    <div className="p-5 sm:p-6 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-5">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-emerald-200/80">
+                        <div className="flex items-center gap-4">
+                          <div className="w-20 h-20 rounded-2xl bg-white border border-slate-200 shadow-xs p-2 flex items-center justify-center overflow-hidden shrink-0">
+                            {compLogo ? (
+                              <img
+                                src={compLogo}
+                                alt={compDisplay}
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <span className="text-xl font-black text-royal font-mono">
+                                {initials}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-mono font-bold uppercase tracking-wider">
+                                ✓ PRE-CONFIGURED COMPANY FOUND
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-white border border-emerald-300 text-emerald-800 text-[10px] font-mono font-bold uppercase tracking-wider">
+                                NAME, LOGOS &amp; CATALOG PRESERVED
+                              </span>
+                            </div>
+                            <h3 translate="no" className="notranslate text-xl sm:text-2xl font-extrabold text-slate-900">
+                              {compDisplay}
+                            </h3>
+                            <p className="text-xs text-slate-600 font-medium">
+                              Legal Entity: <strong translate="no" className="notranslate text-slate-800">{compLegal}</strong>
+                            </p>
+                          </div>
+                        </div>
+
+                        <a
+                          href={`/companies/${compSlug}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-royal border border-emerald-200 text-xs font-bold flex items-center gap-1.5 self-start md:self-center shadow-2xs transition"
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                          <span>Preview Profile</span>
+                        </a>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                        <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80">
+                          <span className="text-[10px] font-mono font-bold uppercase text-stone block">
+                            COMPANY URL SLUG
+                          </span>
+                          <span translate="no" className="notranslate font-mono font-bold text-royal mt-1 block truncate">
+                            /companies/{compSlug}
+                          </span>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80">
+                          <span className="text-[10px] font-mono font-bold uppercase text-stone block">
+                            MARINEWORLD BUSINESS ID
+                          </span>
+                          <span translate="no" className="notranslate font-mono font-bold text-slate-900 mt-1 block truncate">
+                            {compBizId}
+                          </span>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80">
+                          <span className="text-[10px] font-mono font-bold uppercase text-stone block">
+                            PRIMARY SECTOR CITY
+                          </span>
+                          <span className="font-bold text-slate-900 mt-1 block truncate capitalize">
+                            {compCityLabel}
+                          </span>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80">
+                          <span className="text-[10px] font-mono font-bold uppercase text-stone block">
+                            PRE-LOADED ASSETS
+                          </span>
+                          <span className="font-bold text-emerald-700 mt-1 flex items-center gap-1.5">
+                            <Package className="w-3.5 h-3.5 shrink-0" />
+                            <span>{offeringsCount} Products &amp; Services</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {reservedCompanyMatch.description && (
+                        <div className="p-3.5 rounded-xl bg-white/90 border border-emerald-200/70 text-xs text-slate-600 leading-relaxed">
+                          <span className="text-[10px] font-mono font-bold uppercase text-stone block mb-1">
+                            COMPANY DESCRIPTION (PRESERVED)
+                          </span>
+                          <p className="line-clamp-2">{reservedCompanyMatch.description}</p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* STEP 3: ACCOUNT OWNER CREDENTIALS (EMAIL + PASSWORD + CONFIRM PASSWORD) */}
+                {reservedCompanyMatch && (
+                  <div
+                    id="reserved-credentials-card"
+                    className="p-5 sm:p-6 rounded-2xl bg-white border-2 border-royal/25 space-y-5 shadow-xs"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                      <div>
+                        <div className="text-[11px] font-mono font-bold text-royal uppercase tracking-wider">
+                          ACCOUNT CREDENTIALS • OWNER BINDING
+                        </div>
+                        <h3 className="text-lg font-bold text-slate-900 mt-0.5">
+                          Set Your Official Login Email &amp; Password
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Your company name, logos, URL, and pre-configured catalog stay untouched. Once your selected plan is confirmed, this account transitions from demo to live under the email below.
+                        </p>
+                      </div>
+                      <span className="px-3 py-1 rounded-full bg-blue-50 text-royal border border-blue-200 text-[11px] font-mono font-bold shrink-0 self-start sm:self-center">
+                        REQUIRED BEFORE PAYMENT
+                      </span>
+                    </div>
+
+                    {reservedClaimError && (
+                      <div className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div className="font-medium leading-relaxed">{reservedClaimError}</div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {/* Official Email */}
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <Mail className="w-3.5 h-3.5 text-royal" />
+                          <span>Official Account Email *</span>
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          value={reservedClaimEmail}
+                          onChange={(e) => {
+                            setReservedClaimEmail(e.target.value);
+                            setReservedClaimError(null);
+                          }}
+                          placeholder="name@yourcompany.com"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-medium focus:outline-none focus:border-royal focus:ring-2 focus:ring-royal/15"
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          Will become the primary OWNER login &amp; billing email.
+                        </p>
+                      </div>
+
+                      {/* Password */}
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-royal" />
+                          <span>Account Password *</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showReservedPassword ? "text" : "password"}
+                            required
+                            minLength={6}
+                            value={reservedClaimPassword}
+                            onChange={(e) => {
+                              setReservedClaimPassword(e.target.value);
+                              setReservedClaimError(null);
+                            }}
+                            placeholder="Minimum 6 characters"
+                            className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-medium focus:outline-none focus:border-royal focus:ring-2 focus:ring-royal/15"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowReservedPassword((v) => !v)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                            tabIndex={-1}
+                          >
+                            {showReservedPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          At least 6 characters. Replaces any temporary setup password.
+                        </p>
+                      </div>
+
+                      {/* Confirm Password */}
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-800 flex items-center justify-between gap-1.5">
+                          <span className="flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-royal" />
+                            <span>Confirm Password *</span>
+                          </span>
+                          {reservedClaimConfirmPassword.length > 0 && (
+                            <span
+                              className={`text-[10px] font-mono font-bold ${
+                                reservedClaimPassword === reservedClaimConfirmPassword &&
+                                reservedClaimPassword.length >= 6
+                                  ? "text-emerald-600"
+                                  : "text-rose-600"
+                              }`}
+                            >
+                              {reservedClaimPassword === reservedClaimConfirmPassword
+                                ? reservedClaimPassword.length >= 6
+                                  ? "✓ MATCHED"
+                                  : "MIN 6 CHARS"
+                                : "MISMATCH"}
+                            </span>
+                          )}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showReservedConfirmPassword ? "text" : "password"}
+                            required
+                            minLength={6}
+                            value={reservedClaimConfirmPassword}
+                            onChange={(e) => {
+                              setReservedClaimConfirmPassword(e.target.value);
+                              setReservedClaimError(null);
+                            }}
+                            placeholder="Re-enter your password"
+                            className={`w-full pl-3.5 pr-10 py-2.5 rounded-xl border bg-white text-slate-900 text-xs font-medium focus:outline-none focus:ring-2 ${
+                              reservedClaimConfirmPassword.length > 0 &&
+                              reservedClaimPassword !== reservedClaimConfirmPassword
+                                ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15"
+                                : reservedClaimConfirmPassword.length >= 6 &&
+                                  reservedClaimPassword === reservedClaimConfirmPassword
+                                ? "border-emerald-400 focus:border-emerald-600 focus:ring-emerald-500/15"
+                                : "border-slate-300 focus:border-royal focus:ring-royal/15"
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowReservedConfirmPassword((v) => !v)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                            tabIndex={-1}
+                          >
+                            {showReservedConfirmPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Must match your account password above.
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="flex justify-end pt-4 border-t border-line">
-                <button
-                  type="button"
-                  onClick={() => setMode("COMPANY")}
-                  className="px-6 py-2.5 rounded-xl bg-royal text-white text-xs font-bold hover:bg-blue-600 transition"
-                >
-                  Return to Commercial Company Onboarding
-                </button>
-              </div>
+              {/* STEP 4: 04 — COMPANY PLAN SELECTION & DIRECT STRIPE PAYMENT */}
+              {reservedCompanyMatch && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-6 md:p-8 space-y-6 shadow-sm">
+                  {/* Top Header Row with Monthly / Annual Toggle */}
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div>
+                      <div className="text-xs font-mono text-blue-600 font-bold uppercase tracking-wider">
+                        04 — COMPANY PLAN &amp; LIVE ACTIVATION
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
+                        Choose Your AI-Native Company Plan
+                      </h2>
+                      <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                        Select your operational plan below. As soon as your payment is verified on Stripe,{" "}
+                        <strong className="text-slate-800">
+                          {reservedCompanyMatch.displayName || reservedCompanyMatch.legalName}
+                        </strong>{" "}
+                        transitions from demo to live under{" "}
+                        <strong className="text-royal">
+                          {reservedClaimEmail.trim() || "your official email"}
+                        </strong>
+                        .
+                      </p>
+                    </div>
+
+                    {/* Monthly / Annual Toggle */}
+                    <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+                      <div className="inline-flex items-center p-1 bg-slate-100 rounded-full border border-slate-200">
+                        <button
+                          type="button"
+                          disabled={isProcessingReservedClaim}
+                          onClick={() => setReservedBillingCycle("MONTHLY")}
+                          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                            reservedBillingCycle === "MONTHLY"
+                              ? "bg-[#0f4bb8] text-white shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          Monthly
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isProcessingReservedClaim}
+                          onClick={() => setReservedBillingCycle("ANNUAL")}
+                          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                            reservedBillingCycle === "ANNUAL"
+                              ? "bg-[#0f4bb8] text-white shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          <span>Annual</span>
+                          <span
+                            className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
+                              reservedBillingCycle === "ANNUAL"
+                                ? "bg-white/20 text-white font-bold"
+                                : "text-blue-600 bg-white border border-blue-200"
+                            }`}
+                          >
+                            Save 2 Months
+                          </span>
+                        </button>
+                      </div>
+                      <span className="text-[11px] text-slate-500 font-normal mt-1 text-right max-w-[280px]">
+                        Annual plans include the equivalent of two months free compared to monthly billing.
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Pre-loaded Offerings Capacity Note if Reserved Company has items */}
+                  {Number(reservedCompanyMatch.preloadedOfferingsCount || 0) > 0 && (
+                    <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 text-xs text-slate-700 flex items-start gap-2.5">
+                      <Package className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        Your pre-configured company includes{" "}
+                        <strong className="text-slate-900">
+                          {reservedCompanyMatch.preloadedOfferingsCount} pre-loaded products/services
+                        </strong>
+                        . <strong>Starter</strong> supports up to <strong>6</strong> active offerings and{" "}
+                        <strong>Growth</strong> supports up to <strong>24</strong> active offerings (any items exceeding your chosen live plan limit remain passive until upgraded or removed).
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TOP FULL-WIDTH CARD: FREE INITIAL ACTIVATION */}
+                  <div
+                    onClick={() => !isProcessingReservedClaim && setReservedSelectedPlanCode("FREE")}
+                    className={`rounded-2xl border p-4 sm:p-5 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 transition cursor-pointer ${
+                      reservedSelectedPlanCode === "FREE"
+                        ? "border-blue-600 ring-2 ring-blue-600/30 bg-blue-50/40"
+                        : "border-blue-100 bg-blue-50/20 hover:border-blue-300"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 shrink-0">
+                      <span translate="no" className="notranslate px-3 py-1.5 rounded-lg bg-[#d2f4e2] text-[#0f824e] font-extrabold text-xs tracking-wider">
+                        FREE
+                      </span>
+                      <div>
+                        <div className="flex items-center gap-2 font-bold text-slate-900 text-sm sm:text-base flex-wrap">
+                          <span>FREE INITIAL ACTIVATION.</span>
+                          <span translate="no" className="notranslate font-mono text-[#0f824e] font-extrabold">
+                            $0 USD
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Claim your reserved company and activate basic showroom presence (
+                          <span translate="no" className="notranslate font-mono font-semibold text-slate-700">
+                            $0 USD
+                          </span>
+                          ).
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-700 font-medium">
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Company Entity</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Digital Identity</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Company Studio</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>0 Active Offerings (Starter or Growth required for active catalog)</span>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      <button
+                        type="button"
+                        disabled={isProcessingReservedClaim}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleReservedPlanActivateOrCheckout("FREE");
+                        }}
+                        className="px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-700 hover:bg-emerald-100 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <span>START FREE →</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* SECTION DIVIDER */}
+                  <div className="relative my-4 text-center">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-slate-200" />
+                    </div>
+                    <div className="relative inline-block bg-white px-4">
+                      <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-blue-700">
+                        CHOOSE YOUR OPERATIONAL SUBSCRIPTION (STRIPE DIRECT CHECKOUT)
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* TWO OPERATIONAL PLANS SIDE-BY-SIDE: STARTER & GROWTH */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* CARD 1: STARTER */}
+                    <div
+                      onClick={() => !isProcessingReservedClaim && setReservedSelectedPlanCode("STARTER")}
+                      className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between transition-all relative cursor-pointer ${
+                        reservedSelectedPlanCode === "STARTER"
+                          ? "border-blue-600 ring-2 ring-blue-600/30 shadow-md bg-white"
+                          : "border-slate-200 hover:border-slate-300 shadow-xs bg-white"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span translate="no" className="notranslate px-3 py-1 rounded-full bg-blue-100 text-blue-600 font-bold text-xs uppercase tracking-wider font-mono">
+                            STARTER
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 text-xs font-semibold flex items-center gap-1.5">
+                            <Crown className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Most Popular</span>
+                          </span>
+                        </div>
+
+                        <h3 translate="no" className="notranslate text-xl sm:text-2xl font-bold text-slate-900 mt-4">
+                          AI-Native Starter
+                        </h3>
+
+                        <div
+                          key={`reserved-starter-price-${reservedBillingCycle}`}
+                          translate="no"
+                          className="notranslate flex items-baseline gap-1.5 mt-2 flex-wrap"
+                        >
+                          <span className="text-3xl sm:text-4xl font-black text-slate-900">
+                            {reservedBillingCycle === "ANNUAL" ? "$2,990" : "$299"}
+                          </span>
+                          <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                            USD
+                          </span>
+                          <span className="text-xs sm:text-sm text-slate-500 font-medium">
+                            {reservedBillingCycle === "ANNUAL" ? "/ year" : "/ month"}
+                          </span>
+                          {reservedBillingCycle === "ANNUAL" && (
+                            <span className="text-[11px] text-emerald-600 font-semibold ml-1 font-mono">
+                              ($249 USD/mo)
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                          Build your verified AI-Native Company and establish your digital business presence
+                        </p>
+
+                        <div className="text-xs font-bold text-slate-900 mt-6 mb-3">
+                          Core capabilities
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs text-slate-700">
+                          <div className="space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Company Studio.</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>AI Assistant</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>AI Company Profile</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Basic Analytics</span>
+                            </div>
+                          </div>
+                          <div className="space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>AI Chat on Showroom</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Knowledge &amp; Drive Connection</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Product &amp; Service Catalog</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Sector City Presence</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-6 p-4 rounded-xl border border-slate-200 bg-slate-50/60 text-xs text-slate-700 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <span className="font-bold text-slate-900">6 Products &amp; Services Combined</span>
+                              <span className="text-[10px] text-blue-600 font-mono font-bold">(Total 6)</span>
+                            </div>
+                            <span className="text-slate-300">|</span>
+                            <div className="flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                              <span>6 Knowledge Sources</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-6 pt-1 text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <Users className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                              <span>10 Customer Spaces</span>
+                            </div>
+                            <span className="text-slate-300">|</span>
+                            <div className="flex items-center gap-1.5">
+                              <User className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                              <span>3 Users</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isProcessingReservedClaim}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleReservedPlanActivateOrCheckout("STARTER");
+                        }}
+                        className="mt-6 w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>PAY &amp; ACTIVATE STARTER PLAN</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* CARD 2: GROWTH */}
+                    <div
+                      onClick={() => !isProcessingReservedClaim && setReservedSelectedPlanCode("GROWTH")}
+                      className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between transition-all relative cursor-pointer ${
+                        reservedSelectedPlanCode === "GROWTH"
+                          ? "border-blue-600 ring-2 ring-blue-600/30 shadow-md bg-white"
+                          : "border-slate-200 hover:border-slate-300 shadow-xs bg-white"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span translate="no" className="notranslate px-3 py-1 rounded-full bg-blue-100 text-blue-600 font-bold text-xs uppercase tracking-wider font-mono">
+                            GROWTH
+                          </span>
+                        </div>
+
+                        <h3 translate="no" className="notranslate text-xl sm:text-2xl font-bold text-slate-900 mt-4">
+                          AI-Native Growth
+                        </h3>
+
+                        <div
+                          key={`reserved-growth-price-${reservedBillingCycle}`}
+                          translate="no"
+                          className="notranslate flex items-baseline gap-1.5 mt-2 flex-wrap"
+                        >
+                          <span className="text-3xl sm:text-4xl font-black text-slate-900">
+                            {reservedBillingCycle === "ANNUAL" ? "$8,990" : "$899"}
+                          </span>
+                          <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                            USD
+                          </span>
+                          <span className="text-xs sm:text-sm text-slate-500 font-medium">
+                            {reservedBillingCycle === "ANNUAL" ? "/ year" : "/ month"}
+                          </span>
+                          {reservedBillingCycle === "ANNUAL" && (
+                            <span className="text-[11px] text-emerald-600 font-semibold ml-1 font-mono">
+                              ($749 USD/mo)
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                          Operate your company, manage customers, receive RFQs and grow through AI.
+                        </p>
+
+                        <div className="text-xs font-bold text-slate-900 mt-6 mb-3">
+                          Everything in Starter, plus Capabilities
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs text-slate-700">
+                          <div className="space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Advanced Company AI.</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Advanced AI Analysis</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>RFQ &amp; Inquiry Management</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Advanced U-Commerce.</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Advanced Analytics</span>
+                            </div>
+                          </div>
+                          <div className="space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Business Twin</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Advanced Knowledge</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Offer Management</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Advanced EaaS</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Multi-City Network Presence</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-6 p-4 rounded-xl border border-slate-200 bg-slate-50/60 text-xs text-slate-700 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <span className="font-bold text-slate-900">24 Products &amp; Services Combined</span>
+                              <span className="text-[10px] text-blue-600 font-mono font-bold">(Total 24)</span>
+                            </div>
+                            <span className="text-slate-300">|</span>
+                            <div className="flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                              <span>24 Knowledge Sources</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-6 pt-1 text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <Users className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                              <span>Unlimited Customer Spaces</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isProcessingReservedClaim}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleReservedPlanActivateOrCheckout("GROWTH");
+                        }}
+                        className="mt-6 w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>PAY &amp; ACTIVATE GROWTH PLAN</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             /* COMMERCIAL COMPANY ONBOARDING JOURNEY */
@@ -2209,7 +3842,9 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                     const isActive = currentStep === s.num;
                     const isDone = isStepComplete(s.num) && !isActive;
                     const maxAccessible = Math.max(companyEntity?.onboardingStep || 1, currentStep);
-                    const isNavigable = s.num <= maxAccessible;
+                    const isStep5Plus = s.num >= 5;
+                    const isStep4Done = isStepComplete(4);
+                    const isNavigable = s.num <= maxAccessible && (!isStep5Plus || isStep4Done);
 
                     return (
                       <button
@@ -2454,6 +4089,7 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                     </p>
                   </div>
 
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                     {/* Legal Company Name */}
                     <div className="space-y-1.5">
@@ -2553,8 +4189,10 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                         {Object.entries(citiesByCategory).map(([category, citiesInCat]) => (
                           <optgroup key={category} label={category}>
                             {citiesInCat.map((city) => {
-                              const cityVal = city.id || city.slug;
-                              const cityDisplay = city.domain || city.slug.toUpperCase();
+                              const cityVal = city.id || city.slug || (city as any).name || "";
+                              const cityDisplay =
+                                city.domain ||
+                                (city.slug ? city.slug.toUpperCase() : (city as any).name || city.id || "");
                               return (
                                 <option key={cityVal} value={cityVal}>
                                   {cityDisplay} {city.shortDescription ? `— ${city.shortDescription}` : ""}
@@ -3193,8 +4831,12 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                   (effectivePlanRec && effectivePlanRec.isPaid && effectivePlanRec.status === "ACTIVE" && effectivePlanRec.planCode !== "FREE") ||
                   (activeSub?.status === "ACTIVE" && activeSub.planCode !== "FREE")
                 );
-                const activePlanCode = (effectivePlanRec?.planCode || activeSub?.planCode || activeSub?.planId || subscriptionIntent?.planCode || selectedPlanCode || (companyEntity?.requestedPlanCode as PlanCode) || "STARTER") as PlanCode;
-                const activePlan = getPlanByCode(activePlanCode) || AVAILABLE_PLANS[activePlanCode] || AVAILABLE_PLANS.STARTER;
+                const activePlanCode = (
+                  (effectivePlanRec && effectivePlanRec.isPaid && effectivePlanRec.status === "ACTIVE" && effectivePlanRec.planCode !== "FREE" ? effectivePlanRec.planCode : null) ||
+                  (activeSub?.status === "ACTIVE" && activeSub.planCode !== "FREE" ? activeSub.planCode : null) ||
+                  (selectedPlanCode || "FREE")
+                ) as PlanCode;
+                const activePlan = getPlanByCode(activePlanCode) || AVAILABLE_PLANS[activePlanCode] || AVAILABLE_PLANS.FREE;
 
                 return (
                 <div className="bg-white border border-slate-200/80 rounded-2xl p-6 md:p-8 min-h-[560px] flex flex-col justify-between space-y-6 shadow-sm">
@@ -3273,7 +4915,11 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                               ✓ CONFIRMED ACTIVE PLAN RECORDED
                             </div>
                             <div className="text-emerald-800 text-xs mt-0.5">
-                              Plan: <strong>{activePlan.name}</strong> (${userPlanRecord?.amount || activePlan.price} / {userPlanRecord?.billingCycle || billingCycle}) • Plan locked. Other tiers are disabled.
+                              Plan: <strong translate="no" className="notranslate">{activePlan.name}</strong> (
+                              <span translate="no" className="notranslate font-mono font-bold">
+                                ${(userPlanRecord?.amount || activePlan.price).toLocaleString("en-US")} USD / {userPlanRecord?.billingCycle || billingCycle}
+                              </span>
+                              ) • Plan locked. Other tiers are disabled.
                             </div>
                           </div>
                         </div>
@@ -3304,12 +4950,15 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                       }`}
                     >
                       <div className="flex items-center gap-3.5 shrink-0">
-                        <span className="px-3 py-1.5 rounded-lg bg-[#d2f4e2] text-[#0f824e] font-extrabold text-xs tracking-wider">
+                        <span translate="no" className="notranslate px-3 py-1.5 rounded-lg bg-[#d2f4e2] text-[#0f824e] font-extrabold text-xs tracking-wider">
                           FREE
                         </span>
                         <div>
-                          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm sm:text-base">
-                            <span>FREE INITIAL ACTIVATION. $0</span>
+                          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm sm:text-base flex-wrap">
+                            <span>FREE INITIAL ACTIVATION.</span>
+                            <span translate="no" className="notranslate font-mono text-[#0f824e] font-extrabold">
+                              $0 USD
+                            </span>
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5">
                             Create your company and start your AI-Native activation.
@@ -3332,11 +4981,7 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                         </div>
                         <div className="flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>1 Product</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>1 Service</span>
+                          <span>0 Products &amp; Services (Upload requires a paid Product Plan)</span>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -3385,344 +5030,307 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                       </div>
                     </div>
 
-                    {/* TWO OPERATIONAL PLANS SIDE-BY-SIDE */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                      {/* CARD 1: STARTER */}
-                      <div
-                        onClick={() => {
-                          if (!hasConfirmedPaidPlan) {
-                            setSelectedPlanCode("STARTER");
-                          }
-                        }}
-                        className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between transition-all relative ${
-                          hasConfirmedPaidPlan && activePlanCode === "STARTER"
-                            ? "border-emerald-600 ring-2 ring-emerald-600/30 bg-emerald-50/15 shadow-md"
-                            : hasConfirmedPaidPlan
-                            ? "border-slate-200 bg-slate-50/60 opacity-40 grayscale cursor-not-allowed pointer-events-none"
-                            : selectedPlanCode === "STARTER"
-                            ? "border-blue-600 ring-2 ring-blue-600/30 shadow-md bg-white cursor-pointer"
-                            : "border-slate-200 hover:border-slate-300 shadow-xs bg-white cursor-pointer"
-                        }`}
-                      >
-                        <div>
-                          {/* Badges Row */}
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-600 font-bold text-xs uppercase tracking-wider font-mono">
-                              STARTER
-                            </span>
-                            {hasConfirmedPaidPlan && activePlanCode === "STARTER" ? (
-                              <span className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold font-mono flex items-center gap-1.5 shadow-2xs">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>CURRENT ACTIVE PLAN</span>
-                              </span>
-                            ) : (
-                              <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 text-xs font-semibold flex items-center gap-1.5">
-                                <Crown className="w-3.5 h-3.5 text-blue-600" />
-                                <span>Most Popular</span>
-                              </span>
-                            )}
-                          </div>
+                    {/* FIVE OPERATIONAL PRODUCT-TIER PLANS (12 / 24 / 36 / 48 / 60) */}
+                    {(() => {
+                      const productTierCards: Array<{
+                        code: PlanCode;
+                        badge: string;
+                        highlightBadge?: string;
+                        title: string;
+                        activeProducts: number;
+                        passiveProducts: number;
+                        monthlyPrice: number;
+                        annualPrice: number;
+                        annualMonthlyEq: number;
+                        description: string;
+                        capabilities: string[];
+                        knowledgeSources: number;
+                        customerSpaces: string;
+                        users: number;
+                      }> = [
+                        {
+                          code: "PLAN_12",
+                          badge: "12 PRODUCTS",
+                          title: "Starter 12",
+                          activeProducts: 12,
+                          passiveProducts: 60,
+                          monthlyPrice: 499,
+                          annualPrice: 4990,
+                          annualMonthlyEq: 416,
+                          description: "Build your verified AI-Native company with 12 active products and 60 passive catalog slots.",
+                          capabilities: [
+                            "Company Studio & AI Assistant",
+                            "AI Company Profile & Showroom Chat",
+                            "Knowledge & Drive Connection",
+                            "Product & Service Catalog",
+                            "Basic Analytics",
+                            "Sector City Presence",
+                          ],
+                          knowledgeSources: 12,
+                          customerSpaces: "15 Customer Spaces",
+                          users: 3,
+                        },
+                        {
+                          code: "PLAN_24",
+                          badge: "24 PRODUCTS",
+                          highlightBadge: "Most Popular",
+                          title: "Growth 24",
+                          activeProducts: 24,
+                          passiveProducts: 120,
+                          monthlyPrice: 899,
+                          annualPrice: 8990,
+                          annualMonthlyEq: 749,
+                          description: "Operate your company, manage customers, receive RFQs and grow through AI.",
+                          capabilities: [
+                            "Everything in Starter 12",
+                            "Advanced Company AI & AI Analysis",
+                            "Business Twin & Advanced Knowledge",
+                            "RFQ, Inquiry & Offer Management",
+                            "Advanced U-Commerce & EaaS",
+                            "Multi-City Network Presence",
+                          ],
+                          knowledgeSources: 24,
+                          customerSpaces: "Unlimited Spaces",
+                          users: 8,
+                        },
+                        {
+                          code: "PLAN_36",
+                          badge: "36 PRODUCTS",
+                          title: "Scale 36",
+                          activeProducts: 36,
+                          passiveProducts: 180,
+                          monthlyPrice: 1299,
+                          annualPrice: 12990,
+                          annualMonthlyEq: 1083,
+                          description: "Expand your maritime catalog with 36 active listings and 180 passive reserve products.",
+                          capabilities: [
+                            "Everything in Growth 24",
+                            "Expanded AI Analysis & Workflows",
+                            "Priority RFQ & Offer Pipelines",
+                            "Advanced Analytics & Insights",
+                            "Multi-City Commercial Visibility",
+                            "Dedicated Knowledge Indexing",
+                          ],
+                          knowledgeSources: 36,
+                          customerSpaces: "Unlimited Spaces",
+                          users: 15,
+                        },
+                        {
+                          code: "PLAN_48",
+                          badge: "48 PRODUCTS",
+                          title: "Pro 48",
+                          activeProducts: 48,
+                          passiveProducts: 240,
+                          monthlyPrice: 1699,
+                          annualPrice: 16990,
+                          annualMonthlyEq: 1416,
+                          description: "High-volume commercial operations with 48 active offerings and 240 passive product slots.",
+                          capabilities: [
+                            "Everything in Scale 36",
+                            "External Connectors & API Access",
+                            "Enterprise RFQ & Lead Routing",
+                            "Full Business Twin Intelligence",
+                            "Global Multi-City Presence",
+                            "Priority Onboarding Support",
+                          ],
+                          knowledgeSources: 48,
+                          customerSpaces: "Unlimited Spaces",
+                          users: 25,
+                        },
+                        {
+                          code: "PLAN_60",
+                          badge: "60 PRODUCTS",
+                          highlightBadge: "Max Capacity",
+                          title: "Enterprise 60",
+                          activeProducts: 60,
+                          passiveProducts: 300,
+                          monthlyPrice: 1999,
+                          annualPrice: 19990,
+                          annualMonthlyEq: 1666,
+                          description: "Maximum catalog power with 60 active products and 300 passive reserve products for global scale.",
+                          capabilities: [
+                            "Everything in Pro 48",
+                            "Future AI Agents & Automation",
+                            "Enterprise Governance Controls",
+                            "External ERP / CRM Connectors",
+                            "Unlimited Commercial Spaces",
+                            "Dedicated Maritime Network Priority",
+                          ],
+                          knowledgeSources: 60,
+                          customerSpaces: "Unlimited Spaces",
+                          users: 50,
+                        },
+                      ];
 
-                          {/* Title */}
-                          <h3 className="text-xl sm:text-2xl font-bold text-slate-900 mt-4">
-                            AI-Native Starter
-                          </h3>
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                          {productTierCards.map((tier) => {
+                            const isActiveTier = hasConfirmedPaidPlan && activePlanCode === tier.code;
+                            const isSelectedTier = !hasConfirmedPaidPlan && selectedPlanCode === tier.code;
 
-                          {/* Price */}
-                          <div className="flex items-baseline gap-1 mt-2">
-                            <span className="text-3xl sm:text-4xl font-black text-slate-900">
-                              {billingCycle === "ANNUAL" ? "$2,990" : "$299"}
-                            </span>
-                            <span className="text-xs sm:text-sm text-slate-500 font-medium">
-                              {billingCycle === "ANNUAL" ? "/ year" : "/ month"}
-                            </span>
-                            {billingCycle === "ANNUAL" && (
-                              <span className="text-[11px] text-emerald-600 font-semibold ml-2 font-mono">
-                                ($249/mo)
-                              </span>
-                            )}
-                          </div>
+                            return (
+                              <div
+                                key={tier.code}
+                                onClick={() => {
+                                  if (!hasConfirmedPaidPlan) {
+                                    setSelectedPlanCode(tier.code);
+                                  }
+                                }}
+                                className={`rounded-2xl border p-5 sm:p-6 flex flex-col justify-between transition-all relative ${
+                                  isActiveTier
+                                    ? "border-emerald-600 ring-2 ring-emerald-600/30 bg-emerald-50/15 shadow-md"
+                                    : hasConfirmedPaidPlan
+                                    ? "border-slate-200 bg-slate-50/60 opacity-40 grayscale cursor-not-allowed pointer-events-none"
+                                    : isSelectedTier
+                                    ? "border-blue-600 ring-2 ring-blue-600/30 shadow-md bg-white cursor-pointer"
+                                    : "border-slate-200 hover:border-blue-300 shadow-xs bg-white cursor-pointer"
+                                }`}
+                              >
+                                <div>
+                                  {/* Badges Row */}
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span
+                                      translate="no"
+                                      className="notranslate px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 font-bold text-[11px] uppercase tracking-wider font-mono"
+                                    >
+                                      {tier.badge}
+                                    </span>
+                                    {isActiveTier ? (
+                                      <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10.5px] font-bold font-mono flex items-center gap-1 shadow-2xs">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        <span>ACTIVE PLAN</span>
+                                      </span>
+                                    ) : tier.highlightBadge ? (
+                                      <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 text-[11px] font-semibold flex items-center gap-1">
+                                        <Crown className="w-3 h-3 text-blue-600" />
+                                        <span>{tier.highlightBadge}</span>
+                                      </span>
+                                    ) : null}
+                                  </div>
 
-                          {/* Description */}
-                          <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                            Build your verified AI-Native Company and establish your digital business presence
-                          </p>
+                                  {/* Title */}
+                                  <h3 translate="no" className="notranslate text-xl font-bold text-slate-900 mt-3.5">
+                                    {tier.title}
+                                  </h3>
 
-                          {/* Subheading */}
-                          <div className="text-xs font-bold text-slate-900 mt-6 mb-3">
-                            Core capabilities
-                          </div>
+                                  {/* Price */}
+                                  <div
+                                    key={`step4-${tier.code}-price-${billingCycle}`}
+                                    translate="no"
+                                    className="notranslate flex items-baseline gap-1.5 mt-1.5 flex-wrap"
+                                  >
+                                    <span className="text-3xl font-black text-slate-900">
+                                      ${(billingCycle === "ANNUAL" ? tier.annualPrice : tier.monthlyPrice).toLocaleString("en-US")}
+                                    </span>
+                                    <span className="text-[10.5px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                                      USD
+                                    </span>
+                                    <span className="text-xs text-slate-500 font-medium">
+                                      {billingCycle === "ANNUAL" ? "/ year" : "/ month"}
+                                    </span>
+                                    {billingCycle === "ANNUAL" && (
+                                      <span className="text-[11px] text-emerald-600 font-semibold font-mono">
+                                        (${tier.annualMonthlyEq.toLocaleString("en-US")}/mo)
+                                      </span>
+                                    )}
+                                  </div>
 
-                          {/* 2-Column Checklist */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs text-slate-700">
-                            <div className="space-y-2.5">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Company Studio.</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>AI Assistant</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>AI Company Profile</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Basic Analytics</span>
-                              </div>
-                            </div>
-                            <div className="space-y-2.5">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>AI Chat on Showroom</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Knowledge &amp; Drive Connection</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Product &amp; Service Catalog</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Sector City Presence</span>
-                              </div>
-                            </div>
-                          </div>
+                                  {/* Product Quota Highlight (Active + Passive) */}
+                                  <div className="mt-4 p-3 rounded-xl bg-gradient-to-br from-blue-50/90 to-indigo-50/70 border border-blue-200/80 space-y-1.5">
+                                    <div className="flex items-center justify-between text-xs">
+                                      <span className="flex items-center gap-1.5 font-bold text-slate-900">
+                                        <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                        <span>Active Products</span>
+                                      </span>
+                                      <span translate="no" className="notranslate font-mono font-extrabold text-blue-700">
+                                        {tier.activeProducts} Products
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between text-xs pt-1 border-t border-blue-200/60">
+                                      <span className="font-semibold text-slate-700">
+                                        Passive Additional Rights
+                                      </span>
+                                      <span translate="no" className="notranslate font-mono font-extrabold text-emerald-700">
+                                        +{tier.passiveProducts} Passive
+                                      </span>
+                                    </div>
+                                    <div className="text-[10.5px] text-slate-500 font-medium">
+                                      5 passive reserve slots included per active product (Total catalog: {tier.activeProducts + tier.passiveProducts})
+                                    </div>
+                                  </div>
 
-                          {/* Metrics Box */}
-                          <div className="mt-6 p-4 rounded-xl border border-slate-200 bg-slate-50/60 text-xs text-slate-700 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                              <div className="flex items-center gap-1.5">
-                                <Package className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>12 Products</span>
+                                  {/* Description */}
+                                  <p className="text-xs text-slate-500 mt-3 leading-relaxed">
+                                    {tier.description}
+                                  </p>
+
+                                  {/* Capabilities Checklist */}
+                                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mt-4 mb-2 font-mono">
+                                    Included Capabilities
+                                  </div>
+                                  <div className="space-y-1.5 text-xs text-slate-700">
+                                    {tier.capabilities.map((cap) => (
+                                      <div key={cap} className="flex items-center gap-2">
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                        <span>{cap}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+
+                                  {/* Compact Metrics Box */}
+                                  <div className="mt-4 p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-[11.5px] text-slate-700 grid grid-cols-2 gap-2">
+                                    <div className="flex items-center gap-1.5">
+                                      <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                      <span>{tier.knowledgeSources} Knowledge</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <User className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                      <span>{tier.users} Users</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 col-span-2">
+                                      <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                      <span>{tier.customerSpaces}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Select Button */}
+                                <button
+                                  type="button"
+                                  disabled={hasConfirmedPaidPlan && activePlanCode !== tier.code}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isActiveTier) {
+                                      goToStep(5);
+                                    } else if (!hasConfirmedPaidPlan) {
+                                      setSelectedPlanCode(tier.code);
+                                      handleSelectPlan(tier.code);
+                                    }
+                                  }}
+                                  className={`mt-5 w-full py-2.5 px-4 rounded-xl font-semibold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 shadow-xs ${
+                                    isActiveTier
+                                      ? "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                      : hasConfirmedPaidPlan
+                                      ? "bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300"
+                                      : isSelectedTier
+                                      ? "bg-blue-700 hover:bg-blue-800 text-white cursor-pointer"
+                                      : "bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                                  }`}
+                                >
+                                  <span>
+                                    {isActiveTier
+                                      ? "ACTIVE PLAN (PROCEED TO 05)"
+                                      : hasConfirmedPaidPlan
+                                      ? "LOCKED"
+                                      : `SELECT ${tier.title.toUpperCase()}`}
+                                  </span>
+                                </button>
                               </div>
-                              <span className="text-slate-300">|</span>
-                              <div className="flex items-center gap-1.5">
-                                <Settings className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>12 Services</span>
-                              </div>
-                              <span className="text-slate-300">|</span>
-                              <div className="flex items-center gap-1.5">
-                                <FileText className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>12 Knowledge Sources</span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-6 pt-1 text-xs">
-                              <div className="flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>10 Customer Spaces</span>
-                              </div>
-                              <span className="text-slate-300">|</span>
-                              <div className="flex items-center gap-1.5">
-                                <User className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>3 Users</span>
-                              </div>
-                            </div>
-                          </div>
+                            );
+                          })}
                         </div>
-
-                        {/* Button */}
-                        <button
-                          type="button"
-                          disabled={hasConfirmedPaidPlan && activePlanCode !== "STARTER"}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (hasConfirmedPaidPlan && activePlanCode === "STARTER") {
-                              goToStep(5);
-                            } else if (!hasConfirmedPaidPlan) {
-                              setSelectedPlanCode("STARTER");
-                              handleSelectPlan("STARTER");
-                            }
-                          }}
-                          className={`mt-6 w-full py-3 px-4 rounded-xl font-semibold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 shadow-xs ${
-                            hasConfirmedPaidPlan && activePlanCode === "STARTER"
-                              ? "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                              : hasConfirmedPaidPlan
-                              ? "bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300"
-                              : "bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
-                          }`}
-                        >
-                          <span>
-                            {hasConfirmedPaidPlan && activePlanCode === "STARTER"
-                              ? "CURRENT ACTIVE PLAN (PROCEED TO 05 SUBSCRIPTION)"
-                              : hasConfirmedPaidPlan
-                              ? "LOCKED / NOT SELECTABLE"
-                              : "SELECT AI-NATIVE STARTER PLAN"}
-                          </span>
-                        </button>
-                      </div>
-
-                      {/* CARD 2: GROWTH */}
-                      <div
-                        onClick={() => {
-                          if (!hasConfirmedPaidPlan) {
-                            setSelectedPlanCode("GROWTH");
-                          }
-                        }}
-                        className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between transition-all relative ${
-                          hasConfirmedPaidPlan && activePlanCode === "GROWTH"
-                            ? "border-emerald-600 ring-2 ring-emerald-600/30 bg-emerald-50/15 shadow-md"
-                            : hasConfirmedPaidPlan
-                            ? "border-slate-200 bg-slate-50/60 opacity-40 grayscale cursor-not-allowed pointer-events-none"
-                            : selectedPlanCode === "GROWTH"
-                            ? "border-blue-600 ring-2 ring-blue-600/30 shadow-md bg-white cursor-pointer"
-                            : "border-slate-200 hover:border-slate-300 shadow-xs bg-white cursor-pointer"
-                        }`}
-                      >
-                        <div>
-                          {/* Badge */}
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-600 font-bold text-xs uppercase tracking-wider font-mono">
-                              GROWTH
-                            </span>
-                            {hasConfirmedPaidPlan && activePlanCode === "GROWTH" && (
-                              <span className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold font-mono flex items-center gap-1.5 shadow-2xs">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>CURRENT ACTIVE PLAN</span>
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Title */}
-                          <h3 className="text-xl sm:text-2xl font-bold text-slate-900 mt-4">
-                            AI-Native Growth
-                          </h3>
-
-                          {/* Price */}
-                          <div className="flex items-baseline gap-1 mt-2">
-                            <span className="text-3xl sm:text-4xl font-black text-slate-900">
-                              {billingCycle === "ANNUAL" ? "$8,990" : "$899"}
-                            </span>
-                            <span className="text-xs sm:text-sm text-slate-500 font-medium">
-                              {billingCycle === "ANNUAL" ? "/ year" : "/ month"}
-                            </span>
-                            {billingCycle === "ANNUAL" && (
-                              <span className="text-[11px] text-emerald-600 font-semibold ml-2 font-mono">
-                                ($749/mo)
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Description */}
-                          <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                            Operate your company, manage customers, receive RFQs and grow through AI.
-                          </p>
-
-                          {/* Subheading */}
-                          <div className="text-xs font-bold text-slate-900 mt-6 mb-3">
-                            Everything in Starter, plus Capabilities
-                          </div>
-
-                          {/* 2-Column Checklist */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs text-slate-700">
-                            <div className="space-y-2.5">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Advanced Company AI.</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Advanced AI Analysis</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>RFQ &amp; Inquiry Management</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Advanced U-Commerce.</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Advanced Analytics</span>
-                              </div>
-                            </div>
-                            <div className="space-y-2.5">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Business Twin</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Advanced Knowledge</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Offer Management</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Advanced EaaS</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Multi-City Network Presence</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Metrics Box */}
-                          <div className="mt-6 p-4 rounded-xl border border-slate-200 bg-slate-50/60 text-xs text-slate-700 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                              <div className="flex items-center gap-1.5">
-                                <Package className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>60 Products</span>
-                              </div>
-                              <span className="text-slate-300">|</span>
-                              <div className="flex items-center gap-1.5">
-                                <Settings className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>60 Services</span>
-                              </div>
-                              <span className="text-slate-300">|</span>
-                              <div className="flex items-center gap-1.5">
-                                <FileText className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>60 Knowledge Sources</span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-6 pt-1 text-xs">
-                              <div className="flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                                <span>Unlimited Customer Spaces</span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Button */}
-                        <button
-                          type="button"
-                          disabled={hasConfirmedPaidPlan && activePlanCode !== "GROWTH"}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (hasConfirmedPaidPlan && activePlanCode === "GROWTH") {
-                              goToStep(5);
-                            } else if (!hasConfirmedPaidPlan) {
-                              setSelectedPlanCode("GROWTH");
-                              handleSelectPlan("GROWTH");
-                            }
-                          }}
-                          className={`mt-6 w-full py-3 px-4 rounded-xl font-semibold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 shadow-xs ${
-                            hasConfirmedPaidPlan && activePlanCode === "GROWTH"
-                              ? "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                              : hasConfirmedPaidPlan
-                              ? "bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300"
-                              : "bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
-                          }`}
-                        >
-                          <span>
-                            {hasConfirmedPaidPlan && activePlanCode === "GROWTH"
-                              ? "CURRENT ACTIVE PLAN (PROCEED TO 05 SUBSCRIPTION)"
-                              : hasConfirmedPaidPlan
-                              ? "LOCKED / NOT SELECTABLE"
-                              : "SELECT AI-NATIVE GROWTH PLAN"}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
+                      );
+                    })()}
 
                     {/* BOTTOM CARD: ORGANIZATION ACCESS */}
                     <div className="mt-6 p-5 sm:p-6 rounded-2xl border border-slate-200 bg-slate-50/40 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-6">
@@ -3834,13 +5442,21 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                       onClick={() => {
                         if (hasConfirmedPaidPlan) {
                           goToStep(5);
+                        } else if (selectedPlanCode && selectedPlanCode !== "FREE") {
+                          handleSelectPlan(selectedPlanCode);
                         } else {
-                          handleSelectPlan(selectedPlanCode || "STARTER");
+                          handleSelectPlan("FREE");
                         }
                       }}
                       className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
                     >
-                      <span>{hasConfirmedPaidPlan ? "PROCEED TO STEP 05: SUBSCRIPTION" : "Confirm Plan & Continue"}</span>
+                      <span>
+                        {hasConfirmedPaidPlan
+                          ? "PROCEED TO STEP 05: SUBSCRIPTION"
+                          : selectedPlanCode === "FREE"
+                          ? "CONFIRM FREE ACTIVATION & CONTINUE"
+                          : `PROCEED TO SECURE CHECKOUT (${AVAILABLE_PLANS[selectedPlanCode]?.name || selectedPlanCode || "STARTER 12"})`}
+                      </span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -3851,10 +5467,18 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
               {/* STEP 05 — SUBSCRIPTION */}
               {currentStep === 5 && (() => {
                 const currentSub = activeCompanyId ? getCompanySubscription(activeCompanyId) : null;
-                const currentPlanCode: PlanCode = (userPlanRecord?.planCode as PlanCode) || (currentSub?.planId as PlanCode) || (subscriptionIntent?.planCode || selectedPlanCode || (companyEntity?.requestedPlanCode as PlanCode) || "FREE") as PlanCode;
+                const syncPlan = activeCompanyId ? getUserPlanSync(activeCompanyId) : null;
+                const effPlanRec = userPlanRecord || syncPlan;
+                const hasPaidPlanVerified = Boolean(
+                  (effPlanRec && effPlanRec.isPaid && effPlanRec.status === "ACTIVE" && effPlanRec.planCode !== "FREE") ||
+                  (currentSub?.status === "ACTIVE" && currentSub.planCode !== "FREE")
+                );
+                const currentPlanCode: PlanCode = hasPaidPlanVerified
+                  ? ((effPlanRec?.planCode as PlanCode) || (currentSub?.planCode as PlanCode) || "STARTER")
+                  : "FREE";
                 const currentPlan = getPlanByCode(currentPlanCode) || AVAILABLE_PLANS[currentPlanCode] || AVAILABLE_PLANS.FREE;
-                const effectiveCycle = userPlanRecord?.billingCycle || billingCycle || "MONTHLY";
-                const isPaidPlan = Boolean(userPlanRecord?.isPaid || (currentSub?.status === "ACTIVE" && currentPlan.price > 0));
+                const effectiveCycle = effPlanRec?.billingCycle || billingCycle || "MONTHLY";
+                const isPaidPlan = hasPaidPlanVerified;
                 const planDurationText = effectiveCycle === "ANNUAL" ? "1 Year (365 Days)" : "1 Month (30 Days)";
                 const periodStart = userPlanRecord?.currentPeriodStart ? new Date(userPlanRecord.currentPeriodStart) : new Date();
                 const periodEnd = userPlanRecord?.currentPeriodEnd
@@ -3905,12 +5529,12 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                         <div className="text-xs font-mono text-stone uppercase font-bold tracking-wider">
                           ACTIVE PLAN &amp; BILLING
                         </div>
-                        <div className="text-lg font-extrabold text-graphite mt-0.5 flex items-center gap-2">
-                          <span>{currentPlan.name}</span>
-                          <span className="text-royal font-mono font-bold text-base">
+                        <div className="text-lg font-extrabold text-graphite mt-0.5 flex items-center gap-2 flex-wrap">
+                          <span translate="no" className="notranslate">{currentPlan.name}</span>
+                          <span translate="no" className="notranslate text-royal font-mono font-bold text-base">
                             ({currentPlan.price === 0
-                              ? "$0 / Free Setup"
-                              : `$${(userPlanRecord?.amount || (effectiveCycle === "ANNUAL" ? (currentPlan.annualPrice || currentPlan.price * 10) : currentPlan.price)).toLocaleString("en-US")} / ${effectiveCycle.toLowerCase()}`})
+                              ? "$0 USD / Free Setup"
+                              : `$${(userPlanRecord?.amount || (effectiveCycle === "ANNUAL" ? (currentPlan.annualPrice || currentPlan.price * 10) : currentPlan.price)).toLocaleString("en-US")} USD / ${effectiveCycle.toLowerCase()}`})
                           </span>
                         </div>
                         <div className="text-xs text-stone font-mono mt-1">
@@ -3931,8 +5555,8 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                         <div className="text-xs font-mono font-bold text-graphite uppercase">
                           Payment Settlement &amp; Firestore Record
                         </div>
-                        <span className="px-2.5 py-0.5 rounded text-xs font-mono font-bold border bg-emerald-50 text-emerald-800 border-emerald-200">
-                          {currentPlan.price === 0 ? "FREE_INITIAL_ACTIVATION ($0)" : "PAYMENT_CONFIRMED & AUDITED (STRIPE)"}
+                        <span translate="no" className="notranslate px-2.5 py-0.5 rounded text-xs font-mono font-bold border bg-emerald-50 text-emerald-800 border-emerald-200">
+                          {currentPlan.price === 0 ? "FREE_INITIAL_ACTIVATION ($0 USD)" : "PAYMENT_CONFIRMED & AUDITED (STRIPE USD)"}
                         </span>
                       </div>
 
@@ -4126,7 +5750,15 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
 
                     {/* 3. Subscription Valid */}
                     {(() => {
-                      const exactPlanCode = (activeSub?.planCode || activeSub?.planId || subscriptionIntent?.planCode || selectedPlanCode || companyEntity?.requestedPlanCode || "FREE") as PlanCode;
+                      const syncPlan = activeCompanyId ? getUserPlanSync(activeCompanyId) : null;
+                      const effUserPlan = userPlanRecord || syncPlan;
+                      const hasPaidPlanVerified = Boolean(
+                        (effUserPlan && effUserPlan.isPaid && effUserPlan.status === "ACTIVE" && effUserPlan.planCode !== "FREE") ||
+                        (activeSub?.status === "ACTIVE" && activeSub.planCode !== "FREE")
+                      );
+                      const exactPlanCode = hasPaidPlanVerified
+                        ? ((effUserPlan?.planCode as PlanCode) || (activeSub?.planCode as PlanCode) || "STARTER")
+                        : "FREE";
                       const exactPlan = getPlanByCode(exactPlanCode) || AVAILABLE_PLANS[exactPlanCode] || AVAILABLE_PLANS.FREE;
 
                       return (
@@ -4140,7 +5772,11 @@ export function CompanyOnboardingPage({ config, onEnterStudio }: CompanyOnboardi
                             <div>
                               <div className="font-bold text-graphite">3. Active Plan Subscription</div>
                               <div className="text-stone font-mono text-[11px]">
-                                Status: <strong className={isSubscriptionValid ? "text-emerald-700 font-bold" : "text-amber-700 font-bold"}>{isSubscriptionValid ? "ACTIVE" : "PENDING"}</strong> ({exactPlan.name} — {exactPlan.price === 0 ? "$0 / Free Tier" : `$${exactPlan.price}/mo`})
+                                Status: <strong className={isSubscriptionValid ? "text-emerald-700 font-bold" : "text-amber-700 font-bold"}>{isSubscriptionValid ? "ACTIVE" : "PENDING"}</strong> (
+                                <span translate="no" className="notranslate">
+                                  {exactPlan.name} — {exactPlan.price === 0 ? "$0 USD / Free Tier" : `$${exactPlan.price} USD/mo`}
+                                </span>
+                                )
                               </div>
                             </div>
                           </div>

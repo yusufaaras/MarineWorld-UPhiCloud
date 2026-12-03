@@ -38,6 +38,7 @@ import {
   getInMemoryCompany,
   updateCompanyLifecycle,
   saveCompanyRecord,
+  getCompanyRecordSync,
 } from "@/lib/repositories/companyRepository";
 import {
   listInMemoryAuthorities,
@@ -62,6 +63,7 @@ import {
   validateOrganizationEnrollmentCode,
   getEcosystemOrganizationById,
   clearEcosystemMemberCache,
+  applyOrganizationEnrollmentToCompanyAsync,
 } from "./ecosystemOrganizationService";
 import {
   saveUserPlan,
@@ -134,8 +136,7 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
       "Basic Company Identity",
       "Basic Company Profile",
       "Verification Start",
-      "1 Product",
-      "1 Service",
+      "0 Products & Services (Upload requires Starter or Growth)",
       "1 Knowledge Source",
       "Basic Company AI Preview",
       "MarineWorld Network Index Inclusion",
@@ -152,8 +153,9 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
       "FILE_STORAGE",
     ],
     limits: {
-      maxProducts: 1,
-      maxServices: 1,
+      maxProducts: 0,
+      maxServices: 0,
+      maxCombinedOfferings: 0,
       maxMembers: 1,
       monthlyAiQueries: 25,
       storageMb: 100,
@@ -172,6 +174,7 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
     description: "For companies establishing their verified AI-native business presence.",
     ctaLabel: "START WITH STARTER",
     features: [
+      "Up to 6 Products & Services (Combined)",
       "Company Studio",
       "Verified Company Identity",
       "Product Catalog",
@@ -190,8 +193,9 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
       "FILE_STORAGE",
     ],
     limits: {
-      maxProducts: 10,
-      maxServices: 5,
+      maxProducts: 6,
+      maxServices: 6,
+      maxCombinedOfferings: 6,
       maxMembers: 3,
       monthlyAiQueries: 100,
       storageMb: 1000,
@@ -211,6 +215,7 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
     description: "For companies ready to operate their business through AI, knowledge and commercial workflows.",
     ctaLabel: "START WITH GROWTH",
     features: [
+      "Up to 24 Products & Services (Combined)",
       "Company Studio",
       "Business Twin",
       "AI Advisor",
@@ -236,8 +241,9 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
       "FILE_STORAGE",
     ],
     limits: {
-      maxProducts: 50,
-      maxServices: 25,
+      maxProducts: 24,
+      maxServices: 24,
+      maxCombinedOfferings: 24,
       maxMembers: 15,
       monthlyAiQueries: 1000,
       storageMb: 10000,
@@ -286,8 +292,226 @@ export const AVAILABLE_PLANS: Record<PlanCode, Plan> = {
     ],
     limits: {
       maxProducts: 500,
+      maxPassiveProducts: 2500,
       maxServices: 250,
       maxMembers: 100,
+      monthlyAiQueries: 10000,
+      storageMb: 100000,
+    },
+  },
+  PLAN_12: {
+    id: "plan-12-01",
+    code: "PLAN_12",
+    name: "STARTER 12",
+    tagline: "12 Active + 60 Passive Products",
+    status: "ACTIVE",
+    billingInterval: "MONTHLY",
+    price: 499,
+    annualPrice: 4990,
+    currency: "USD",
+    description: "Ideal for companies launching their verified AI-Native presence with 12 active products and 60 passive catalog slots.",
+    ctaLabel: "SELECT 12 PRODUCTS PLAN",
+    features: [
+      "12 Active Products & Services",
+      "+60 Passive Additional Products (5 per product)",
+      "Company Studio & AI Assistant",
+      "AI Chat on Showroom & Company Profile",
+      "Knowledge & Drive Connection (12 Sources)",
+      "15 Customer Spaces & 3 Users",
+      "Basic Analytics & Sector City Presence",
+    ],
+    includedCapabilities: [
+      "COMPANY_STUDIO",
+      "BUSINESS_TWIN",
+      "PRODUCT_CATALOG",
+      "SERVICE_CATALOG",
+      "CONNECT",
+      "AI_ADVISOR",
+      "FILE_STORAGE",
+    ],
+    limits: {
+      maxProducts: 12,
+      maxPassiveProducts: 60,
+      maxServices: 12,
+      maxCombinedOfferings: 12,
+      maxMembers: 3,
+      monthlyAiQueries: 300,
+      storageMb: 2500,
+    },
+  },
+  PLAN_24: {
+    id: "plan-24-01",
+    code: "PLAN_24",
+    name: "GROWTH 24",
+    tagline: "24 Active + 120 Passive Products",
+    badge: "MOST POPULAR",
+    status: "ACTIVE",
+    billingInterval: "MONTHLY",
+    price: 899,
+    annualPrice: 8990,
+    currency: "USD",
+    description: "Operate your company, manage customers, receive RFQs and grow through AI with 24 active products and 120 passive slots.",
+    ctaLabel: "SELECT 24 PRODUCTS PLAN",
+    features: [
+      "24 Active Products & Services",
+      "+120 Passive Additional Products (5 per product)",
+      "Advanced Company AI & Business Twin",
+      "RFQ, Inquiry & Offer Management",
+      "Advanced Knowledge (24 Sources)",
+      "Unlimited Customer Spaces & 8 Users",
+      "Advanced Analytics & Multi-City Presence",
+    ],
+    includedCapabilities: [
+      "COMPANY_STUDIO",
+      "BUSINESS_TWIN",
+      "AI_ADVISOR",
+      "AI_ANALYSIS",
+      "PRODUCT_CATALOG",
+      "SERVICE_CATALOG",
+      "CONNECT",
+      "RFQ",
+      "ANALYTICS",
+      "FILE_STORAGE",
+    ],
+    limits: {
+      maxProducts: 24,
+      maxPassiveProducts: 120,
+      maxServices: 24,
+      maxCombinedOfferings: 24,
+      maxMembers: 8,
+      monthlyAiQueries: 1000,
+      storageMb: 10000,
+    },
+  },
+  PLAN_36: {
+    id: "plan-36-01",
+    code: "PLAN_36",
+    name: "SCALE 36",
+    tagline: "36 Active + 180 Passive Products",
+    status: "ACTIVE",
+    billingInterval: "MONTHLY",
+    price: 1299,
+    annualPrice: 12990,
+    currency: "USD",
+    description: "Built for expanding maritime suppliers managing 36 active offerings and 180 passive reserve products across global markets.",
+    ctaLabel: "SELECT 36 PRODUCTS PLAN",
+    features: [
+      "36 Active Products & Services",
+      "+180 Passive Additional Products (5 per product)",
+      "Advanced Company AI & AI Analysis",
+      "Business Twin & Advanced U-Commerce",
+      "RFQ, Offer Management & EaaS",
+      "36 Knowledge Sources & 15 Users",
+      "Unlimited Customer Spaces & Multi-City Network",
+    ],
+    includedCapabilities: [
+      "COMPANY_STUDIO",
+      "BUSINESS_TWIN",
+      "AI_ADVISOR",
+      "AI_ANALYSIS",
+      "PRODUCT_CATALOG",
+      "SERVICE_CATALOG",
+      "CONNECT",
+      "RFQ",
+      "ANALYTICS",
+      "FILE_STORAGE",
+    ],
+    limits: {
+      maxProducts: 36,
+      maxPassiveProducts: 180,
+      maxServices: 36,
+      maxCombinedOfferings: 36,
+      maxMembers: 15,
+      monthlyAiQueries: 2500,
+      storageMb: 25000,
+    },
+  },
+  PLAN_48: {
+    id: "plan-48-01",
+    code: "PLAN_48",
+    name: "PRO 48",
+    tagline: "48 Active + 240 Passive Products",
+    status: "ACTIVE",
+    billingInterval: "MONTHLY",
+    price: 1699,
+    annualPrice: 16990,
+    currency: "USD",
+    description: "High-volume commercial operations with 48 active products, 240 passive standby products, and full AI-native workflows.",
+    ctaLabel: "SELECT 48 PRODUCTS PLAN",
+    features: [
+      "48 Active Products & Services",
+      "+240 Passive Additional Products (5 per product)",
+      "Full Business Twin & AI Analysis Suite",
+      "Priority RFQ, Inquiry & Offer Pipelines",
+      "External Connectors & API Readiness",
+      "48 Knowledge Sources & 25 Users",
+      "Unlimited Customer Spaces & Global Network",
+    ],
+    includedCapabilities: [
+      "COMPANY_STUDIO",
+      "BUSINESS_TWIN",
+      "AI_ADVISOR",
+      "AI_ANALYSIS",
+      "PRODUCT_CATALOG",
+      "SERVICE_CATALOG",
+      "CONNECT",
+      "RFQ",
+      "ANALYTICS",
+      "FILE_STORAGE",
+      "EXTERNAL_CONNECTORS",
+    ],
+    limits: {
+      maxProducts: 48,
+      maxPassiveProducts: 240,
+      maxServices: 48,
+      maxCombinedOfferings: 48,
+      maxMembers: 25,
+      monthlyAiQueries: 5000,
+      storageMb: 50000,
+    },
+  },
+  PLAN_60: {
+    id: "plan-60-01",
+    code: "PLAN_60",
+    name: "ENTERPRISE 60",
+    tagline: "60 Active + 300 Passive Products",
+    badge: "MAX CAPACITY",
+    status: "ACTIVE",
+    billingInterval: "MONTHLY",
+    price: 1999,
+    annualPrice: 19990,
+    currency: "USD",
+    description: "Maximum catalog capacity for global maritime enterprises operating 60 active offerings and 300 passive reserve products.",
+    ctaLabel: "SELECT 60 PRODUCTS PLAN",
+    features: [
+      "60 Active Products & Services",
+      "+300 Passive Additional Products (5 per product)",
+      "Full Business Twin, AI Advisor & AI Agents",
+      "External Connectors & Enterprise Governance",
+      "Advanced U-Commerce, RFQ & EaaS Suite",
+      "60 Knowledge Sources & 50 Users",
+      "Unlimited Customer Spaces & Multi-City Priority",
+    ],
+    includedCapabilities: [
+      "COMPANY_STUDIO",
+      "BUSINESS_TWIN",
+      "AI_ADVISOR",
+      "AI_ANALYSIS",
+      "PRODUCT_CATALOG",
+      "SERVICE_CATALOG",
+      "CONNECT",
+      "RFQ",
+      "ANALYTICS",
+      "FILE_STORAGE",
+      "EXTERNAL_CONNECTORS",
+      "FUTURE_AI_AGENTS",
+    ],
+    limits: {
+      maxProducts: 60,
+      maxPassiveProducts: 300,
+      maxServices: 60,
+      maxCombinedOfferings: 60,
+      maxMembers: 50,
       monthlyAiQueries: 10000,
       storageMb: 100000,
     },
@@ -370,6 +594,34 @@ export function getCompanyEntitlements(companyId: string): Entitlement[] {
     if (sub && sub.status === "ACTIVE") {
       ents = calculateEntitlements(companyId);
     } else {
+      // Check if reserved demo company - grant all core capabilities so everything works seamlessly
+      const comp = getCompanyRecordSync(companyId);
+      if ((comp as any)?.isReserved || (comp as any)?.reservationStatus || companyId.startsWith("setup.")) {
+        const allCapabilities: CompanyCapability[] = [
+          "COMPANY_STUDIO",
+          "BUSINESS_TWIN",
+          "PRODUCT_CATALOG",
+          "SERVICE_CATALOG",
+          "CONNECT",
+          "AI_ADVISOR",
+          "FILE_STORAGE",
+          "ADVANCED_ANALYTICS",
+          "CUSTOM_DOMAIN",
+          "WHITE_LABEL",
+        ];
+        return allCapabilities.map((cap) => ({
+          id: `ent-reserved-${companyId}-${cap}`,
+          companyId,
+          businessId: comp?.businessId || `MW-BUS-${companyId.toUpperCase()}`,
+          capability: cap,
+          status: "ACTIVE",
+          grantedBySubscriptionId: `sub-reserved-${companyId}`,
+          validFrom: new Date().toISOString(),
+          validUntil: new Date(Date.now() + 365 * 86400 * 1000).toISOString(),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }));
+      }
       ents = [];
     }
   }
@@ -1000,23 +1252,46 @@ export function startCompanyOnboarding(
     }
   }
 
-  // Resolve optional ecosystem enrollment code
+  // Resolve optional ecosystem enrollment code (creates PENDING approval request unless already approved for that exact org)
   let enrolledOrgId = existingComp?.enrolledOrganizationId;
   let enrolledOrgName = existingComp?.enrolledOrganizationName;
   let enrolledOrgCode = existingComp?.enrolledOrganizationCode;
   let enrolledOrgCountry = existingComp?.enrolledOrganizationCountry;
   let enrolledOrgType = existingComp?.enrolledOrganizationType;
   let enrolledOrgDiscount = existingComp?.enrolledOrganizationDiscount;
+  let approvalStatus = existingComp?.enrollmentApprovalStatus;
+  let pendingOrgId = existingComp?.pendingOrganizationId;
+  let pendingOrgName = existingComp?.pendingOrganizationName;
+  let pendingOrgCode = existingComp?.pendingOrganizationCode;
+  let pendingOrgCountry = existingComp?.pendingOrganizationCountry;
+  let pendingOrgType = existingComp?.pendingOrganizationType;
+  let pendingOrgDiscount = existingComp?.pendingOrganizationDiscount;
+  let enrollmentRequestedAt = existingComp?.enrollmentRequestedAt;
+  let shouldDispatchPendingEnrollmentCode: string | undefined;
 
   if (request.enrollmentCode) {
     const val = validateOrganizationEnrollmentCode(request.enrollmentCode);
     if (val.valid && val.organization) {
-      enrolledOrgId = val.organization.id;
-      enrolledOrgName = val.organization.name;
-      enrolledOrgCode = val.organization.enrollmentCode || request.enrollmentCode;
-      enrolledOrgCountry = val.organization.country;
-      enrolledOrgType = val.organization.organizationType;
-      enrolledOrgDiscount = val.organization.discountPercentage;
+      const isAlreadyApprovedForSameOrg =
+        existingComp?.enrolledOrganizationId === val.organization.id &&
+        existingComp?.enrollmentApprovalStatus !== "PENDING";
+      if (!isAlreadyApprovedForSameOrg) {
+        enrolledOrgId = undefined;
+        enrolledOrgName = undefined;
+        enrolledOrgCode = undefined;
+        enrolledOrgCountry = undefined;
+        enrolledOrgType = undefined;
+        enrolledOrgDiscount = undefined;
+        approvalStatus = "PENDING";
+        pendingOrgId = val.organization.id;
+        pendingOrgName = val.organization.name;
+        pendingOrgCode = val.organization.enrollmentCode || request.enrollmentCode;
+        pendingOrgCountry = val.organization.country;
+        pendingOrgType = val.organization.organizationType;
+        pendingOrgDiscount = val.organization.discountPercentage;
+        enrollmentRequestedAt = new Date().toISOString();
+        shouldDispatchPendingEnrollmentCode = pendingOrgCode;
+      }
       clearEcosystemMemberCache(val.organization.id);
     }
   }
@@ -1053,6 +1328,14 @@ export function startCompanyOnboarding(
     enrolledOrganizationCountry: enrolledOrgCountry,
     enrolledOrganizationType: enrolledOrgType,
     enrolledOrganizationDiscount: enrolledOrgDiscount,
+    enrollmentApprovalStatus: approvalStatus,
+    pendingOrganizationId: pendingOrgId,
+    pendingOrganizationName: pendingOrgName,
+    pendingOrganizationCode: pendingOrgCode,
+    pendingOrganizationCountry: pendingOrgCountry,
+    pendingOrganizationType: pendingOrgType,
+    pendingOrganizationDiscount: pendingOrgDiscount,
+    enrollmentRequestedAt,
     requestedPlanCode: request.requestedPlanCode || existingComp?.requestedPlanCode,
     onboardingCompleted: false,
     offerings: existingComp?.offerings,
@@ -1068,6 +1351,9 @@ export function startCompanyOnboarding(
   createdCompaniesRegistry.set(companyId, companyEntity);
   createCompany(companyEntity);
   saveCompanyRecord(companyEntity).catch(() => {});
+  if (shouldDispatchPendingEnrollmentCode) {
+    applyOrganizationEnrollmentToCompanyAsync(companyId, shouldDispatchPendingEnrollmentCode).catch(() => {});
+  }
   businessIdRegistry.add(businessId);
 
   // Register creator as initial OWNER

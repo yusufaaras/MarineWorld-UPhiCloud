@@ -1,0 +1,6 @@
+{
+  "name": "MARINE EXCHANGE — Ekosistem ve Franchise Yönetimi",
+  "description": "ARGENTO Digital Marine City için güvenli ekosistem, dijital franchise, OS hesap stoğu ve operatör payı yönetim paneli.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -60,7 +60,7 @@ export function GlobalFooter({ config, tone = "dark" }: { config: SectorConfig; 
         <div className={`mb-12 p-5 rounded-2xl border flex flex-col md:flex-row items-start md:items-center justify-between gap-4 font-sans ${
           tone === "dark" ? "border-white/15 bg-white/5" : "border-slate-200 bg-slate-50"
         }`}>
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-start sm:items-center gap-3.5">
             <div className="p-3 rounded-xl bg-royal text-white shadow-sm shrink-0">
               <BookOpen className="w-5 h-5" />
             </div>
@@ -81,7 +81,7 @@ export function GlobalFooter({ config, tone = "dark" }: { config: SectorConfig; 
 
           <a
             href="/getting-started"
-            className="px-5 py-2.5 rounded-xl font-bold text-xs bg-white text-royal hover:bg-slate-100 transition shadow-sm flex items-center gap-2 shrink-0 border border-slate-200"
+            className="px-5 py-2.5 rounded-xl font-bold text-xs bg-white text-royal hover:bg-slate-100 transition shadow-sm flex items-center justify-center gap-2 shrink-0 border border-slate-200 w-full sm:w-auto"
           >
             <span className="font-extrabold text-royal">GETTING STARTED GUIDE →</span>
           </a>

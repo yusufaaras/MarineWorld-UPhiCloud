@@ -17,6 +17,7 @@ export function CompanyOfferingCard({
 }) {
   return (
     <UnifiedOfferingCard
+      key={offering.id}
       offering={offering}
       company={company}
       isFeatured={isFeatured}

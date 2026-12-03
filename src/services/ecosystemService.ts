@@ -22,10 +22,17 @@ const ENROLLMENTS_COLLECTION = "ecosystemEnrollments";
  */
 export async function getEcosystemOrganizationById(orgId: string): Promise<EcosystemOrganizationSummary | null> {
   if (!orgId) return null;
-  const docRef = doc(db, ORGS_COLLECTION, orgId);
+  const clean = orgId.trim();
+  const docRef = doc(db, ORGS_COLLECTION, clean);
   const snapshot = await getDoc(docRef);
   if (snapshot.exists()) {
-    return snapshot.data() as EcosystemOrganizationSummary;
+    return { id: snapshot.id, ...snapshot.data() } as EcosystemOrganizationSummary;
+  }
+  const qSlug = query(collection(db, ORGS_COLLECTION), where("slug", "==", clean.toLowerCase()));
+  const slugSnap = await getDocs(qSlug);
+  if (!slugSnap.empty) {
+    const first = slugSnap.docs[0];
+    return { id: first.id, ...first.data() } as EcosystemOrganizationSummary;
   }
   return null;
 }
@@ -35,7 +42,7 @@ export async function getEcosystemOrganizationById(orgId: string): Promise<Ecosy
  */
 export async function listEcosystemOrganizations(): Promise<EcosystemOrganizationSummary[]> {
   const snapshot = await getDocs(collection(db, ORGS_COLLECTION));
-  return snapshot.docs.map((d) => d.data() as EcosystemOrganizationSummary);
+  return snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as EcosystemOrganizationSummary));
 }
 
 /**
@@ -45,7 +52,15 @@ export async function saveEcosystemOrganization(
   org: EcosystemOrganizationSummary
 ): Promise<EcosystemOrganizationSummary> {
   const docRef = doc(db, ORGS_COLLECTION, org.id);
-  await setDoc(docRef, org, { merge: true });
+  const payload: Record<string, any> = {};
+  Object.entries(org).forEach(([k, v]) => {
+    if (v === undefined) return;
+    if ((k === "logo" || k === "logoUrl") && v === "" && !(org as any).logoCleared) {
+      return;
+    }
+    payload[k] = v;
+  });
+  await setDoc(docRef, payload, { merge: true });
   return org;
 }
 

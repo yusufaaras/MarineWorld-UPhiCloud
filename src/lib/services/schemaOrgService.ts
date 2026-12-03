@@ -2,16 +2,20 @@ import type {
   PlatformEntity,
   SectorEntity,
   SectorCityEntity,
+  SectorCity,
+  SectorConfig,
   CompanyEntity,
   CompanyNodeEntity,
   ProductEntity,
   ServiceEntity,
   SchemaOrgIdentity,
   IdentityResolutionResult,
+  EcosystemOrganizationEntity,
 } from "@/lib/types";
-import { getSectorCityById } from "./sectorService";
+import { getSectorCityById, listSectorCities as listStaticSectorCities } from "./sectorService";
 import { getCompanyById, getCompanyBySlug, getCompanyNodes } from "./companyService";
-import { getCityBySlug } from "@/lib/registry";
+import { getCityBySlug, getCities } from "@/lib/registry";
+import { marineSector } from "@/lib/sectors/marine";
 import { buildCanonicalOfferingUrl } from "./offeringEntityService";
 import { buildCanonicalCompanyUrl } from "./companyIdentityService";
 export { buildCanonicalOfferingUrl, buildCanonicalCompanyUrl };
@@ -106,10 +110,10 @@ export function buildCompanySchema(
   if (company.websiteUrl) sameAsUrls.push(company.websiteUrl);
 
   const companyOrg: SchemaOrgIdentity & Record<string, unknown> = {
-    "@context": "https://schema.org",
     "@type": "Organization",
     "@id": companyOrgId,
     name: company.displayName || company.legalName,
+    legalName: company.legalName || company.displayName,
     url: companyUrl,
     identifier: company.businessId || undefined,
     description: company.description || company.shortDescription || undefined,
@@ -117,24 +121,94 @@ export function buildCompanySchema(
     image: company.heroImageUrl || company.heroImage || undefined,
     address,
     sameAs: sameAsUrls.length > 0 ? sameAsUrls : undefined,
+    parentOrganization: {
+      "@type": "Organization",
+      "@id": "https://marineworld.city/#organization",
+      name: "MarineWorld.City",
+      url: "https://marineworld.city/",
+    },
   };
 
-  const hasProducts = products && products.length > 0;
-  const hasServices = services && services.length > 0;
+  const platformOrg = {
+    "@type": "Organization",
+    "@id": "https://marineworld.city/#organization",
+    identifier: "SECTOR_CITY_001",
+    name: "MarineWorld.City",
+    legalName: "MarineWorld.City — AI-Native Maritime Industry Business City",
+    url: "https://marineworld.city/",
+    logo: "https://marineworld.city/icon.png",
+    member: [
+      {
+        "@type": "Organization",
+        "@id": companyOrgId,
+        name: company.displayName || company.legalName,
+        url: companyUrl,
+      },
+    ],
+  };
 
-  if (!hasProducts && !hasServices) {
-    return companyOrg;
-  }
+  const websiteNode = {
+    "@type": "WebSite",
+    "@id": "https://marineworld.city/#website",
+    url: "https://marineworld.city/",
+    name: "MarineWorld.City",
+    publisher: {
+      "@id": "https://marineworld.city/#organization",
+    },
+  };
+
+  const profilePageNode = {
+    "@type": "ProfilePage",
+    "@id": `${companyUrl}#webpage`,
+    url: companyUrl,
+    name: `${company.displayName || company.legalName} — MarineWorld.City Verified Enterprise Profile`,
+    isPartOf: {
+      "@id": "https://marineworld.city/#website",
+    },
+    about: {
+      "@id": companyOrgId,
+    },
+    mainEntity: {
+      "@id": companyOrgId,
+    },
+    breadcrumb: {
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "MarineWorld.City",
+          item: "https://marineworld.city/",
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Companies",
+          item: "https://marineworld.city/companies",
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: company.displayName || company.legalName,
+          item: companyUrl,
+        },
+      ],
+    },
+  };
 
   // Build JSON-LD Graph for composite schema
-  const graph: unknown[] = [companyOrg];
+  const graph: unknown[] = [platformOrg, websiteNode, profilePageNode, companyOrg];
 
   products?.forEach((p) => {
-    graph.push(buildProductSchema(p, company));
+    const prodNode = buildProductSchema(p, company);
+    delete prodNode["@context"];
+    graph.push(prodNode);
   });
 
   services?.forEach((s) => {
-    graph.push(buildServiceSchema(s, company));
+    const servNode = buildServiceSchema(s, company);
+    delete servNode["@context"];
+    graph.push(servNode);
   });
 
   return {
@@ -537,4 +611,264 @@ export function injectOKFMetaAndLinks(
     });
   };
 }
+
+/**
+ * 11. MASTER PLATFORM + SECTOR CITIES + ECOSYSTEM GRAPH SCHEMA
+ * Generates the comprehensive Schema.org @graph for https://marineworld.city/
+ * including the sovereign MarineWorld.City Organization, WebSite, all 82 Sectoral Cities,
+ * and accredited Ecosystem Organizations.
+ */
+export function buildMarineWorldMasterGraphSchema(
+  config: SectorConfig = marineSector,
+  liveCities?: SectorCity[]
+): Record<string, unknown> {
+  const cities =
+    liveCities && liveCities.length > 0
+      ? liveCities
+      : config?.explorer?.cities && config.explorer.cities.length > 0
+      ? config.explorer.cities
+      : getCities(marineSector);
+
+  const staticCityRegistry = listStaticSectorCities();
+  const staticMap = new Map(staticCityRegistry.map((sc) => [sc.slug, sc]));
+
+  const sectorCityNodes = cities.map((city, idx) => {
+    const slug = (city.slug || city.id || `city-${idx + 1}`).toLowerCase().replace(/[^a-z0-9]/g, "");
+    const staticEntry = staticMap.get(slug);
+    const domain = `${slug}.city.marineworld.city`;
+    const orgId = `https://${domain}/#organization`;
+    const cityUrl = `https://${domain}/`;
+    const directoryUrl = `https://marineworld.city/cities/${slug}`;
+    const displayDomain = city.domain || `${slug.toUpperCase()}.CITY`;
+    const formalName = staticEntry?.name || `${displayDomain}`;
+
+    return {
+      "@type": "Organization",
+      "@id": orgId,
+      identifier: city.code || staticEntry?.code || `REG ${String(idx + 1).padStart(2, "0")}`,
+      name: formalName === displayDomain ? displayDomain : `${displayDomain} — ${formalName}`,
+      alternateName: displayDomain,
+      url: cityUrl,
+      sameAs: directoryUrl,
+      description: city.description || staticEntry?.description || city.shortDescription,
+      department: city.category || "Marine & Maritime Industry",
+      knowsAbout: Array.isArray(city.scope) && city.scope.length > 0 ? city.scope : undefined,
+      parentOrganization: {
+        "@id": "https://marineworld.city/#organization",
+      },
+    };
+  });
+
+  const sirenaEcosystemOrg = {
+    "@type": "Organization",
+    "@id": "https://marineworld.city/companies/sirena-global-ecosystem#organization",
+    identifier: "MW-ECO-SIRENA-01",
+    name: "Sirena Global Ecosystem",
+    legalName: "Sirena Marine Denizcilik San. ve Tic. A.Ş.",
+    url: "https://marineworld.city/companies/sirena-global-ecosystem",
+    description:
+      "The official digital maritime ecosystem of Sirena Marine, uniting global dealers, authorized service centers, luxury yacht charters, and accredited supply chain partners under a unified AI-native governance layer.",
+    parentOrganization: {
+      "@id": "https://marineworld.city/#organization",
+    },
+  };
+
+  const platformOrganization = {
+    "@type": "Organization",
+    "@id": "https://marineworld.city/#organization",
+    identifier: "SECTOR_CITY_001",
+    name: "MarineWorld.City",
+    legalName: "MarineWorld.City — AI-Native Maritime Industry Business City",
+    alternateName: "MarineWorld Sector City 001",
+    url: "https://marineworld.city/",
+    logo: "https://marineworld.city/icon.png",
+    description:
+      "The official digital twin city, sovereign business registry, and AI-native marketplace for the global marine and maritime sector.",
+    knowsAbout: [
+      "Industrial Products, Equipment & Manufacturing",
+      "Maritime Services, Ports, Marinas & Operations",
+      "Yachting, Charter & Maritime Lifestyle",
+      "Offshore, Energy & Subsea",
+      "Real Estate & Hospitality",
+      "Maritime Technology & AI Systems",
+      "Legal, Finance & Compliance",
+      "Industry Governance, Associations & Clusters",
+    ],
+    subOrganization: sectorCityNodes.map((node) => ({
+      "@type": "Organization",
+      "@id": node["@id"],
+      identifier: node.identifier,
+      name: node.name,
+      url: node.url,
+      sameAs: node.sameAs,
+      description: node.description,
+    })),
+    member: [
+      {
+        "@type": "Organization",
+        "@id": sirenaEcosystemOrg["@id"],
+        name: sirenaEcosystemOrg.name,
+        url: sirenaEcosystemOrg.url,
+      },
+    ],
+  };
+
+  const websiteNode = {
+    "@type": "WebSite",
+    "@id": "https://marineworld.city/#website",
+    url: "https://marineworld.city/",
+    name: "MarineWorld.City — AI-Native Maritime Industry Business City",
+    description:
+      "MarineWorld.City is the AI-native business city for the global marine and maritime ecosystem, connecting 82 sovereign sectoral cities, verified enterprises, and industrial ecosystems.",
+    publisher: {
+      "@id": "https://marineworld.city/#organization",
+    },
+    potentialAction: {
+      "@type": "SearchAction",
+      target: "https://marineworld.city/companies?q={search_term_string}",
+      "query-input": "required name=search_term_string",
+    },
+  };
+
+  const sectorCitiesRegistryList = {
+    "@type": "ItemList",
+    "@id": "https://marineworld.city/#sector-cities-registry",
+    name: "MarineWorld.City Sovereign Sectoral Cities Registry",
+    description: `Complete registry of all ${sectorCityNodes.length} sovereign maritime sectoral cities organized across 8 master industry domains.`,
+    numberOfItems: sectorCityNodes.length,
+    itemListElement: sectorCityNodes.map((node, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: `${node.identifier} — ${node.name}`,
+      url: node.sameAs,
+      item: {
+        "@id": node["@id"],
+      },
+    })),
+  };
+
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      platformOrganization,
+      websiteNode,
+      sectorCitiesRegistryList,
+      sirenaEcosystemOrg,
+      ...sectorCityNodes,
+    ],
+  };
+}
+
+/**
+ * 12. ECOSYSTEM ORGANIZATION SCHEMA
+ * Generates Schema.org Organization + Member Directory graph for an EcosystemOrganizationEntity.
+ */
+export function buildEcosystemOrganizationSchema(
+  organization: EcosystemOrganizationEntity,
+  members?: Array<{ id: string; slug?: string; displayName?: string; legalName?: string; shortDescription?: string; logo?: string }>
+): Record<string, unknown> {
+  const canonicalUrl = `https://marineworld.city/companies/${organization.slug || organization.id}`;
+  const orgId = `${canonicalUrl}#organization`;
+
+  const memberNodes = (members || []).map((m) => {
+    const mSlug = m.slug || m.id;
+    const mUrl = `https://marineworld.city/companies/${mSlug}`;
+    return {
+      "@type": "Organization",
+      "@id": `${mUrl}#organization`,
+      name: m.displayName || m.legalName || mSlug,
+      url: mUrl,
+      description: m.shortDescription || undefined,
+      logo: m.logo || undefined,
+      memberOf: {
+        "@id": orgId,
+      },
+    };
+  });
+
+  const mainOrg: Record<string, unknown> = {
+    "@type": "Organization",
+    "@id": orgId,
+    identifier: organization.registryId || organization.id,
+    name: organization.name,
+    legalName: organization.legalName || organization.name,
+    url: canonicalUrl,
+    sameAs: organization.website ? [organization.website] : undefined,
+    logo: organization.logo || undefined,
+    description: organization.description || organization.shortDescription || undefined,
+    email: organization.officialEmail || undefined,
+    telephone: organization.phone || undefined,
+    address:
+      organization.city || organization.country
+        ? {
+            "@type": "PostalAddress",
+            streetAddress: organization.address || undefined,
+            addressLocality: organization.city || undefined,
+            addressCountry: organization.country || undefined,
+          }
+        : undefined,
+    parentOrganization: {
+      "@id": "https://marineworld.city/#organization",
+    },
+    member:
+      memberNodes.length > 0
+        ? memberNodes.map((mn) => ({
+            "@type": "Organization",
+            "@id": mn["@id"],
+            name: mn.name,
+            url: mn.url,
+          }))
+        : undefined,
+  };
+
+  const platformOrg = {
+    "@type": "Organization",
+    "@id": "https://marineworld.city/#organization",
+    identifier: "SECTOR_CITY_001",
+    name: "MarineWorld.City",
+    legalName: "MarineWorld.City — AI-Native Maritime Industry Business City",
+    url: "https://marineworld.city/",
+    logo: "https://marineworld.city/icon.png",
+    member: [
+      {
+        "@type": "Organization",
+        "@id": orgId,
+        name: organization.name,
+        url: canonicalUrl,
+      },
+    ],
+  };
+
+  const websiteNode = {
+    "@type": "WebSite",
+    "@id": "https://marineworld.city/#website",
+    url: "https://marineworld.city/",
+    name: "MarineWorld.City",
+    publisher: {
+      "@id": "https://marineworld.city/#organization",
+    },
+  };
+
+  const membersListSchema = {
+    "@type": "ItemList",
+    "@id": `${canonicalUrl}/members#member-list`,
+    name: `${organization.name} Accredited Member Enterprises`,
+    numberOfItems: memberNodes.length,
+    itemListElement: memberNodes.map((mn, idx) => ({
+      "@type": "ListItem",
+      position: idx + 1,
+      name: mn.name,
+      url: mn.url,
+      item: {
+        "@id": mn["@id"],
+      },
+    })),
+  };
+
+  return {
+    "@context": "https://schema.org",
+    "@graph": [platformOrg, websiteNode, mainOrg, membersListSchema, ...memberNodes],
+  };
+}
+
 

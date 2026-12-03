@@ -1,8 +1,7 @@
 import type { UserPlanRecord, UserInvoiceRecord } from "@/lib/types";
 import { getPersistenceMode } from "./persistenceMode";
-import { getFirebaseApp } from "@/lib/auth/firebaseAuth";
+import { db } from "@/lib/firebase";
 import {
-  getFirestore,
   doc,
   getDoc,
   setDoc,
@@ -112,19 +111,17 @@ export async function saveUserPlan(plan: UserPlanRecord): Promise<UserPlanRecord
   savePlanToLocalStorage(plan);
 
   if (getPersistenceMode() === "FIRESTORE") {
-    try {
-      const db = getFirestore(getFirebaseApp());
-      await withTimeout(
-        setDoc(
-          doc(db, "User_Plans", plan.companyId),
-          cleanFirestoreData(plan),
-          { merge: true }
-        ),
-        8000
-      );
-    } catch (err) {
+    // Non-blocking write to avoid delaying live activation UI
+    withTimeout(
+      setDoc(
+        doc(db, "User_Plans", plan.companyId),
+        cleanFirestoreData(plan),
+        { merge: true }
+      ),
+      10000
+    ).catch((err) => {
       console.warn("[UserPlanRepo] Firestore saveUserPlan fallback:", err);
-    }
+    });
   }
 
   return plan;
@@ -151,7 +148,6 @@ export async function getUserPlan(companyId: string): Promise<UserPlanRecord | n
   // 3. Check Firestore
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const snap = await withTimeout(
         getDoc(doc(db, "User_Plans", companyId)),
         8000
@@ -199,19 +195,17 @@ export async function saveUserInvoice(invoice: UserInvoiceRecord): Promise<UserI
   saveInvoicesToLocalStorage(invoice.companyId, updatedList);
 
   if (getPersistenceMode() === "FIRESTORE") {
-    try {
-      const db = getFirestore(getFirebaseApp());
-      await withTimeout(
-        setDoc(
-          doc(db, "User_Invoices", invoice.id),
-          cleanFirestoreData(invoice),
-          { merge: true }
-        ),
-        8000
-      );
-    } catch (err) {
+    // Non-blocking write
+    withTimeout(
+      setDoc(
+        doc(db, "User_Invoices", invoice.id),
+        cleanFirestoreData(invoice),
+        { merge: true }
+      ),
+      10000
+    ).catch((err) => {
       console.warn("[UserPlanRepo] Firestore saveUserInvoice fallback:", err);
-    }
+    });
   }
 
   return invoice;
@@ -260,7 +254,6 @@ export async function getUserInvoices(companyId: string, userEmail?: string): Pr
   // 3. Query Firestore User_Invoices collection by companyId and/or userEmail
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const queries: Promise<any>[] = [];
 
       if (companyId) {
@@ -425,4 +418,88 @@ export function getUserInvoicesSync(companyId: string, userEmail?: string): User
   const result = Array.from(invoiceMap.values());
   result.sort((a, b) => new Date(b.paidAt || b.createdAt).getTime() - new Date(a.paidAt || a.createdAt).getTime());
   return result;
+}
+
+/**
+ * Resolves the authoritative active product/service offering quota for a company
+ * across User_Plans, company.planDetails, and company.requestedPlanCode.
+ */
+export function resolveCompanyOfferingPlanQuota(
+  company: any,
+  userPlanOverride?: UserPlanRecord | null
+): {
+  planCode: "FREE" | "STARTER" | "GROWTH" | "ENTERPRISE" | "PLAN_12" | "PLAN_24" | "PLAN_36" | "PLAN_48" | "PLAN_60";
+  planName: string;
+  maxActiveOfferings: number;
+  maxPassiveOfferings: number;
+  isDemoOrReserved: boolean;
+  shouldEnforceLimit: boolean;
+} {
+  const isClaimed =
+    company?.reservationStatus === "CLAIMED" ||
+    company?.isCodeUsed === true ||
+    Boolean(company?.claimedAt);
+
+  const isDemoOrReserved =
+    !isClaimed &&
+    Boolean(
+      company?.isReserved === true ||
+        company?.reservationStatus === "RESERVED" ||
+        company?.isDemo === true ||
+        company?.setupEmail ||
+        company?.accountType === "RESERVED" ||
+        company?.accountType === "DEMO"
+    );
+
+  const companyId = company?.id || company?.slug || "";
+  const userPlan = userPlanOverride !== undefined ? userPlanOverride : getUserPlanSync(companyId);
+
+  type AnyPlanCode = "FREE" | "STARTER" | "GROWTH" | "ENTERPRISE" | "PLAN_12" | "PLAN_24" | "PLAN_36" | "PLAN_48" | "PLAN_60";
+  let planCode: AnyPlanCode = "FREE";
+
+  if (userPlan && userPlan.status === "ACTIVE" && userPlan.isPaid && userPlan.planCode !== "FREE") {
+    planCode = (userPlan.planCode as AnyPlanCode) || "FREE";
+  } else if (userPlan && userPlan.planCode === "FREE") {
+    planCode = "FREE";
+  } else if (
+    company?.planDetails?.planCode &&
+    (company.planDetails.isPaid || isClaimed) &&
+    company.planDetails.planCode !== "FREE"
+  ) {
+    planCode = company.planDetails.planCode;
+  } else if (isClaimed && company?.requestedPlanCode && company.requestedPlanCode !== "FREE") {
+    planCode = company.requestedPlanCode;
+  }
+
+  const planMetaMap: Record<AnyPlanCode, { name: string; limit: number; passiveLimit: number }> = {
+    FREE: { name: "Free Initial Activation", limit: 0, passiveLimit: 0 },
+    STARTER: { name: "AI-Native Starter", limit: 6, passiveLimit: 30 },
+    GROWTH: { name: "AI-Native Growth", limit: 24, passiveLimit: 120 },
+    ENTERPRISE: { name: "Enterprise Custom", limit: 500, passiveLimit: 2500 },
+    PLAN_12: { name: "Starter 12", limit: 12, passiveLimit: 60 },
+    PLAN_24: { name: "Growth 24", limit: 24, passiveLimit: 120 },
+    PLAN_36: { name: "Scale 36", limit: 36, passiveLimit: 180 },
+    PLAN_48: { name: "Pro 48", limit: 48, passiveLimit: 240 },
+    PLAN_60: { name: "Enterprise 60", limit: 60, passiveLimit: 300 },
+  };
+
+  const resolved = planMetaMap[planCode] || planMetaMap.FREE;
+
+  const shouldEnforceLimit =
+    !isDemoOrReserved &&
+    Boolean(
+      isClaimed ||
+        userPlan ||
+        company?.planDetails ||
+        company?.requestedPlanCode
+    );
+
+  return {
+    planCode,
+    planName: resolved.name,
+    maxActiveOfferings: resolved.limit,
+    maxPassiveOfferings: resolved.passiveLimit,
+    isDemoOrReserved,
+    shouldEnforceLimit,
+  };
 }

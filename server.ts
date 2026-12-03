@@ -23,6 +23,7 @@ import {
   sendOtpEmail,
   verifyOtpCode,
   sendInvoiceEmail,
+  sendCustomEmail,
 } from "./src/lib/services/smtpEmailService";
 import { resolveOKFDocumentForOffering } from "./src/lib/services/okfService";
 import { getUserPlan, getUserInvoices } from "./src/lib/repositories/userPlanRepository";
@@ -99,8 +100,14 @@ async function startServer() {
   app.post("/api/gemini/generate", async (req: express.Request, res: express.Response) => {
     try {
       dotenv.config({ override: true });
-      const { parts, systemInstruction, modelName } = req.body;
-      const model = modelName && !modelName.includes("3.") ? modelName : "gemini-2.5-flash";
+      const { parts, systemInstruction, modelName, thinkingBudget, temperature, timeoutMs, responseMimeType } = req.body;
+      const primaryModel =
+        modelName &&
+        !modelName.includes("2.5") &&
+        !modelName.includes("2.0") &&
+        !modelName.includes("3.1-flash-lite")
+          ? modelName
+          : "gemini-3.5-flash";
       const rawKey =
         process.env.GEMINI_API_KEY ||
         process.env.VITE_GEMINI_API_KEY ||
@@ -113,30 +120,74 @@ async function startServer() {
         });
       }
 
+      // Ensure @google/genai uses the dedicated GEMINI_API_KEY rather than GOOGLE_API_KEY
+      const savedGoogleKey = process.env.GOOGLE_API_KEY;
+      delete process.env.GOOGLE_API_KEY;
       const { GoogleGenAI } = await import("@google/genai");
       const ai = new GoogleGenAI({ apiKey: key });
+      if (savedGoogleKey) process.env.GOOGLE_API_KEY = savedGoogleKey;
 
       const normalizedParts = (parts || []).map((p: any) =>
         typeof p === "string" ? { text: p } : p
       );
 
+      const config: any = {};
+      if (systemInstruction) config.systemInstruction = systemInstruction;
+      if (thinkingBudget !== undefined) {
+        config.thinkingConfig = { thinkingBudget };
+      } else {
+        config.thinkingConfig = { thinkingBudget: 0 };
+      }
+      if (typeof temperature === "number") {
+        config.temperature = temperature;
+      }
+      if (responseMimeType) {
+        config.responseMimeType = responseMimeType;
+      }
+      config.maxOutputTokens = 16384;
+
       let response: any;
-      try {
-        response = await ai.models.generateContent({
-          model,
-          contents: normalizedParts,
-          config: systemInstruction ? { systemInstruction } : undefined,
-        });
-      } catch (genErr: any) {
-        if (model !== "gemini-3.1-flash-lite") {
-          response = await ai.models.generateContent({
-            model: "gemini-3.1-flash-lite",
-            contents: normalizedParts,
-            config: systemInstruction ? { systemInstruction } : undefined,
-          });
-        } else {
-          throw genErr;
+      const requestedTimeout = Math.max(Number(timeoutMs) || 120000, 60000);
+      const perModelTimeout = Math.min(requestedTimeout, 65000);
+
+      // Prioritized list of models for automatic failover if one model hits quota limit (429) or high demand (503)
+      const candidateModels = Array.from(new Set([
+        primaryModel,
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+      ]));
+
+      let lastError: any = null;
+
+      for (const currentModel of candidateModels) {
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error(`Gemini AI (${currentModel}) request timed out after ${perModelTimeout}ms`)), perModelTimeout)
+          );
+
+          response = await Promise.race([
+            ai.models.generateContent({
+              model: currentModel,
+              contents: normalizedParts,
+              config,
+            }),
+            timeoutPromise,
+          ]);
+
+          if (response && response.text && response.text.trim().length > 0) {
+            break;
+          }
+        } catch (mErr: any) {
+          console.warn(`[Gemini Proxy] Model ${currentModel} failed (${mErr.message?.slice(0, 80)}). Trying next candidate model immediately...`);
+          lastError = mErr;
+          // Continue to next candidate model in list without stalling
         }
+      }
+
+      if (!response || !response.text) {
+        throw lastError || new Error("All Gemini model candidates exhausted");
       }
 
       res.setHeader("Access-Control-Allow-Origin", "*");
@@ -176,7 +227,8 @@ async function startServer() {
     try {
       const { to, toName, subject, html, text, type, referenceId, metadata } = req.body;
 
-      if (!to || !to.includes("@")) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!to || typeof to !== "string" || !emailRegex.test(to.trim())) {
         res.status(400).json({
           success: false,
           error: "Recipient 'to' email address is required and must be valid.",
@@ -220,11 +272,12 @@ async function startServer() {
   app.post("/api/email/send-otp", async (req: express.Request, res: express.Response) => {
     try {
       const { email, companyName } = req.body;
-      if (!email || typeof email !== "string" || !email.includes("@")) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!email || typeof email !== "string" || !emailRegex.test(email.trim())) {
         res.status(400).json({ success: false, error: "A valid official email is required." });
         return;
       }
-      const result = await sendOtpEmail(email, companyName);
+      const result = await sendOtpEmail(email.trim(), companyName);
       if (!result.success) {
         res.status(500).json(result);
         return;
@@ -252,6 +305,41 @@ async function startServer() {
       res.status(200).json(result);
     } catch (err: any) {
       console.error("[API] Error in /api/email/verify-otp:", err);
+      res.status(500).json({ success: false, error: err?.message || "Internal server error" });
+    }
+  });
+
+  // Step: Direct Studio Email Dispatch via authenticated SMTP (contact@marineworld.city)
+  app.post("/api/email/studio-send", async (req: express.Request, res: express.Response) => {
+    try {
+      const { to, recipients, subject, html, text, fromName, replyTo } = req.body;
+      const target = recipients || to;
+
+      if (!target || (Array.isArray(target) && target.length === 0)) {
+        res.status(400).json({ success: false, error: "Alıcı e-posta adresi gereklidir." });
+        return;
+      }
+      if (!subject || !html) {
+        res.status(400).json({ success: false, error: "E-posta konusu ve HTML içeriği gereklidir." });
+        return;
+      }
+
+      const result = await sendCustomEmail({
+        to: target,
+        subject,
+        html,
+        text,
+        fromName: fromName || "MarineWorld.City",
+        replyTo,
+      });
+
+      if (!result.success) {
+        res.status(500).json(result);
+        return;
+      }
+      res.status(200).json(result);
+    } catch (err: any) {
+      console.error("[API] Error in /api/email/studio-send:", err);
       res.status(500).json({ success: false, error: err?.message || "Internal server error" });
     }
   });
@@ -451,7 +539,7 @@ async function startServer() {
   // Create Stripe Digital Property Lease Checkout Session
   app.post("/api/stripe/create-lease-checkout", async (req, res) => {
     try {
-      const { agreementId, companyId, actorEmail } = req.body;
+      const { agreementId, companyId, actorEmail, agreementSnapshot } = req.body;
 
       if (!agreementId) {
         res.status(400).json({
@@ -462,11 +550,18 @@ async function startServer() {
         return;
       }
 
+      const appBaseUrl =
+        req.body.origin ||
+        req.headers.origin ||
+        (process.env.APP_URL ? String(process.env.APP_URL).replace(/\/$/, "") : undefined) ||
+        "http://localhost:3000";
+
       const result = await createStripeLeaseCheckoutSession({
         agreementId,
         companyId,
         actorEmail,
-        appBaseUrl: process.env.APP_URL,
+        agreementSnapshot,
+        appBaseUrl,
       });
 
       if (!result.success) {

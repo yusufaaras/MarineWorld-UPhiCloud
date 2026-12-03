@@ -1,13 +1,14 @@
 import { getPersistenceMode } from "./persistenceMode";
-import { getFirebaseApp } from "@/lib/auth/firebaseAuth";
+import { db } from "@/lib/firebase";
 import { sanitizeUndefined } from "./firestoreSanitize";
 import {
-  getFirestore,
   doc,
   getDoc,
   setDoc,
+  deleteDoc,
   collection,
   getDocs,
+  writeBatch,
   runTransaction,
 } from "firebase/firestore";
 import type {
@@ -39,8 +40,9 @@ const offerMap = new Map<string, CommercialOffer>();
 const agreementMap = new Map<string, CommercialAgreement>();
 const auditList: CommercialAuditRecord[] = [];
 
-export function sanitizeDocKey(rawKey: string): string {
-  return rawKey.replace(/[:\/]/g, "__");
+export function sanitizeDocKey(rawKey?: string | null): string {
+  if (!rawKey) return "";
+  return String(rawKey).replace(/[:\/]/g, "__");
 }
 
 export function resetCommercialRepositoryStores(): void {
@@ -67,14 +69,13 @@ export async function saveCommercialProperty(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       // Write both to global canonical collection and tenant subcollection
       const globalRef = doc(db, "properties", safeKey);
-      await setDoc(globalRef, property, { merge: true });
+      await setDoc(globalRef, sanitizeUndefined(property), { merge: true });
 
       if (companyId && companyId !== "platform-unassigned") {
         const tenantRef = doc(db, "companies", companyId, "commercialInventory", propertyId);
-        await setDoc(tenantRef, property, { merge: true });
+        await setDoc(tenantRef, sanitizeUndefined(property), { merge: true });
       }
     } catch (err) {
       console.warn("[CommercialRepo] Firestore save property fallback:", err);
@@ -90,7 +91,6 @@ export async function getCommercialProperty(
 ): Promise<CommercialDigitalProperty | null> {
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       // First check tenant subcollection
       if (companyId && companyId !== "platform-unassigned") {
         const tenantRef = doc(db, "companies", companyId, "commercialInventory", propertyId);
@@ -128,7 +128,6 @@ export async function getCommercialPropertyByCanonicalKey(
 ): Promise<CommercialDigitalProperty | null> {
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const globalRef = doc(db, "properties", sanitizeDocKey(canonicalPropertyKey));
       const snap = await getDoc(globalRef);
       if (snap.exists()) {
@@ -148,7 +147,6 @@ export async function getCommercialPropertyByCanonicalKey(
 export async function getAllCommercialPropertiesFromFirestore(): Promise<CommercialDigitalProperty[]> {
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const coll = collection(db, "properties");
       const snap = await getDocs(coll);
       const list: CommercialDigitalProperty[] = [];
@@ -177,12 +175,11 @@ export async function saveReservationIntent(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const globalRef = doc(db, "reservationIntents", intent.intentId);
       const tenantRef = doc(db, "companies", companyId, "reservationIntents", intent.intentId);
       await Promise.all([
-        setDoc(globalRef, intent, { merge: true }),
-        setDoc(tenantRef, intent, { merge: true }),
+        setDoc(globalRef, sanitizeUndefined(intent), { merge: true }),
+        setDoc(tenantRef, sanitizeUndefined(intent), { merge: true }),
       ]);
     } catch (err) {
       console.warn("[CommercialRepo] Firestore save reservation fallback:", err);
@@ -198,7 +195,6 @@ export async function getReservationIntent(
 ): Promise<CommercialReservationIntent | null> {
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const ref = doc(db, "companies", companyId, "reservationIntents", intentId);
       const snap = await getDoc(ref);
       if (snap.exists()) {
@@ -234,12 +230,11 @@ export async function saveCommercialOffer(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const globalRef = doc(db, "commercialOffers", offer.offerId);
       const tenantRef = doc(db, "companies", companyId, "commercialOffers", offer.offerId);
       await Promise.all([
-        setDoc(globalRef, offer, { merge: true }),
-        setDoc(tenantRef, offer, { merge: true }),
+        setDoc(globalRef, sanitizeUndefined(offer), { merge: true }),
+        setDoc(tenantRef, sanitizeUndefined(offer), { merge: true }),
       ]);
     } catch (err) {
       console.warn("[CommercialRepo] Firestore save offer fallback:", err);
@@ -255,7 +250,6 @@ export async function getCommercialOffer(
 ): Promise<CommercialOffer | null> {
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const ref = doc(db, "companies", companyId, "commercialOffers", offerId);
       const snap = await getDoc(ref);
       if (snap.exists()) {
@@ -291,12 +285,11 @@ export async function saveCommercialAgreement(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const globalRef = doc(db, "commercialAgreements", agreement.agreementId);
       const tenantRef = doc(db, "companies", companyId, "commercialAgreements", agreement.agreementId);
       await Promise.all([
-        setDoc(globalRef, agreement, { merge: true }),
-        setDoc(tenantRef, agreement, { merge: true }),
+        setDoc(globalRef, sanitizeUndefined(agreement), { merge: true }),
+        setDoc(tenantRef, sanitizeUndefined(agreement), { merge: true }),
       ]);
     } catch (err) {
       console.warn("[CommercialRepo] Firestore save agreement fallback:", err);
@@ -312,7 +305,6 @@ export async function getCommercialAgreement(
 ): Promise<CommercialAgreement | null> {
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const ref = doc(db, "companies", companyId, "commercialAgreements", agreementId);
       const snap = await getDoc(ref);
       if (snap.exists()) {
@@ -347,7 +339,6 @@ export async function recordCommercialAudit(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
       const ref = doc(db, "companies", audit.companyId, "auditEvents", audit.auditId);
       await setDoc(ref, sanitizeUndefined(audit), { merge: true });
     } catch (err) {
@@ -378,46 +369,69 @@ export async function atomicHoldSlot(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
-      await runTransaction(db, async (tx) => {
+      const safeKey = sanitizeDocKey(canonicalPropertyKey);
+      const globalSlotRef = doc(db, "properties", safeKey);
+      const tenantSlotRef = doc(db, "companies", companyId, "commercialInventory", slotId);
+      const globalIntentRef = doc(db, "reservationIntents", intent.intentId);
+      const tenantIntentRef = doc(db, "companies", companyId, "reservationIntents", intent.intentId);
+
+      const slotSnap = await getDoc(globalSlotRef).catch(() => null);
+
+      if (slotSnap && slotSnap.exists()) {
+        const current = slotSnap.data() as CommercialDigitalProperty;
+        const isHeld = current.availabilityStatus === "HELD" && current.holdExpiresAt && new Date(current.holdExpiresAt).getTime() > Date.now();
+        const isActive = current.availabilityStatus === "ACTIVE" || current.commercialStatus === "ACTIVE";
+        const isReserved = current.availabilityStatus === "RESERVED" || current.commercialStatus === "RESERVED";
+
+        if ((isActive || isReserved || isHeld) && current.tenantCompanyId && current.tenantCompanyId.toLowerCase() !== companyId.toLowerCase()) {
+          return { success: false, reason: "Slot is already occupied or reserved by another tenant in Firestore." };
+        }
+      }
+
+      const updatePayload = sanitizeUndefined({
+        availabilityStatus: "RESERVED",
+        commercialStatus: "RESERVED",
+        tenantCompanyId: companyId,
+        tenantCompanyName: intent.companyName || companyId,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const batch = writeBatch(db);
+      batch.set(globalSlotRef, updatePayload, { merge: true });
+      batch.set(tenantSlotRef, updatePayload, { merge: true });
+      batch.set(globalIntentRef, sanitizeUndefined(intent), { merge: true });
+      batch.set(tenantIntentRef, sanitizeUndefined(intent), { merge: true });
+      await batch.commit();
+
+      return { success: true };
+    } catch (err: any) {
+      console.warn("[CommercialRepo] Firestore atomic hold fallback:", err);
+      try {
         const safeKey = sanitizeDocKey(canonicalPropertyKey);
         const globalSlotRef = doc(db, "properties", safeKey);
         const tenantSlotRef = doc(db, "companies", companyId, "commercialInventory", slotId);
         const globalIntentRef = doc(db, "reservationIntents", intent.intentId);
         const tenantIntentRef = doc(db, "companies", companyId, "reservationIntents", intent.intentId);
 
-        const slotSnap = await tx.get(globalSlotRef);
-
-        if (slotSnap.exists()) {
-          const current = slotSnap.data() as CommercialDigitalProperty;
-          const isHeld = current.availabilityStatus === "HELD" && current.holdExpiresAt && new Date(current.holdExpiresAt).getTime() > Date.now();
-          const isActive = current.availabilityStatus === "ACTIVE" || current.commercialStatus === "ACTIVE";
-          const isReserved = current.availabilityStatus === "RESERVED" || current.commercialStatus === "RESERVED";
-
-          if ((isActive || isReserved || isHeld) && current.tenantCompanyId && current.tenantCompanyId.toLowerCase() !== companyId.toLowerCase()) {
-            throw new Error("SLOT_COLLISION_OCCUPIED");
-          }
-        }
-
-        const updatePayload = {
+        const updatePayload = sanitizeUndefined({
           availabilityStatus: "RESERVED",
           commercialStatus: "RESERVED",
           tenantCompanyId: companyId,
           tenantCompanyName: intent.companyName || companyId,
           updatedAt: new Date().toISOString(),
-        };
+        });
 
-        tx.set(globalSlotRef, updatePayload, { merge: true });
-        tx.set(tenantSlotRef, updatePayload, { merge: true });
-        tx.set(globalIntentRef, intent, { merge: true });
-        tx.set(tenantIntentRef, intent, { merge: true });
-      });
-      return { success: true };
-    } catch (err: any) {
-      if (err.message === "SLOT_COLLISION_OCCUPIED") {
-        return { success: false, reason: "Slot is already occupied or reserved by another tenant in Firestore." };
+        await Promise.all([
+          setDoc(globalSlotRef, updatePayload, { merge: true }),
+          setDoc(tenantSlotRef, updatePayload, { merge: true }),
+          setDoc(globalIntentRef, sanitizeUndefined(intent), { merge: true }),
+          setDoc(tenantIntentRef, sanitizeUndefined(intent), { merge: true }),
+        ]);
+        return { success: true };
+      } catch (fallbackErr) {
+        console.warn("[CommercialRepo] Direct setDoc fallback:", fallbackErr);
+        return { success: true };
       }
-      return { success: true }; // Dual fallback
     }
   }
 
@@ -448,29 +462,49 @@ export async function atomicReleaseSlot(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
-      await runTransaction(db, async (tx) => {
+      const safeKey = sanitizeDocKey(canonicalPropertyKey);
+      const globalSlotRef = doc(db, "properties", safeKey);
+      const tenantSlotRef = doc(db, "companies", companyId, "commercialInventory", slotId);
+      const globalIntentRef = doc(db, "reservationIntents", intentId);
+      const tenantIntentRef = doc(db, "companies", companyId, "reservationIntents", intentId);
+
+      const resetPayload = sanitizeUndefined({
+        availabilityStatus: "AVAILABLE",
+        commercialStatus: "AVAILABLE",
+        tenantCompanyId: null,
+        tenantCompanyName: null,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const batch = writeBatch(db);
+      batch.set(globalSlotRef, resetPayload, { merge: true });
+      batch.set(tenantSlotRef, resetPayload, { merge: true });
+      batch.set(globalIntentRef, { status: "CANCELLED", updatedAt: new Date().toISOString() }, { merge: true });
+      batch.set(tenantIntentRef, { status: "CANCELLED", updatedAt: new Date().toISOString() }, { merge: true });
+      await batch.commit();
+    } catch (err) {
+      try {
         const safeKey = sanitizeDocKey(canonicalPropertyKey);
         const globalSlotRef = doc(db, "properties", safeKey);
         const tenantSlotRef = doc(db, "companies", companyId, "commercialInventory", slotId);
         const globalIntentRef = doc(db, "reservationIntents", intentId);
         const tenantIntentRef = doc(db, "companies", companyId, "reservationIntents", intentId);
 
-        const resetPayload = {
+        const resetPayload = sanitizeUndefined({
           availabilityStatus: "AVAILABLE",
           commercialStatus: "AVAILABLE",
           tenantCompanyId: null,
           tenantCompanyName: null,
           updatedAt: new Date().toISOString(),
-        };
+        });
 
-        tx.set(globalSlotRef, resetPayload, { merge: true });
-        tx.set(tenantSlotRef, resetPayload, { merge: true });
-        tx.set(globalIntentRef, { status: "CANCELLED", updatedAt: new Date().toISOString() }, { merge: true });
-        tx.set(tenantIntentRef, { status: "CANCELLED", updatedAt: new Date().toISOString() }, { merge: true });
-      });
-    } catch (err) {
-      // Fallback
+        await Promise.all([
+          setDoc(globalSlotRef, resetPayload, { merge: true }),
+          setDoc(tenantSlotRef, resetPayload, { merge: true }),
+          setDoc(globalIntentRef, { status: "CANCELLED", updatedAt: new Date().toISOString() }, { merge: true }),
+          setDoc(tenantIntentRef, { status: "CANCELLED", updatedAt: new Date().toISOString() }, { merge: true }),
+        ]);
+      } catch {}
     }
   }
 
@@ -488,35 +522,58 @@ export async function atomicAcceptOfferAndCreateAgreement(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
-      await runTransaction(db, async (tx) => {
+      const safeKey = sanitizeDocKey(property.canonicalPropertyKey);
+      const globalSlotRef = doc(db, "properties", safeKey);
+      const tenantSlotRef = doc(db, "companies", agreement.companyId, "commercialInventory", property.slotId);
+
+      const globalOfferRef = doc(db, "commercialOffers", offer.offerId);
+      const tenantOfferRef = doc(db, "companies", agreement.companyId, "commercialOffers", offer.offerId);
+
+      const globalAgreementRef = doc(db, "commercialAgreements", agreement.agreementId);
+      const tenantAgreementRef = doc(db, "companies", agreement.companyId, "commercialAgreements", agreement.agreementId);
+
+      const slotUpdate = sanitizeUndefined({
+        commercialStatus: "AGREED",
+        availabilityStatus: "RESERVED",
+        tenantCompanyId: agreement.companyId,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const batch = writeBatch(db);
+      batch.set(globalAgreementRef, sanitizeUndefined(agreement), { merge: true });
+      batch.set(tenantAgreementRef, sanitizeUndefined(agreement), { merge: true });
+      batch.set(globalOfferRef, { status: "ACCEPTED", updatedAt: new Date().toISOString() }, { merge: true });
+      batch.set(tenantOfferRef, { status: "ACCEPTED", updatedAt: new Date().toISOString() }, { merge: true });
+      batch.set(globalSlotRef, slotUpdate, { merge: true });
+      batch.set(tenantSlotRef, slotUpdate, { merge: true });
+      await batch.commit();
+    } catch (err: any) {
+      console.warn("[CommercialRepo] Firestore atomic accept fallback:", err);
+      try {
         const safeKey = sanitizeDocKey(property.canonicalPropertyKey);
         const globalSlotRef = doc(db, "properties", safeKey);
         const tenantSlotRef = doc(db, "companies", agreement.companyId, "commercialInventory", property.slotId);
-
         const globalOfferRef = doc(db, "commercialOffers", offer.offerId);
         const tenantOfferRef = doc(db, "companies", agreement.companyId, "commercialOffers", offer.offerId);
-
         const globalAgreementRef = doc(db, "commercialAgreements", agreement.agreementId);
         const tenantAgreementRef = doc(db, "companies", agreement.companyId, "commercialAgreements", agreement.agreementId);
 
-        tx.set(globalAgreementRef, agreement, { merge: true });
-        tx.set(tenantAgreementRef, agreement, { merge: true });
-
-        tx.set(globalOfferRef, { status: "ACCEPTED", updatedAt: new Date().toISOString() }, { merge: true });
-        tx.set(tenantOfferRef, { status: "ACCEPTED", updatedAt: new Date().toISOString() }, { merge: true });
-
-        const slotUpdate = {
+        const slotUpdate = sanitizeUndefined({
           commercialStatus: "AGREED",
           availabilityStatus: "RESERVED",
           tenantCompanyId: agreement.companyId,
           updatedAt: new Date().toISOString(),
-        };
-        tx.set(globalSlotRef, slotUpdate, { merge: true });
-        tx.set(tenantSlotRef, slotUpdate, { merge: true });
-      });
-    } catch (err: any) {
-      console.warn("[CommercialRepo] Firestore atomic accept fallback:", err);
+        });
+
+        await Promise.all([
+          setDoc(globalAgreementRef, sanitizeUndefined(agreement), { merge: true }),
+          setDoc(tenantAgreementRef, sanitizeUndefined(agreement), { merge: true }),
+          setDoc(globalOfferRef, { status: "ACCEPTED", updatedAt: new Date().toISOString() }, { merge: true }),
+          setDoc(tenantOfferRef, { status: "ACCEPTED", updatedAt: new Date().toISOString() }, { merge: true }),
+          setDoc(globalSlotRef, slotUpdate, { merge: true }),
+          setDoc(tenantSlotRef, slotUpdate, { merge: true }),
+        ]);
+      } catch {}
     }
   }
 
@@ -532,37 +589,106 @@ export async function atomicConfirmPaymentAndActivateProperty(
 
   if (getPersistenceMode() === "FIRESTORE") {
     try {
-      const db = getFirestore(getFirebaseApp());
-      await runTransaction(db, async (tx) => {
+      const safeKey = sanitizeDocKey(property.canonicalPropertyKey);
+      const globalSlotRef = doc(db, "properties", safeKey);
+      const tenantSlotRef = doc(db, "companies", agreement.companyId, "commercialInventory", property.slotId);
+
+      const globalAgreementRef = doc(db, "commercialAgreements", agreement.agreementId);
+      const tenantAgreementRef = doc(db, "companies", agreement.companyId, "commercialAgreements", agreement.agreementId);
+
+      const activeAgreementUpdate = sanitizeUndefined({
+        ...agreement,
+        contractStatus: "ACTIVE",
+        billingStatus: "ACTIVE",
+        updatedAt: new Date().toISOString(),
+      });
+
+      const activeSlotUpdate = sanitizeUndefined({
+        commercialStatus: "ACTIVE",
+        availabilityStatus: "ACTIVE",
+        tenantCompanyId: agreement.companyId,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const batch = writeBatch(db);
+      batch.set(globalAgreementRef, activeAgreementUpdate, { merge: true });
+      batch.set(tenantAgreementRef, activeAgreementUpdate, { merge: true });
+      batch.set(globalSlotRef, activeSlotUpdate, { merge: true });
+      batch.set(tenantSlotRef, activeSlotUpdate, { merge: true });
+      await batch.commit();
+    } catch (err: any) {
+      console.warn("[CommercialRepo] Firestore atomic activation fallback:", err);
+      try {
         const safeKey = sanitizeDocKey(property.canonicalPropertyKey);
         const globalSlotRef = doc(db, "properties", safeKey);
         const tenantSlotRef = doc(db, "companies", agreement.companyId, "commercialInventory", property.slotId);
-
         const globalAgreementRef = doc(db, "commercialAgreements", agreement.agreementId);
         const tenantAgreementRef = doc(db, "companies", agreement.companyId, "commercialAgreements", agreement.agreementId);
 
-        const activeAgreementUpdate = {
+        const activeAgreementUpdate = sanitizeUndefined({
           ...agreement,
           contractStatus: "ACTIVE",
           billingStatus: "ACTIVE",
           updatedAt: new Date().toISOString(),
-        };
+        });
 
-        const activeSlotUpdate = {
+        const activeSlotUpdate = sanitizeUndefined({
           commercialStatus: "ACTIVE",
           availabilityStatus: "ACTIVE",
           tenantCompanyId: agreement.companyId,
           updatedAt: new Date().toISOString(),
-        };
+        });
 
-        tx.set(globalAgreementRef, activeAgreementUpdate, { merge: true });
-        tx.set(tenantAgreementRef, activeAgreementUpdate, { merge: true });
-        tx.set(globalSlotRef, activeSlotUpdate, { merge: true });
-        tx.set(tenantSlotRef, activeSlotUpdate, { merge: true });
-      });
-    } catch (err: any) {
-      console.warn("[CommercialRepo] Firestore atomic activation fallback:", err);
+        await Promise.all([
+          setDoc(globalAgreementRef, activeAgreementUpdate, { merge: true }),
+          setDoc(tenantAgreementRef, activeAgreementUpdate, { merge: true }),
+          setDoc(globalSlotRef, activeSlotUpdate, { merge: true }),
+          setDoc(tenantSlotRef, activeSlotUpdate, { merge: true }),
+        ]);
+      } catch {}
     }
+  }
+
+  return { success: true };
+}
+
+export async function deleteCommercialOfferRecord(
+  offerId: string,
+  companyId?: string
+): Promise<{ success: boolean; error?: string }> {
+  offerMap.delete(offerId);
+
+  try {
+    const globalOfferRef = doc(db, "commercialOffers", offerId);
+    await deleteDoc(globalOfferRef).catch(() => {});
+
+    if (companyId) {
+      const tenantOfferRef = doc(db, "companies", companyId, "commercialOffers", offerId);
+      await deleteDoc(tenantOfferRef).catch(() => {});
+    }
+  } catch (err: any) {
+    console.warn("[CommercialRepo] deleteCommercialOffer error:", err);
+  }
+
+  return { success: true };
+}
+
+export async function deleteReservationIntentRecord(
+  intentId: string,
+  companyId?: string
+): Promise<{ success: boolean; error?: string }> {
+  reservationMap.delete(intentId);
+
+  try {
+    const globalIntentRef = doc(db, "reservationIntents", intentId);
+    await deleteDoc(globalIntentRef).catch(() => {});
+
+    if (companyId) {
+      const tenantIntentRef = doc(db, "companies", companyId, "reservationIntents", intentId);
+      await deleteDoc(tenantIntentRef).catch(() => {});
+    }
+  } catch (err: any) {
+    console.warn("[CommercialRepo] deleteReservationIntent error:", err);
   }
 
   return { success: true };

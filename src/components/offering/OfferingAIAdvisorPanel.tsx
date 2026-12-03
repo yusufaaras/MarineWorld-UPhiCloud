@@ -147,41 +147,41 @@ export function OfferingAIAdvisorPanel({
         ];
 
   return (
-    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden p-5 sm:p-6 space-y-5 font-sans">
+    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden p-3.5 xs:p-4 sm:p-6 space-y-4 sm:space-y-5 font-sans">
       {/* 1. Header Card (Matching provided design) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
-            <Sparkles className="w-6 h-6" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
+            <Sparkles className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base xs:text-lg sm:text-xl font-bold text-slate-900 tracking-tight break-words">
               Ask about {offering.name}
             </h2>
-            <p className="text-sm text-slate-500 font-normal mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 font-normal mt-0.5">
               Get technical, commercial, and operational answers.
             </p>
           </div>
         </div>
 
-        <div className="self-start sm:self-center">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+        <div className="self-start sm:self-center shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] sm:text-xs font-semibold">
+            <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
             <span>Verified Information</span>
           </div>
         </div>
       </div>
 
       {/* 2. Quick Prompts Card (Matching screenshot pills) */}
-      <div className="bg-slate-50/70 border border-slate-200/70 rounded-2xl p-4 sm:p-4.5">
-        <div className="flex flex-wrap gap-2.5">
+      <div className="bg-slate-50/70 border border-slate-200/70 rounded-2xl p-3 sm:p-4.5">
+        <div className="flex flex-wrap gap-1.5 sm:gap-2.5">
           {suggestedQuestions.map((q, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => handleAsk(q)}
               disabled={loading}
-              className="px-3.5 py-1.5 sm:py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition cursor-pointer shadow-2xs disabled:opacity-50 text-left"
+              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-white border border-slate-200 text-[11px] sm:text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition cursor-pointer shadow-2xs disabled:opacity-50 text-left"
             >
               {q}
             </button>
@@ -297,14 +297,14 @@ export function OfferingAIAdvisorPanel({
         </div>
       )}
 
-      {/* 4. Input Box (Matching screenshot) */}
-      <div className="border border-slate-200 rounded-2xl p-2 sm:p-2.5 bg-white shadow-2xs focus-within:border-slate-400 transition">
+      {/* 4. Input Box (Responsive and optimized for mobile screens) */}
+      <div className="border border-slate-200 rounded-2xl p-1.5 sm:p-2.5 bg-white shadow-2xs focus-within:border-slate-400 transition">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleAsk(inputQuery);
           }}
-          className="flex items-center gap-2"
+          className="flex items-center gap-1.5 sm:gap-2"
         >
           <input
             type="text"
@@ -312,15 +312,15 @@ export function OfferingAIAdvisorPanel({
             onChange={(e) => setInputQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={loading}
-            placeholder={`Type your question about ${offering.name}...`}
-            className="flex-1 px-3 py-2 text-sm bg-transparent border-0 outline-none text-slate-800 placeholder:text-slate-400"
+            placeholder={`Ask about ${offering.name}...`}
+            className="flex-1 min-w-0 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm bg-transparent border-0 outline-none text-slate-800 placeholder:text-slate-400"
           />
           <button
             type="submit"
             disabled={loading || !inputQuery.trim()}
-            className="px-5 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#081c35] text-white font-semibold text-sm transition flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-50 shrink-0"
+            className="px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#081c35] text-white font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer shadow-xs disabled:opacity-50 shrink-0"
           >
-            <Send className="w-4 h-4" />
+            <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span>Ask</span>
           </button>
         </form>

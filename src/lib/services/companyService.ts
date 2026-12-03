@@ -102,7 +102,7 @@ export function ensureCanonicalCompany(profile: CompanyProfile): CompanyEntity {
     phone: profile.officialPhone || "+31 10 555 0190",
     country: profile.country || profile.registrationCountry || "Netherlands",
     city: profile.city || "Rotterdam",
-    address: "Havenlaan 100",
+    address: profile.address || "",
     status: profile.operatingStatus === "INACTIVE" ? "INACTIVE" : "ACTIVE",
     verificationStatus: isVerified ? "VERIFIED" : "PENDING",
     ownerId: profile.ownerId || "usr-owner-001",
@@ -134,7 +134,7 @@ export function ensureCanonicalCompany(profile: CompanyProfile): CompanyEntity {
     logo: profile.initials,
     country: canonicalCompany.country || "Netherlands",
     city: canonicalCompany.city || "Rotterdam",
-    address: canonicalCompany.address || "Havenlaan 100",
+    address: canonicalCompany.address || canonicalCompany.city || "",
     subdomain: `${slug}.marineworld.city`,
     status: "VERIFIED",
     isHeadquarters: true,
@@ -376,24 +376,51 @@ export function mapNodesToLegacyFormat(nodes: CompanyNodeEntity[]): CompanyNode[
    CANONICAL PHYSICAL OPERATING PRESENCE LAYER
    ==================================================================== */
 
+export function sanitizeFacilityLocationText(value?: string): string {
+  if (!value) return "";
+  return value
+    .replace(/\s*Maritime Sector Base\b/gi, "")
+    .replace(/^Havenlaan 100$/i, "")
+    .replace(/^Registered Site$/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[,\s]+|[,\s]+$/g, "")
+    .trim();
+}
+
+function sanitizePhysicalFacilityRecord(facility: PhysicalFacility): PhysicalFacility {
+  const cleanCity = sanitizeFacilityLocationText(facility.city);
+  const cleanCountry = sanitizeFacilityLocationText(facility.country);
+  const cleanAddress = sanitizeFacilityLocationText(facility.address);
+  return {
+    ...facility,
+    city: cleanCity || facility.city,
+    country: cleanCountry || facility.country,
+    address: cleanAddress,
+  };
+}
+
 /**
  * Seed initial physical facilities for a company if none exist yet
  */
 function initializeCompanyFacilities(companyId: string): PhysicalFacility[] {
   const company = getCompanyById(companyId) || getCompanyBySlug(companyId);
   const compName = company?.displayName || company?.legalName || "Marine Enterprise";
-  const compCity = company?.city || company?.headquartersCity || "Rotterdam";
-  const compCountry = company?.country || "Netherlands";
+  const compCity = sanitizeFacilityLocationText(company?.city || company?.headquartersCity || "Rotterdam");
+  const compCountry = sanitizeFacilityLocationText(company?.country || "Netherlands");
+  const compAddress = sanitizeFacilityLocationText(
+    company?.address || (company as any)?.contacts?.address || ""
+  );
 
   // Check if company already has physicalFacilities saved in Firestore
   if (company?.physicalFacilities && Array.isArray(company.physicalFacilities)) {
-    companyFacilitiesMap.set(companyId, company.physicalFacilities);
-    return company.physicalFacilities;
+    const cleaned = company.physicalFacilities.map(sanitizePhysicalFacilityRecord);
+    companyFacilitiesMap.set(companyId, cleaned);
+    return cleaned;
   }
 
   // Check if already seeded
   if (companyFacilitiesMap.has(companyId)) {
-    return companyFacilitiesMap.get(companyId)!;
+    return companyFacilitiesMap.get(companyId)!.map(sanitizePhysicalFacilityRecord);
   }
 
   // Pre-seed default curated physical facilities for recognized companies
@@ -473,7 +500,7 @@ function initializeCompanyFacilities(companyId: string): PhysicalFacility[] {
         facilityType: "Headquarters",
         country: compCountry,
         city: compCity,
-        address: `${compCity} Maritime Sector Base`,
+        address: compAddress || compCity,
         description: `Primary corporate headquarters and administrative facility for ${compName}.`,
         operationalScope: "Executive direction, administrative operations, and primary commercial hub.",
         contactEmail: company?.officialEmail || `contact@${company?.slug || "company"}.com`,
@@ -482,6 +509,7 @@ function initializeCompanyFacilities(companyId: string): PhysicalFacility[] {
         visibility: "PUBLIC",
         isHeadquarters: true,
         verificationStatus: "VERIFIED",
+        yearEstablished: String(company?.foundedYear || (company as any)?.yearEstablished || "2018"),
         media: [],
       },
     ];
@@ -497,11 +525,12 @@ function initializeCompanyFacilities(companyId: string): PhysicalFacility[] {
 export function getPhysicalFacilities(companyId: string): PhysicalFacility[] {
   const comp = getCompanyById(companyId) || getCompanyBySlug(companyId);
   if (comp?.physicalFacilities && Array.isArray(comp.physicalFacilities)) {
-    companyFacilitiesMap.set(companyId, comp.physicalFacilities);
-    return comp.physicalFacilities;
+    const cleaned = comp.physicalFacilities.map(sanitizePhysicalFacilityRecord);
+    companyFacilitiesMap.set(companyId, cleaned);
+    return cleaned;
   }
   if (companyFacilitiesMap.has(companyId)) {
-    return companyFacilitiesMap.get(companyId)!;
+    return companyFacilitiesMap.get(companyId)!.map(sanitizePhysicalFacilityRecord);
   }
   return initializeCompanyFacilities(companyId);
 }
@@ -514,8 +543,9 @@ export async function fetchPhysicalFacilitiesAsync(companyId: string): Promise<P
   try {
     const comp = await getCompanyRecord(companyId);
     if (comp?.physicalFacilities && Array.isArray(comp.physicalFacilities)) {
-      companyFacilitiesMap.set(companyId, comp.physicalFacilities);
-      return comp.physicalFacilities;
+      const cleaned = comp.physicalFacilities.map(sanitizePhysicalFacilityRecord);
+      companyFacilitiesMap.set(companyId, cleaned);
+      return cleaned;
     }
   } catch (err) {
     console.warn(`[CompanyService] fetchPhysicalFacilitiesAsync error for ${companyId}:`, err);
@@ -561,6 +591,10 @@ export function setRegisteredHeadquarters(companyId: string, facilityId: string)
     comp.country = target.country;
     comp.location = `${target.city}, ${target.country}`;
     comp.registeredHeadquarters = target;
+    if (target.yearEstablished) {
+      comp.foundedYear = String(target.yearEstablished);
+      (comp as any).yearEstablished = String(target.yearEstablished);
+    }
     saveCompanyRecordSync(comp);
   }
 
@@ -604,6 +638,10 @@ export function addPhysicalFacility(
       comp.country = newFacility.country;
       comp.location = `${newFacility.city}, ${newFacility.country}`;
       comp.registeredHeadquarters = newFacility;
+      if (newFacility.yearEstablished) {
+        comp.foundedYear = String(newFacility.yearEstablished);
+        (comp as any).yearEstablished = String(newFacility.yearEstablished);
+      }
     }
     saveCompanyRecordSync(comp);
   }
@@ -660,6 +698,10 @@ export function updatePhysicalFacility(
       comp.country = facilities[index].country;
       comp.location = `${facilities[index].city}, ${facilities[index].country}`;
       comp.registeredHeadquarters = facilities[index];
+      if (facilities[index].yearEstablished) {
+        comp.foundedYear = String(facilities[index].yearEstablished);
+        (comp as any).yearEstablished = String(facilities[index].yearEstablished);
+      }
     }
     saveCompanyRecordSync(comp);
   }

@@ -24,7 +24,7 @@ import {
   Briefcase,
 } from "lucide-react";
 import { StaffDigitalCardModal, StaffMemberInfo } from "./StaffDigitalCardModal";
-import { ShareProtocolModal } from "./ShareProtocolModal";
+import { ShareProtocolModal, GeminiIcon } from "./ShareProtocolModal";
 import {
   getCompanyContacts,
   subscribeCompanyContacts,
@@ -49,14 +49,54 @@ function getETradeIcon(iconType?: string) {
   }
 }
 
-function getSocialStyle(type?: string) {
+function resolveSocialPlatformType(soc?: CompanySocialChannel | string): string {
+  if (!soc) return "default";
+  if (typeof soc === "string") return soc.toLowerCase();
+
+  const nameLower = (soc.name || "").trim().toLowerCase();
+  const urlLower = (soc.url || "").trim().toLowerCase();
+  const idLower = (soc.id || "").trim().toLowerCase();
+  const combined = `${nameLower} ${urlLower} ${idLower}`;
+
+  if (combined.includes("youtube") || combined.includes("youtu.be")) return "youtube";
+  if (combined.includes("instagram") || combined.includes("instagr.am")) return "instagram";
+  if (
+    combined.includes("twitter") ||
+    combined.includes("x.com") ||
+    nameLower === "x" ||
+    nameLower.startsWith("x ") ||
+    nameLower.endsWith(" x") ||
+    nameLower.includes("(x)")
+  ) {
+    return "x";
+  }
+  if (combined.includes("facebook") || combined.includes("fb.com")) return "facebook";
+  if (combined.includes("whatsapp") || combined.includes("wa.me")) return "whatsapp";
+  if (combined.includes("gemini")) return "gemini";
+  if (combined.includes("linkedin")) return "linkedin";
+
+  if (soc.colorType && soc.colorType !== "linkedin") {
+    return soc.colorType.toLowerCase();
+  }
+  return soc.colorType?.toLowerCase() || "default";
+}
+
+function getSocialStyle(socOrType?: CompanySocialChannel | string) {
+  const type = resolveSocialPlatformType(socOrType);
   switch (type) {
+    case "gemini":
+    case "gemini-ai":
+      return {
+        icon: GeminiIcon,
+        color: "text-indigo-600 bg-indigo-50 border-indigo-200/60 hover:bg-indigo-100",
+      };
     case "linkedin":
       return {
         icon: Linkedin,
         color: "text-royal bg-royal/5 border-royal/15 hover:bg-royal/10",
       };
     case "x":
+    case "twitter":
       return {
         icon: () => <span className="font-bold text-xs leading-none text-slate-900">𝕏</span>,
         color: "text-slate-900 bg-slate-100 border-slate-200 hover:bg-slate-200",
@@ -87,6 +127,67 @@ function getSocialStyle(type?: string) {
         color: "text-slate-800 bg-slate-50 border-slate-200 hover:bg-slate-100",
       };
   }
+}
+
+function buildCompanyGeminiSharePrompt(
+  company: CompanyProfile,
+  contactsPkg: CompanyContactsPackage,
+  companyUrl: string
+): string {
+  const displayName = company.displayName || company.name || "Enterprise Company";
+  const legalName = company.legalName && company.legalName !== displayName ? company.legalName : "";
+  const location = [
+    company.headquartersCity || company.city,
+    company.country || company.location,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const industry = company.industry || company.sector || "";
+  const website = contactsPkg.generalContacts.officialWebsite || company.website || "";
+  const email = contactsPkg.generalContacts.officialEmail || company.officialEmail || "";
+  const phone = contactsPkg.generalContacts.phoneHq || company.officialPhone || "";
+  const desc = company.description || (company as any).shortDescription || "";
+
+  const lines: string[] = [
+    `Review and analyze the verified MarineWorld corporate profile:`,
+    "",
+    `🔗 Company URL: ${companyUrl}`,
+    `🏢 Company Name: ${displayName}${legalName ? ` (${legalName})` : ""}`,
+  ];
+
+  if (industry) lines.push(`⚓ Industry / Sector: ${industry}`);
+  if (location) lines.push(`📍 Location / Headquarters: ${location}`);
+  if (desc) lines.push(`📝 Company Overview: ${desc}`);
+
+  const contacts: string[] = [];
+  if (website) contacts.push(`Web: ${website}`);
+  if (email) contacts.push(`Email: ${email}`);
+  if (phone) contacts.push(`Phone: ${phone}`);
+  if (contacts.length > 0) {
+    lines.push(`📞 Contact Channels: ${contacts.join(" | ")}`);
+  }
+
+  if (contactsPkg.teamMembers && contactsPkg.teamMembers.length > 0) {
+    const keyMembers = contactsPkg.teamMembers
+      .slice(0, 3)
+      .map((m) => `${m.name} (${m.role || "Key Contact"}${m.email ? ` - ${m.email}` : ""})`)
+      .join(", ");
+    lines.push(`👥 Key Personnel: ${keyMembers}`);
+  }
+
+  if (contactsPkg.socialChannels && contactsPkg.socialChannels.length > 0) {
+    const socials = contactsPkg.socialChannels
+      .slice(0, 4)
+      .map((s) => `${s.name}: ${s.handle || s.url}`)
+      .join(", ");
+    lines.push(`🌐 Official Channels: ${socials}`);
+  }
+
+  lines.push("");
+  lines.push("Please evaluate and summarize this company's core strengths, enterprise capabilities, and potential commercial collaboration opportunities in maritime and international commerce.");
+
+  return lines.join("\n");
 }
 
 export function CompanyConnectPortalModal({
@@ -163,6 +264,9 @@ export function CompanyConnectPortalModal({
   const eTradeNodes = contactsPkg.eTradeNodes;
   const socialChannels = contactsPkg.socialChannels;
 
+  const companyUrl = `https://marineworld.city/companies/${company.slug || company.id}`;
+  const richGeminiPrompt = buildCompanyGeminiSharePrompt(company, contactsPkg, companyUrl);
+
   return (
     <>
       <div className="fixed inset-0 z-50 overflow-hidden font-sans">
@@ -179,20 +283,18 @@ export function CompanyConnectPortalModal({
             {/* Header: Medallion Logo, Dominant Name, Inline Verified Badge */}
             <div className="border-b border-line bg-canvas/80 p-6 sm:p-7 flex items-start justify-between gap-4 shrink-0">
               <div className="flex items-start gap-4">
-                {/* Medallion Seal Logo Frame matching Company Header */}
-                <div className="relative flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-full border border-royal p-[2px] bg-white">
-                  <div className="flex h-full w-full items-center justify-center rounded-full border border-line bg-canvas overflow-hidden font-sans text-sm sm:text-base font-bold text-graphite">
-                    {company.logoUrl && !logoError ? (
-                      <img
-                        src={company.logoUrl}
-                        alt={displayName}
-                        className="h-full w-full object-contain p-1 rounded-full"
-                        onError={() => setLogoError(true)}
-                      />
-                    ) : (
-                      <span>{company.initials || displayName.slice(0, 2).toUpperCase()}</span>
-                    )}
-                  </div>
+                {/* Rounded Square Logo Frame matching Corporate Header */}
+                <div className="relative flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-card-md border border-line bg-white overflow-hidden shadow-xs font-sans text-sm sm:text-base font-bold text-graphite">
+                  {company.logoUrl && !logoError ? (
+                    <img
+                      src={company.logoUrl}
+                      alt={displayName}
+                      className="h-full w-full object-contain p-1.5"
+                      onError={() => setLogoError(true)}
+                    />
+                  ) : (
+                    <span>{company.initials || displayName.slice(0, 2).toUpperCase()}</span>
+                  )}
                 </div>
 
                 <div className="space-y-1 min-w-0">
@@ -218,6 +320,25 @@ export function CompanyConnectPortalModal({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
+                {/* Gemini AI Share / Analysis Action */}
+                <button
+                  type="button"
+                  id="btn-gemini-share-company-node"
+                  onClick={() => {
+                    try {
+                      navigator.clipboard.writeText(richGeminiPrompt);
+                    } catch {
+                      // ignore
+                    }
+                    window.open(`https://gemini.google.com/app?prompt=${encodeURIComponent(richGeminiPrompt)}`, "_blank", "noopener,noreferrer");
+                  }}
+                  className="w-9 h-9 rounded-card-xs border border-indigo-200/80 bg-indigo-50/60 p-1.5 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-100/70 hover:border-indigo-300 transition flex items-center justify-center cursor-pointer shadow-2xs group"
+                  title="Share & Analyze with Gemini"
+                  aria-label="Share with Gemini"
+                >
+                  <GeminiIcon className="w-5 h-5 transition-transform group-hover:scale-110" />
+                </button>
+
                 {/* Share Action */}
                 <button
                   type="button"
@@ -420,7 +541,8 @@ export function CompanyConnectPortalModal({
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {socialChannels.map((soc) => {
-                    const style = getSocialStyle(soc.colorType || soc.id);
+                    const resolvedType = resolveSocialPlatformType(soc);
+                    const style = getSocialStyle(soc);
                     const Icon = style.icon;
                     return (
                       <a
@@ -431,7 +553,7 @@ export function CompanyConnectPortalModal({
                         className="flex items-center gap-2.5 rounded-card-md border border-line bg-white p-3 shadow-2xs hover:border-slate-300 hover:bg-slate-50/70 transition group"
                       >
                         <div className={`w-8 h-8 rounded-card-sm border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${style.color}`}>
-                          <Icon className="w-4 h-4" />
+                          <Icon className={resolvedType === "gemini" ? "w-5 h-5" : "w-4 h-4"} />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-bold text-graphite truncate font-sans">
@@ -694,8 +816,9 @@ export function CompanyConnectPortalModal({
         isOpen={isShareCompanyOpen}
         onClose={() => setIsShareCompanyOpen(false)}
         title={`Share ${displayName}`}
-        url={`https://marineworld.city/companies/${company.slug || company.id}`}
+        url={companyUrl}
         description="Anyone with this link can view this company page."
+        geminiPrompt={richGeminiPrompt}
       />
     </>
   );

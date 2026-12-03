@@ -12,7 +12,7 @@ export function Footer({ config }: { config: SectorConfig }) {
       <DigiContainer>
         {/* BUSINESS SETUP GUIDE / GETTING STARTED FOOTER SECTION */}
         <div className="mb-12 p-5 rounded-2xl border border-white/15 bg-white/5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-start sm:items-center gap-3.5">
             <div className="p-3 rounded-xl bg-royal text-white shadow-sm shrink-0">
               <BookOpen className="w-5 h-5" />
             </div>
@@ -33,7 +33,7 @@ export function Footer({ config }: { config: SectorConfig }) {
 
           <a
             href="/getting-started"
-            className="px-5 py-2.5 rounded-xl bg-white text-royal hover:bg-slate-100 font-bold text-xs transition shadow-sm flex items-center gap-2 shrink-0 border border-slate-200"
+            className="px-5 py-2.5 rounded-xl bg-white text-royal hover:bg-slate-100 font-bold text-xs transition shadow-sm flex items-center justify-center gap-2 shrink-0 border border-slate-200 w-full sm:w-auto"
           >
             <span className="font-extrabold text-royal">GETTING STARTED GUIDE →</span>
           </a>
@@ -53,34 +53,7 @@ export function Footer({ config }: { config: SectorConfig }) {
               {footer.blurb}
             </p>
 
-            <div className="mt-6 rounded-card-sm border border-white/10 bg-white/5 p-4 text-[12px] font-sans text-white/80">
-              <div className="flex items-center justify-between">
-                <p className="text-electric font-semibold uppercase tracking-wider text-[10px]">Infrastructure & AI Platform</p>
-                <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-mono text-[9px] uppercase tracking-wider border border-blue-400/30">
-                  Google Cloud ISV
-                </span>
-              </div>
-              <a
-                href="https://uphi.cloud"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 font-bold text-white hover:text-royal transition"
-              >
-                <span>UPhi.Cloud</span>
-                <span className="text-white/60 font-normal text-[11.5px]">— AI-Native Industry & Enterprise Platform</span>
-              </a>
-              <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-white/60">
-                <span>Certified Provider:</span>
-                <a
-                  href="https://cloud.google.com/find-a-partner/partner/digione-ip-holding-llc"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-sky-300 hover:text-white underline underline-offset-2 transition"
-                >
-                  DigiOne IP Holding LLC
-                </a>
-              </div>
-            </div>
+
           </div>
 
           {/* Nav Columns */}

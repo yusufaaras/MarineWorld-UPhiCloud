@@ -65,7 +65,7 @@ export function EcosystemVerificationView({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-100">
           <div className="flex items-start gap-4">
             <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 text-slate-800 font-bold text-base flex items-center justify-center shrink-0 shadow-xs">
-              {organization.name.substring(0, 2).toUpperCase()}
+              {(organization?.name || "EC").substring(0, 2).toUpperCase()}
             </div>
             <div>
               <div className="flex items-center gap-2">

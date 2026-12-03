@@ -70,14 +70,31 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
     });
   }, [canonicalCompany, companyId]);
 
+  const resolveInitialFoundedYear = (comp?: CompanyEntity | null) => {
+    const raw =
+      comp?.foundedYear ||
+      (comp as any)?.yearEstablished ||
+      (comp as any)?.establishedYear ||
+      comp?.registeredHeadquarters?.yearEstablished ||
+      comp?.physicalFacilities?.find((f: any) => f.isHeadquarters)?.yearEstablished ||
+      comp?.physicalFacilities?.[0]?.yearEstablished ||
+      "2018";
+    return String(raw).replace(/^Est\.?\s*/i, "").trim();
+  };
+
   const [formData, setFormData] = useState({
     legalName: canonicalCompany?.legalName || canonicalCompany?.name || "",
     brandName: (canonicalCompany as any)?.tradingName || canonicalCompany?.displayName || canonicalCompany?.name || "",
     registrationNumber: (canonicalCompany as any)?.registrationNumber || "",
     jurisdiction: (canonicalCompany as any)?.jurisdiction || "European Union / Netherlands",
     registrationAuthority: (canonicalCompany as any)?.registrationAuthority || "Chamber of Commerce",
+    foundedYear: resolveInitialFoundedYear(canonicalCompany),
     country: canonicalCompany?.country || "Netherlands",
-    city: canonicalCompany?.city || (canonicalCompany as any)?.headquartersCity || "Rotterdam",
+    city:
+      canonicalCompany?.city ||
+      (canonicalCompany as any)?.headquartersCity ||
+      canonicalCompany?.registeredHeadquarters?.city ||
+      ((!canonicalCompany?.country || canonicalCompany.country === "Netherlands") ? "Rotterdam" : ""),
     officialEmail: (canonicalCompany as any)?.officialEmail || "",
     officialPhone: (canonicalCompany as any)?.officialPhone || "",
     shortDescription: canonicalCompany?.shortDescription || "",
@@ -92,13 +109,19 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
       getCompanyById(companyId) ||
       (getCompanyRecordSync(companyId) as unknown as CompanyEntity);
     if (comp) {
-      setFormData({
+      setFormData((prev) => ({
+        ...prev,
         legalName: comp.legalName || comp.displayName || "",
         brandName: comp.brandName || comp.displayName || "",
         registrationNumber: (comp as any)?.registrationNumber || "NL-89201144",
         registrationAuthority: (comp as any)?.registrationAuthority || "Chamber of Commerce (KvK)",
+        foundedYear: resolveInitialFoundedYear(comp),
         country: comp.country || "Netherlands",
-        city: comp.city || "Rotterdam",
+        city:
+          comp.city ||
+          (comp as any)?.headquartersCity ||
+          comp.registeredHeadquarters?.city ||
+          ((!comp.country || comp.country === "Netherlands") ? "Rotterdam" : ""),
         officialEmail: comp.email || `contact@${comp.slug || companyId}.com`,
         officialPhone: comp.phone || "+31 10 555 0190",
         shortDescription: comp.shortDescription || "",
@@ -106,7 +129,7 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
         logoUrl: comp.logo || comp.logoUrl || "",
         coverImage: comp.coverImage || (comp as any)?.heroImageUrl || "",
         flagshipStatement: comp.flagshipStatement || (comp as any)?.coverImageCaption || "",
-      });
+      }));
     }
   }, [companyId]);
 
@@ -237,13 +260,31 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
     }
 
     try {
+      const cleanFoundedYear = formData.foundedYear.trim();
+      const updatedHQ = canonicalCompany.registeredHeadquarters
+        ? {
+            ...canonicalCompany.registeredHeadquarters,
+            ...(cleanFoundedYear ? { yearEstablished: cleanFoundedYear } : {}),
+          }
+        : undefined;
+
       const updated: CompanyEntity = {
         ...canonicalCompany,
         legalName: formData.legalName.trim(),
         displayName: formData.brandName.trim() || formData.legalName.trim(),
         brandName: formData.brandName.trim(),
+        registrationNumber: formData.registrationNumber.trim(),
+        ...(formData.registrationAuthority.trim()
+          ? { registrationAuthority: formData.registrationAuthority.trim() }
+          : {}),
+        ...(cleanFoundedYear
+          ? { foundedYear: cleanFoundedYear, yearEstablished: cleanFoundedYear }
+          : {}),
+        ...(updatedHQ ? { registeredHeadquarters: updatedHQ } : {}),
         country: formData.country.trim(),
         city: formData.city.trim(),
+        headquartersCity: formData.city.trim(),
+        location: `${formData.city.trim()}, ${formData.country.trim()}`,
         shortDescription: formData.shortDescription.trim(),
         description: formData.description.trim(),
         logo: formData.logoUrl.trim(),
@@ -265,6 +306,7 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
         brandName: formData.brandName.trim(),
         shortDescription: formData.shortDescription.trim(),
         description: formData.description.trim(),
+        ...(cleanFoundedYear ? { foundedYear: cleanFoundedYear } : {}),
       });
 
       // Canonical Audit Ledger dispatch
@@ -625,7 +667,7 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
         </div>
 
         {/* Form Fields Section 2: Registration Details */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="space-y-1.5">
             <label
               htmlFor="input-reg-number"
@@ -663,6 +705,26 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
               onChange={(e) => setFormData({ ...formData, registrationAuthority: e.target.value })}
               placeholder="e.g. Chamber of Commerce (KvK) / Commercial Court"
               className="w-full h-11 px-3.5 rounded-xl border border-line bg-canvas focus:bg-white focus:border-royal focus:outline-none text-xs text-graphite transition"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="input-founded-year"
+              className="text-xs font-bold text-graphite flex items-center justify-between"
+            >
+              <span>Founded / Established Year</span>
+              <span className="text-[10px] font-mono text-stone font-normal">
+                Incorporation Year
+              </span>
+            </label>
+            <input
+              type="text"
+              id="input-founded-year"
+              value={formData.foundedYear}
+              onChange={(e) => setFormData({ ...formData, foundedYear: e.target.value })}
+              placeholder="e.g. 2018"
+              className="w-full h-11 px-3.5 rounded-xl border border-line bg-canvas focus:bg-white focus:border-royal focus:outline-none text-xs text-graphite font-mono transition"
             />
           </div>
         </div>

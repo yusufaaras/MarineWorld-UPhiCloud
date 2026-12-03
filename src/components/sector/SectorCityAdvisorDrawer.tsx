@@ -72,7 +72,7 @@ export function SectorCityAdvisorDrawer({
   city,
   parentDomainName = "MARINETECH",
   activeRegionEdition: customActiveRegionEdition,
-  allCityCompanies = [],
+  allCityCompanies: rawAllCityCompanies = [],
   config,
   onNavigateUrl,
   cityAnchor,
@@ -80,6 +80,18 @@ export function SectorCityAdvisorDrawer({
   referringCompanyId,
   referringCompanyName,
 }: SectorCityAdvisorDrawerProps) {
+  // Only filter out admin-created demo reserved accounts until they are claimed
+  const allCityCompanies = useMemo(() => {
+    return (rawAllCityCompanies || []).filter((c: any) => {
+      if (!c) return false;
+      const isReservedDemo =
+        c.isReserved === true ||
+        c.reservationStatus === "RESERVED" ||
+        (Boolean(c.reservationCode) && c.reservationStatus !== "CLAIMED");
+      return !isReservedDemo;
+    });
+  }, [rawAllCityCompanies]);
+
   const activeRegionEdition = useMemo(() => {
     if (customActiveRegionEdition) return customActiveRegionEdition;
     return resolveRegionEdition(city.id || city.slug, "global");
@@ -898,7 +910,7 @@ export function SectorCityAdvisorDrawer({
 export function SectorCityAdvisorCompactStrip({
   city,
   config,
-  allCityCompanies = [],
+  allCityCompanies: rawAllCityCompanies = [],
   activeRegionEdition: customActiveRegionEdition,
   parentDomainName = "MARINETECH",
   onNavigateUrl,
@@ -906,6 +918,18 @@ export function SectorCityAdvisorCompactStrip({
   className = "",
 }: SectorCityAdvisorCompactStripProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  // Only filter out admin-created demo reserved accounts until they are claimed
+  const allCityCompanies = useMemo(() => {
+    return (rawAllCityCompanies || []).filter((c: any) => {
+      if (!c) return false;
+      const isReservedDemo =
+        c.isReserved === true ||
+        c.reservationStatus === "RESERVED" ||
+        (Boolean(c.reservationCode) && c.reservationStatus !== "CLAIMED");
+      return !isReservedDemo;
+    });
+  }, [rawAllCityCompanies]);
 
   const activeRegionEdition = useMemo(() => {
     if (customActiveRegionEdition) return customActiveRegionEdition;

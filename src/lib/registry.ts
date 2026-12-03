@@ -116,8 +116,8 @@ export function compareCompaniesForRegistryRanking(
     return bTierScore - aTierScore;
   }
 
-  const aVer = a.verificationStatus === "verified" ? 1 : 0;
-  const bVer = b.verificationStatus === "verified" ? 1 : 0;
+  const aVer = String(a.verificationStatus || "").toLowerCase() === "verified" ? 1 : 0;
+  const bVer = String(b.verificationStatus || "").toLowerCase() === "verified" ? 1 : 0;
   if (bVer !== aVer) {
     return bVer - aVer;
   }
@@ -199,6 +199,7 @@ export function getCompaniesPaginated(
   const filtered = all.filter((c) => {
     // 1. Search Query
     if (q) {
+      const qCleanCity = q.replace(/\.city$/i, "");
       const matchSearch =
         (c.displayName || c.name || "").toLowerCase().includes(q) ||
         (c.description || "").toLowerCase().includes(q) ||
@@ -207,7 +208,10 @@ export function getCompaniesPaginated(
         (c.industry || "").toLowerCase().includes(q) ||
         (c.primarySectorCategory || "").toLowerCase().includes(q) ||
         (c.capabilities && c.capabilities.some((cap) => cap.toLowerCase().includes(q))) ||
-        (c.cityIds && c.cityIds.some((cid) => cid.toLowerCase().includes(q)));
+        (c.cityIds && c.cityIds.some((cid) => cid.toLowerCase().includes(qCleanCity))) ||
+        (c.sectorCityIds && c.sectorCityIds.some((cid) => cid.toLowerCase().includes(qCleanCity))) ||
+        String(c.primarySectorCityId || "").toLowerCase().includes(qCleanCity) ||
+        String((c as any).sectorCityId || "").toLowerCase().includes(qCleanCity);
       if (!matchSearch) return false;
     }
 
@@ -227,12 +231,13 @@ export function getCompaniesPaginated(
         ...(c.cityIds || []),
         ...(c.sectorCityIds || []),
         c.primarySectorCityId,
+        (c as any).sectorCityId,
         c.primaryRegistryNode,
       ]
         .filter(Boolean)
         .map((s) => String(s).toLowerCase().replace(/\.city$/, ""));
 
-      const matchCity = cityIds.some((id) => id.includes(normCity) || normCity.includes(id));
+      const matchCity = cityIds.some((id) => id === normCity || id.includes(normCity) || normCity.includes(id));
       if (!matchCity) return false;
     }
 
@@ -284,8 +289,8 @@ export function getCompaniesPaginated(
       case "verified_first": {
         const aFlag = isCompanyFlagship(a) ? 1 : 0;
         const bFlag = isCompanyFlagship(b) ? 1 : 0;
-        const aVer = a.verificationStatus === "verified" ? 2 : 0;
-        const bVer = b.verificationStatus === "verified" ? 2 : 0;
+        const aVer = String(a.verificationStatus || "").toLowerCase() === "verified" ? 2 : 0;
+        const bVer = String(b.verificationStatus || "").toLowerCase() === "verified" ? 2 : 0;
         const aScore = aVer + aFlag;
         const bScore = bVer + bFlag;
         if (bScore !== aScore) return bScore - aScore;
@@ -342,7 +347,7 @@ export function getCompaniesPaginated(
     if (c.region) {
       regionMap.set(c.region, (regionMap.get(c.region) || 0) + 1);
     }
-    if (c.verificationStatus === "verified") verifiedCount++;
+    if (String(c.verificationStatus || "").toLowerCase() === "verified") verifiedCount++;
     else reviewCount++;
     if (c.aiStatus === "twin") twinCount++;
     else readyCount++;
@@ -486,9 +491,17 @@ export function getCompaniesInCity(config: SectorConfig, cityIdOrSlug: string): 
 
   for (const c of [...repoCompanies, ...configCompanies]) {
     if (!c) continue;
+    // Exclude admin-created demo/reserved accounts until they are claimed with code
+    const isUnclaimed =
+      (c as any).isReserved === true ||
+      (c as any).reservationStatus === "RESERVED" ||
+      (Boolean((c as any).reservationCode) && (c as any).reservationStatus !== "CLAIMED");
+    if (isUnclaimed) continue;
+
     const lookupKey = (c as any).slug || c.id;
     const resolved = getCompanyBySlug(config, lookupKey) || (c as any);
     if (!resolved) continue;
+    if ((resolved as any).isReserved === true || (resolved as any).reservationStatus === "RESERVED") continue;
     const uniqueKey = (resolved.id || resolved.slug || "").toLowerCase();
     if (seenKeys.has(uniqueKey)) continue;
     seenKeys.add(uniqueKey);
@@ -532,7 +545,7 @@ export function getCompanyBySlug(configOrSlug?: SectorConfig | string, companySl
   const all = findAllCompaniesSync();
   const slugToFind = typeof configOrSlug === "string" ? configOrSlug : companySlug;
   if (!slugToFind || typeof slugToFind !== "string") {
-    return all[0] as unknown as CompanyProfile;
+    return undefined;
   }
   const norm = slugToFind.toLowerCase();
   const dynamicRecord =
@@ -550,48 +563,63 @@ export function getCompanyBySlug(configOrSlug?: SectorConfig | string, companySl
 
   if (!dynamicRecord) return undefined;
 
+  const dynAny = dynamicRecord as any;
   const isVerified = (dynamicRecord.verificationStatus as string)?.toUpperCase() === "VERIFIED";
-  const finalCity = (dynamicRecord as any).headquartersCity || (dynamicRecord as any).city || "Rotterdam";
-  const finalCountry = dynamicRecord.country || "Netherlands";
+  const finalCity =
+    dynAny.headquartersCity ||
+    dynAny.city ||
+    dynAny.registeredHeadquarters?.city ||
+    dynAny.physicalFacilities?.[0]?.city ||
+    "";
+  const finalCountry =
+    dynamicRecord.country ||
+    dynAny.registeredHeadquarters?.country ||
+    dynAny.physicalFacilities?.[0]?.country ||
+    "";
 
   const companyId6Digit =
-    (dynamicRecord as any).companyId6Digit ||
+    dynAny.companyId6Digit ||
     (dynamicRecord.businessId?.match(/\d{6}/)?.[0]) ||
     "100001";
 
+  const sectorCityIds =
+    dynamicRecord.sectorCityIds ||
+    dynAny.cityIds ||
+    (dynAny.primarySectorCityId ? [dynAny.primarySectorCityId] : ["supplychain"]);
+
+  const matchedPrimaryCity = getCities().find(
+    (sc) =>
+      sc.id.toLowerCase() === String(dynAny.primarySectorCityId || sectorCityIds[0] || "").toLowerCase() ||
+      sc.slug.toLowerCase() === String(dynAny.primarySectorCityId || sectorCityIds[0] || "").toLowerCase()
+  );
+
   const primarySectorCategory =
-    (dynamicRecord as any).primarySectorCategory ||
-    (dynamicRecord as any).industry ||
+    dynAny.primarySectorCategory ||
+    dynAny.industry ||
+    matchedPrimaryCity?.category ||
     "Marine Services";
 
   const secondarySectorCategories =
-    (dynamicRecord as any).secondarySectorCategories ||
-    ["Marine Equipment", "Logistics"];
+    dynAny.secondarySectorCategories || [];
 
   const regionalEditions =
-    (dynamicRecord as any).regionalEditions ||
-    [(dynamicRecord as any).region || "MEDITERRANEAN"];
-
-  const sectorCityIds =
-    dynamicRecord.sectorCityIds ||
-    (dynamicRecord as any).cityIds ||
-    ["supplychain"];
+    dynAny.regionalEditions ||
+    [dynAny.region || "MEDITERRANEAN"];
 
   const digitalIdInfo = resolveMarineWorldCompanyDigitalId({
     companyIdOrSlug: dynamicRecord.id || norm,
-    mwCompanyDigitalId: (dynamicRecord as any).mwCompanyDigitalId,
+    mwCompanyDigitalId: dynAny.mwCompanyDigitalId,
     businessId: dynamicRecord.businessId,
-    companyId6Digit: (dynamicRecord as any).companyId6Digit || companyId6Digit,
-    primaryRegistryCode: (dynamicRecord as any).primaryRegistryCode,
-    primarySectorCityId: (dynamicRecord as any).primarySectorCityId || sectorCityIds[0],
+    companyId6Digit: dynAny.companyId6Digit || companyId6Digit,
+    primaryRegistryCode: dynAny.primaryRegistryCode,
+    primarySectorCityId: dynAny.primarySectorCityId || sectorCityIds[0],
   });
 
-  const dynAny = dynamicRecord as any;
-
   return {
+    ...dynAny,
     id: dynamicRecord.id || norm,
     slug: dynamicRecord.slug || norm,
-    name: dynAny.displayName || dynAny.legalName || dynAny.name || "Company",
+    name: dynAny.displayName || dynAny.name || dynAny.legalName || "Company",
     displayName: dynAny.displayName || dynAny.name || "Company",
     initials: resolveCompanyInitials(dynAny.displayName || dynAny.legalName || dynAny.name || "MW"),
     recordType: "PUBLIC_REGISTRY",
@@ -603,14 +631,15 @@ export function getCompanyBySlug(configOrSlug?: SectorConfig | string, companySl
     headquartersCity: finalCity,
     cityIds: sectorCityIds,
     sectorCityIds: sectorCityIds,
+    primarySectorCityId: dynAny.primarySectorCityId || sectorCityIds[0],
     regionalEditions: regionalEditions,
-    location: formatDetailedLocation(finalCity, finalCountry),
+    location: dynAny.location || formatDetailedLocation(finalCity, finalCountry),
     country: finalCountry,
     region: regionalEditions[0] || "MEDITERRANEAN",
     website: dynamicRecord.websiteUrl || dynamicRecord.website,
     status: (dynamicRecord.status as any) || "LIVE",
     verificationStatus: isVerified ? "verified" : "review",
-    capabilities: (dynamicRecord as any).capabilities || ["Maritime Operations"],
+    capabilities: dynAny.capabilities || dynAny.primaryCapabilities || [],
     products: dynamicRecord.products,
     services: dynamicRecord.services,
     offerings: (dynamicRecord.offerings || [])?.map((off) =>
@@ -621,15 +650,16 @@ export function getCompanyBySlug(configOrSlug?: SectorConfig | string, companySl
         cityIds: sectorCityIds,
       } as any)
     ),
-    aiStatus: (dynamicRecord as any).aiStatus || "ready",
-    businessTwinStatus: (dynamicRecord as any).businessTwinStatus || "AVAILABLE",
+    aiStatus: dynAny.aiStatus || "ready",
+    businessTwinStatus: dynAny.businessTwinStatus || "AVAILABLE",
     shortDescription: dynamicRecord.shortDescription,
-    description: (dynamicRecord as any).corporateDescription || dynamicRecord.description,
-    corporateDescription: (dynamicRecord as any).corporateDescription || dynamicRecord.description,
-    coverImage: (dynamicRecord as any).coverImage || (dynamicRecord as any).heroImageUrl,
-    flagshipStatement: (dynamicRecord as any).flagshipStatement || (dynamicRecord as any).coverImageCaption,
-    coverImageCaption: (dynamicRecord as any).coverImageCaption || (dynamicRecord as any).flagshipStatement,
-    logoUrl: (dynamicRecord as any).logoUrl || (dynamicRecord as any).logo,
+    description: dynamicRecord.description || dynAny.corporateDescription || dynamicRecord.shortDescription,
+    corporateDescription: dynAny.corporateDescription || dynamicRecord.description,
+    coverImage: dynAny.coverImage || dynAny.heroImageUrl || dynAny.heroImage,
+    flagshipStatement: dynAny.flagshipStatement || dynAny.coverImageCaption,
+    coverImageCaption: dynAny.coverImageCaption || dynAny.flagshipStatement,
+    logoUrl: dynAny.logoUrl || dynAny.logo,
+    logo: dynAny.logo || dynAny.logoUrl,
     productsList: dynamicRecord.productsList,
     servicesList: dynamicRecord.servicesList,
     legalName: dynamicRecord.legalName,
@@ -641,7 +671,20 @@ export function getCompanyBySlug(configOrSlug?: SectorConfig | string, companySl
     companyId6Digit: digitalIdInfo.companyId6Digit,
     organizationType: dynamicRecord.organizationType,
     registrationNumber: (dynamicRecord as any).registrationNumber,
-    foundedYear: (dynamicRecord as any).foundedYear ? String((dynamicRecord as any).foundedYear) : undefined,
+    registrationAuthority: (dynamicRecord as any).registrationAuthority,
+    foundedYear: (() => {
+      const rawYear =
+        dynAny.foundedYear ||
+        dynAny.yearEstablished ||
+        dynAny.establishedYear ||
+        dynAny.founded ||
+        dynAny.registeredHeadquarters?.yearEstablished ||
+        dynAny.physicalFacilities?.find((f: any) => f.isHeadquarters)?.yearEstablished ||
+        dynAny.physicalFacilities?.[0]?.yearEstablished;
+      return rawYear ? String(rawYear).replace(/^Est\.?\s*/i, "").trim() : undefined;
+    })(),
+    registeredHeadquarters: dynAny.registeredHeadquarters,
+    physicalFacilities: dynAny.physicalFacilities,
     presenceTier: (dynamicRecord as any).presenceTier || "STANDARD",
     isFlagship: (dynamicRecord as any).isFlagship ?? ((dynamicRecord as any).presenceTier === "FLAGSHIP"),
     flagshipSectorCityId: (dynamicRecord as any).flagshipSectorCityId,
@@ -650,6 +693,9 @@ export function getCompanyBySlug(configOrSlug?: SectorConfig | string, companySl
     anchorSectorCityId: (dynamicRecord as any).anchorSectorCityId,
     anchorRegisteredAt: (dynamicRecord as any).anchorRegisteredAt,
     officialEmail: dynamicRecord.officialEmail || dynamicRecord.email,
+    isReserved: Boolean(dynAny.isReserved),
+    reservationCode: dynAny.reservationCode,
+    reservationStatus: dynAny.reservationStatus,
   };
 }
 
@@ -671,7 +717,11 @@ export function getCompanyParentContext(
   primaryCity?: SectorCity;
   parentDomain?: IndustryDomainEntity;
 } {
-  const cityId = company.cityIds?.[0] || company.sectorCityIds?.[0] || company.city;
+  const cityId =
+    (company as any).primarySectorCityId ||
+    company.sectorCityIds?.[0] ||
+    company.cityIds?.[0] ||
+    company.city;
   const primaryCity = cityId ? getCityBySlug(config, cityId) : undefined;
   const parentDomain = primaryCity?.industryDomainId
     ? getIndustryDomainById(primaryCity.industryDomainId)

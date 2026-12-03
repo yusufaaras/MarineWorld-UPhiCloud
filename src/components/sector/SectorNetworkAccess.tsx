@@ -114,7 +114,7 @@ export function SectorNetworkAccess({ config }: { config?: SectorConfig }) {
 
               <div className="pt-6">
                 <a
-                  href="/onboarding"
+                  href="/company/onboarding"
                   className="inline-flex items-center gap-3 group text-xs font-bold text-graphite hover:text-blue-600 transition"
                 >
                   <div className="w-9 h-9 rounded-full bg-[#0B1E36] text-white flex items-center justify-center group-hover:scale-105 transition shadow-xs">
@@ -146,7 +146,7 @@ export function SectorNetworkAccess({ config }: { config?: SectorConfig }) {
 
               <div className="pt-6">
                 <a
-                  href="/ecosystem"
+                  href="/ecosystem/onboarding"
                   className="inline-flex items-center gap-3 group text-xs font-bold text-graphite hover:text-blue-600 transition"
                 >
                   <div className="w-9 h-9 rounded-full border border-slate-300 text-graphite flex items-center justify-center group-hover:border-blue-600 group-hover:text-blue-600 transition shadow-xs">

@@ -124,20 +124,35 @@ export function resolveAndLinkSeedMemberships(auth: AuthContext): void {
     const userCompanies = findCompaniesByOwnerOrEmailSync(auth.uid, email || undefined);
     if (userCompanies.length > 0) {
       for (const comp of userCompanies) {
-        saveMember({
-          userId: auth.uid,
-          companyId: comp.id,
-          role: "OWNER",
-          status: "ACTIVE",
-          createdAt: comp.createdAt || now,
-          updatedAt: now,
-        });
+        const isEcoComp =
+          comp.id === "comp-sirena-ecosystem" ||
+          comp.slug === "sirena-ecosystem" ||
+          comp.sectorCityId === "ecosystem" ||
+          comp.primarySectorCityId === "ecosystem" ||
+          (Array.isArray(comp.sectorCityIds) && comp.sectorCityIds.includes("ecosystem")) ||
+          (comp as any).accountType === "ecosystem" ||
+          (comp as any).role === "ECOSYSTEM" ||
+          Boolean(comp.organizationType && comp.organizationType !== "COMPANY");
+        const resolvedOrgType = isEcoComp
+          ? ((comp.organizationType && comp.organizationType !== "COMPANY" ? comp.organizationType : "INSTITUTION") as any)
+          : "COMPANY";
+        saveMember(
+          {
+            userId: auth.uid,
+            companyId: comp.id,
+            role: "OWNER",
+            status: "ACTIVE",
+            createdAt: comp.createdAt || now,
+            updatedAt: now,
+          },
+          false
+        );
         registerOrganizationalMembership(auth.uid, {
           organizationId: comp.id,
           companyId: comp.id,
           businessId: comp.businessId || `MW-BUS-${(comp.slug || comp.id).toUpperCase()}`,
           organizationName: comp.displayName || comp.legalName || (comp as any).name || comp.id,
-          organizationType: "COMPANY",
+          organizationType: resolvedOrgType,
           role: "OWNER",
           memberStatus: "ACTIVE",
           verificationStatus: comp.verificationStatus === "VERIFIED" ? "VERIFIED" : "PENDING",
@@ -177,7 +192,7 @@ export async function verifyCompanyCredentials(
   // 1. Check in-memory sync cache
   const cachedCompanies = findAllCompaniesSync();
   for (const comp of cachedCompanies) {
-    const compEmail = (comp.email || comp.officialEmail || "").trim().toLowerCase();
+    const compEmail = (comp.email || comp.officialEmail || (comp as any).setupEmail || "").trim().toLowerCase();
     if (compEmail === normEmail) {
       if (comp.passwordHash && comp.passwordHash === hash) {
         return comp;
@@ -191,10 +206,11 @@ export async function verifyCompanyCredentials(
   // 2. Check Firestore
   try {
     if (typeof window !== "undefined") {
+      // Check companies collection by email
       const q = query(collection(db, "companies"), where("email", "==", normEmail));
       const snap = await getDocs(q);
       if (!snap.empty) {
-        const comp = snap.docs[0].data() as CompanyEntity;
+        const comp = { id: snap.docs[0].id, ...snap.docs[0].data() } as CompanyEntity;
         if (comp.passwordHash && comp.passwordHash === hash) {
           return comp;
         }
@@ -203,10 +219,50 @@ export async function verifyCompanyCredentials(
         }
       }
 
+      // Check companies collection by officialEmail
       const qOfficial = query(collection(db, "companies"), where("officialEmail", "==", normEmail));
       const snapOfficial = await getDocs(qOfficial);
       if (!snapOfficial.empty) {
-        const comp = snapOfficial.docs[0].data() as CompanyEntity;
+        const comp = { id: snapOfficial.docs[0].id, ...snapOfficial.docs[0].data() } as CompanyEntity;
+        if (comp.passwordHash && comp.passwordHash === hash) {
+          return comp;
+        }
+        if (comp.passwordHash && comp.passwordHash !== hash) {
+          throw new Error("Invalid password for company account.");
+        }
+      }
+
+      // Check companies collection by setupEmail
+      const qSetup = query(collection(db, "companies"), where("setupEmail", "==", normEmail));
+      const snapSetup = await getDocs(qSetup);
+      if (!snapSetup.empty) {
+        const comp = { id: snapSetup.docs[0].id, ...snapSetup.docs[0].data() } as CompanyEntity;
+        if (comp.passwordHash && comp.passwordHash === hash) {
+          return comp;
+        }
+        if (comp.passwordHash && comp.passwordHash !== hash) {
+          throw new Error("Invalid password for company account.");
+        }
+      }
+
+      // Check reserved_companies collection by setupEmail
+      const qResSetup = query(collection(db, "reserved_companies"), where("setupEmail", "==", normEmail));
+      const snapResSetup = await getDocs(qResSetup);
+      if (!snapResSetup.empty) {
+        const comp = { id: snapResSetup.docs[0].id, ...snapResSetup.docs[0].data() } as any;
+        if (comp.passwordHash && comp.passwordHash === hash) {
+          return comp;
+        }
+        if (comp.passwordHash && comp.passwordHash !== hash) {
+          throw new Error("Invalid password for company account.");
+        }
+      }
+
+      // Check reserved_companies collection by email
+      const qResEmail = query(collection(db, "reserved_companies"), where("email", "==", normEmail));
+      const snapResEmail = await getDocs(qResEmail);
+      if (!snapResEmail.empty) {
+        const comp = { id: snapResEmail.docs[0].id, ...snapResEmail.docs[0].data() } as any;
         if (comp.passwordHash && comp.passwordHash === hash) {
           return comp;
         }
@@ -228,6 +284,59 @@ export async function verifyCompanyCredentials(
 export async function signInWithEmail(email: string, password: string): Promise<AuthContext> {
   const normEmail = email.trim().toLowerCase();
 
+  // If this is a demo setup account (starts with setup.), authenticate via company credentials directly
+  if (normEmail.startsWith("setup.")) {
+    const comp = await verifyCompanyCredentials(normEmail, password);
+    if (comp) {
+      const isEcoComp =
+        comp.id === "comp-sirena-ecosystem" ||
+        comp.slug === "sirena-ecosystem" ||
+        comp.sectorCityId === "ecosystem" ||
+        comp.primarySectorCityId === "ecosystem" ||
+        (Array.isArray(comp.sectorCityIds) && comp.sectorCityIds.includes("ecosystem")) ||
+        (comp as any).accountType === "ecosystem" ||
+        (comp as any).role === "ECOSYSTEM" ||
+        Boolean(comp.organizationType && comp.organizationType !== "COMPANY");
+      const resolvedOrgType = isEcoComp
+        ? ((comp.organizationType && comp.organizationType !== "COMPANY" ? comp.organizationType : "INSTITUTION") as any)
+        : "COMPANY";
+      const companyAuth: AuthContext = {
+        uid: comp.ownerId || `usr-${comp.id}`,
+        email: comp.email || comp.officialEmail || normEmail,
+        displayName: comp.displayName || comp.legalName,
+        emailVerified: true,
+        providerId: "password",
+      };
+      setCurrentAuthSession(companyAuth);
+      
+      registerCompanyMember({
+        userId: companyAuth.uid!,
+        companyId: comp.id,
+        role: "OWNER",
+        status: "ACTIVE",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      registerOrganizationalMembership(companyAuth.uid!, {
+        organizationId: comp.id,
+        companyId: comp.id,
+        businessId: comp.businessId || `MW-BUS-${(comp.slug || comp.id).toUpperCase()}`,
+        organizationName: comp.displayName,
+        organizationType: resolvedOrgType,
+        role: "OWNER",
+        memberStatus: "ACTIVE",
+        verificationStatus: comp.verificationStatus === "VERIFIED" ? "VERIFIED" : "PENDING",
+        authorityState: "ACTIVE",
+      });
+
+      setActiveOrganizationContext(companyAuth.uid!, comp.id);
+      return companyAuth;
+    } else {
+      throw new Error("Invalid email or password for demo setup account.");
+    }
+  }
+
   if (activeAuthProvider.signInWithEmailAndPassword) {
     try {
       const auth = await activeAuthProvider.signInWithEmailAndPassword(normEmail, password);
@@ -238,6 +347,18 @@ export async function signInWithEmail(email: string, password: string): Promise<
       try {
         const comp = await verifyCompanyCredentials(normEmail, password);
         if (comp) {
+          const isEcoComp =
+            comp.id === "comp-sirena-ecosystem" ||
+            comp.slug === "sirena-ecosystem" ||
+            comp.sectorCityId === "ecosystem" ||
+            comp.primarySectorCityId === "ecosystem" ||
+            (Array.isArray(comp.sectorCityIds) && comp.sectorCityIds.includes("ecosystem")) ||
+            (comp as any).accountType === "ecosystem" ||
+            (comp as any).role === "ECOSYSTEM" ||
+            Boolean(comp.organizationType && comp.organizationType !== "COMPANY");
+          const resolvedOrgType = isEcoComp
+            ? ((comp.organizationType && comp.organizationType !== "COMPANY" ? comp.organizationType : "INSTITUTION") as any)
+            : "COMPANY";
           const companyAuth: AuthContext = {
             uid: comp.ownerId || `usr-${comp.id}`,
             email: comp.email || comp.officialEmail || normEmail,
@@ -261,7 +382,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
             companyId: comp.id,
             businessId: comp.businessId || `MW-BUS-${(comp.slug || comp.id).toUpperCase()}`,
             organizationName: comp.displayName,
-            organizationType: "COMPANY",
+            organizationType: resolvedOrgType,
             role: "OWNER",
             memberStatus: "ACTIVE",
             verificationStatus: comp.verificationStatus === "VERIFIED" ? "VERIFIED" : "PENDING",

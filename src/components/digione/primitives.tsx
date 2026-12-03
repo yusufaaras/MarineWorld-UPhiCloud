@@ -132,12 +132,12 @@ export function DigiButton({
   ariaLabel,
 }: DigiButtonProps) {
   const classes = [
-    "group/btn inline-flex min-h-11 items-center justify-center gap-2.5 rounded-full font-semibold uppercase",
+    "group/btn inline-flex min-h-11 items-center justify-center gap-2.5 rounded-full font-semibold uppercase max-w-full text-center",
     size === "lg"
-      ? "px-8 min-h-12 text-[13.5px] tracking-[0.08em]"
+      ? "px-5 sm:px-8 min-h-12 text-[12px] sm:text-[13.5px] tracking-[0.08em]"
       : size === "md"
-      ? "px-7 text-[12.5px] tracking-[0.08em]"
-      : "px-5 text-[11.5px] tracking-[0.1em]",
+      ? "px-4 sm:px-7 text-[11px] sm:text-[12.5px] tracking-[0.08em]"
+      : "px-3.5 sm:px-5 text-[10.5px] sm:text-[11.5px] tracking-[0.1em]",
     "transition-all duration-300 ease-digi",
     BUTTON_VARIANTS[variant],
     disabled ? "opacity-50 cursor-not-allowed pointer-events-none" : "",
@@ -146,11 +146,11 @@ export function DigiButton({
 
   const inner = (
     <>
-      <span>{children}</span>
+      <span className="truncate max-w-full">{children}</span>
       {icon ? (
         <Icon
           name={icon}
-          className="h-4 w-4 transition-transform duration-300 ease-digi group-hover/btn:translate-x-0.5"
+          className="h-4 w-4 shrink-0 transition-transform duration-300 ease-digi group-hover/btn:translate-x-0.5"
         />
       ) : null}
     </>

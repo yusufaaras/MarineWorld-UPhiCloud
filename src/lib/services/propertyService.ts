@@ -66,11 +66,17 @@ export interface DigitalPropertyProjection {
   companyIndustry?: string;
   verificationStatus: "VERIFIED" | "PENDING" | "UNVERIFIED";
   isFoundingMember?: boolean;
+  isAvailableForSponsorship?: boolean;
   creative: {
     headline: string;
     subheadline: string;
     tagline?: string;
+    description?: string;
     mediaUrl?: string;
+    bannerUrl?: string;
+    logoUrl?: string;
+    galleryImages?: string[];
+    features?: string[];
     ctaLabel: string;
     ctaHref: string;
     featuredOfferingName?: string;
@@ -171,8 +177,7 @@ export function getPublicPropertyProjections(
   const citySpecificRevisions = allRegionRevisions.filter(
     (rev) => rev.cityId?.toLowerCase() === normCityId
   );
-  const activeRevisions =
-    citySpecificRevisions.length > 0 ? citySpecificRevisions : allRegionRevisions;
+  const activeRevisions = citySpecificRevisions;
   
   let landmarkProjection: DigitalPropertyProjection | null = null;
   const activeFlagships: DigitalPropertyProjection[] = [];
@@ -180,7 +185,7 @@ export function getPublicPropertyProjections(
   activeRevisions.forEach(rev => {
     // Check commercial entitlement policy: Commercial ACTIVE + Governance PUBLISHED = PUBLIC
     const commProp = getCommercialProperty(rev.cityId, rev.regionCode, rev.slotId);
-    if (commProp && commProp.commercialStatus !== "ACTIVE" && commProp.commercialStatus !== "RESERVED") {
+    if (commProp && (commProp.commercialStatus !== "ACTIVE" || commProp.availabilityStatus !== "ACTIVE")) {
       // Excluded from public projection due to expired, suspended, or un-activated commercial agreement
       return;
     }
