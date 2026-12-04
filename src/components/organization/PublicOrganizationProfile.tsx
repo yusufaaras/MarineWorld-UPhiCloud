@@ -1660,7 +1660,7 @@ export function PublicOrganizationProfile({
                       <span>REGIONAL DIGITAL IDENTITY INFRASTRUCTURE · {regionUpper}</span>
                     </div>
                     <h2 className="text-xl sm:text-2xl font-extrabold text-graphite tracking-tight">
-                      {organization.name} — Yacht &amp; Vessel Digital ID Centers
+                      Yacht &amp; Vessel Digital ID Centers
                     </h2>
                     <p className="text-xs sm:text-sm text-stone leading-relaxed">
                       All 5 marine asset categories operate under a single universal, brand-free Digital ID URL (
