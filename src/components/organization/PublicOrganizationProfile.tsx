@@ -1233,9 +1233,6 @@ export function PublicOrganizationProfile({
           >
             <Compass className="w-4 h-4" />
             <span>GO·CHARTER</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] bg-sky-50 text-sky-700 border border-sky-200 font-mono font-bold">
-              CHARTER
-            </span>
           </button>
 
           <button
