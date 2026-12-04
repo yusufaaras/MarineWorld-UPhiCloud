@@ -219,11 +219,7 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
     const isVer = String(c.verificationStatus || "").toLowerCase() === "verified";
 
     const rawName = c.displayName || c.name || c.legalName || c.id || "";
-    const cleanedName =
-      String(rawName)
-        .replace(/\s*[-|·•]?\s*digital\s+marine\s+city\b/gi, "")
-        .replace(/\s{2,}/g, " ")
-        .trim() || String(rawName).trim();
+    const cleanedName = String(rawName).replace(/\s{2,}/g, " ").trim();
 
     return {
       ...c,
