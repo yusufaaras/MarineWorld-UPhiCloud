@@ -949,18 +949,23 @@ export function PersonalWorkspacePage({
               <div id="workspace-user-email" className="text-[13px] font-semibold text-slate-500">
                 {userEmail}
               </div>
-              <div className="pt-1.5">
+              <div className="pt-1.5 flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-800 bg-white text-[12px] font-bold text-slate-900">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   <span>Verified Interactive Showroom</span>
                 </span>
+                <span className="text-[12.5px] font-semibold text-slate-800 tracking-tight">
+                  One Record. Unlimited Showrooms
+                </span>
               </div>
             </div>
 
-            <div className="flex flex-col md:items-end justify-between gap-3 shrink-0">
-              <div className="text-[12.5px] font-semibold text-slate-500 tracking-wide">
-                U-Commerce | EaaS
-              </div>
+            <div className="flex flex-col items-start md:items-center justify-between gap-2.5 shrink-0">
+              <img
+                src="/ucommerce-logo.svg"
+                alt="1N uCommerce"
+                className="h-9 w-auto object-contain select-none"
+              />
 
               <a
                 id="btn-workspace-create-company-cta"
