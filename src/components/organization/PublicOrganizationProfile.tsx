@@ -1595,47 +1595,47 @@ export function PublicOrganizationProfile({
             {
               key: "MOTOR_YACHT",
               title: `MOTOR YACHT ID | ${regionUpper}`,
-              subtitle: "Motoryat Dijital Kimlik Kayıt Merkezi",
+              subtitle: "Motor Yacht Digital Identity Registry Center",
               description:
                 "Verified sovereign digital identity records, technical dossiers, refit logs, and QR verification keys for motor yachts and superyachts.",
               samplePath: `/digital-id/mw-857942-x9k2p`,
-              badge: "Motoryat",
+              badge: "Motor Yacht",
             },
             {
               key: "SAILING_YACHT",
               title: `SAILING YACHT ID | ${regionUpper}`,
-              subtitle: "Yelkenli Yat Dijital Kimlik Kayıt Merkezi",
+              subtitle: "Sailing Yacht Digital Identity Registry Center",
               description:
                 "Permanent digital identity registry for sailing yachts, rigging & sail inventories, class certificates, and port clearance history.",
               samplePath: `/digital-id/mw-857943-a4b9c`,
-              badge: "Yelkenli Yat",
+              badge: "Sailing Yacht",
             },
             {
               key: "CATAMARAN",
               title: `CATAMARAN ID | ${regionUpper}`,
-              subtitle: "Katamaran Dijital Kimlik Kayıt Merkezi",
+              subtitle: "Catamaran Digital Identity Registry Center",
               description:
                 "Dedicated multihull and catamaran digital identity hub for charter fleets, private owners, and regional brokers.",
               samplePath: `/digital-id/mw-857944-d7e2f`,
-              badge: "Katamaran",
+              badge: "Catamaran",
             },
             {
               key: "BOAT",
               title: `BOAT ID | ${regionUpper}`,
-              subtitle: "Tekne & Bot Dijital Kimlik Kayıt Merkezi",
+              subtitle: "Boat & Tender Digital Identity Registry Center",
               description:
                 "Digital ID registration unit for dayboats, tenders, RIBs, speedboats, and coastal recreational vessels.",
               samplePath: `/digital-id/mw-857945-g1h8j`,
-              badge: "Tekne / Bot",
+              badge: "Boat / Tender",
             },
             {
               key: "VESSEL",
               title: `VESSEL ID | ${regionUpper}`,
-              subtitle: "Genel & Ticari Deniz Aracı Kayıt Merkezi",
+              subtitle: "General & Commercial Vessel Registry Center",
               description:
                 "Commercial ships, workboats, passenger vessels, and general maritime assets managed under unified sovereign registry standards.",
               samplePath: `/digital-id/mw-857946-k5m3n`,
-              badge: "Genel / Ticari Gemi",
+              badge: "Commercial Vessel",
             },
           ];
 
@@ -1917,25 +1917,25 @@ export function PublicOrganizationProfile({
             {
               key: "MOTOR_CHARTER",
               title: `MOTOR YACHT CHARTER | ${regionUpper}`,
-              subtitle: "Günlük & Haftalık Motoryat Kiralama Vitrini",
+              subtitle: "Daily & Weekly Motor Yacht Charter Showcase",
               desc: "Crewed luxury motor yachts & superyachts synced directly from verified YACHT ID technical passports.",
             },
             {
               key: "SAILING_CHARTER",
               title: `SAILING CHARTER | ${regionUpper}`,
-              subtitle: "Yelkenli Yat & Bareboat / Skippered Kiralama",
+              subtitle: "Sailing Yacht, Bareboat & Skippered Charter",
               desc: "Performance cruisers, classic sailing yachts, and blue-voyage gulets operating out of regional marinas.",
             },
             {
               key: "CATAMARAN_CHARTER",
               title: `CATAMARAN CHARTER | ${regionUpper}`,
-              subtitle: "Katamaran Filo & Haftalık Kiralama",
+              subtitle: "Catamaran Fleet & Weekly Charter",
               desc: "High-demand multihull charter fleet with real-time OKF layout, cabin, and equipment specs.",
             },
             {
               key: "DAYBOAT_CHARTER",
               title: `DAYBOAT & TENDER | ${regionUpper}`,
-              subtitle: "Günübirlik Tekne, Chase Boat & Transfer",
+              subtitle: "Dayboat, Chase Boat & VIP Transfer",
               desc: "Express dayboats, luxury tenders, and VIP bay-to-bay transfer vessels.",
             },
           ];
@@ -2105,25 +2105,25 @@ export function PublicOrganizationProfile({
             {
               key: "PRE_OWNED_MOTOR",
               title: `PRE-OWNED MOTOR YACHT | ${regionUpper}`,
-              subtitle: "İkinci El Motoryat & Süperyat Ortak Satış (MLS)",
+              subtitle: "Pre-Owned Motor Yacht & Superyacht Co-Brokerage (MLS)",
               desc: "Verified pre-owned motor yachts published directly from their sealed YACHT ID technical passport.",
             },
             {
               key: "PRE_OWNED_SAILING",
               title: `PRE-OWNED SAILING YACHT | ${regionUpper}`,
-              subtitle: "İkinci El Yelkenli Yat Portföyü",
+              subtitle: "Pre-Owned Sailing Yacht Portfolio",
               desc: "Blue-water cruisers and performance sailing yachts with complete OKF survey & refit history.",
             },
             {
               key: "PRE_OWNED_CATAMARAN",
               title: `PRE-OWNED CATAMARAN | ${regionUpper}`,
-              subtitle: "İkinci El Katamaran & Çok Gövdeli Satış",
+              subtitle: "Pre-Owned Catamaran & Multihull Sales",
               desc: "Private and ex-charter catamarans available for direct purchase or co-brokerage commission sharing.",
             },
             {
               key: "PRE_OWNED_BOAT",
               title: `PRE-OWNED BOAT & VESSEL | ${regionUpper}`,
-              subtitle: "İkinci El Tekne, Bot & Ticari Deniz Aracı",
+              subtitle: "Pre-Owned Boats, Tenders & Commercial Vessels",
               desc: "Dayboats, tenders, workboats, and commercial vessels listed on the regional co-brokerage exchange.",
             },
           ];
