@@ -101,6 +101,7 @@ export interface EcosystemOrganizationSummary {
   logo?: string;
   logoUrl?: string;
   organizationType: OrganizationEntityType;
+  ecosystemCategory?: "DIGITAL_MARINE_CITY" | "ECOSYSTEM_ORGANIZATION";
   businessId: string;
   verificationStatus: "VERIFIED" | "PENDING" | "UNVERIFIED" | "SUSPENDED";
   status?: OrganizationLifecycleStatus;
@@ -328,6 +329,7 @@ export const CANONICAL_FALLBACK_ORGS: EcosystemOrganizationSummary[] = [
     legalName: "Sirena Marine Denizcilik Sanayi ve Ticaret A.Ş.",
     slug: "sirena-global-ecosystem",
     organizationType: "INSTITUTION",
+    ecosystemCategory: "ECOSYSTEM_ORGANIZATION",
     businessId: "MW-SIRE-3096",
     verificationStatus: "VERIFIED",
     status: "HUB_ACTIVE",
@@ -400,6 +402,7 @@ export const CANONICAL_FALLBACK_ORGS: EcosystemOrganizationSummary[] = [
     legalName: "AVART  A.Ş.",
     slug: "avart-ecosystem",
     organizationType: "INSTITUTION",
+    ecosystemCategory: "ECOSYSTEM_ORGANIZATION",
     businessId: "MW-AVAR-6196",
     verificationStatus: "VERIFIED",
     status: "HUB_ACTIVE",
@@ -454,7 +457,8 @@ export const CANONICAL_FALLBACK_ORGS: EcosystemOrganizationSummary[] = [
     legalName: "Bodrum Digital Marine City Regional Hub",
     slug: "bodrum",
     aliases: ["bodrum-digital-marine-city", "bodrum-marine-city"],
-    organizationType: "INSTITUTION",
+    organizationType: "DIGITAL_MARINE_CITY",
+    ecosystemCategory: "DIGITAL_MARINE_CITY",
     businessId: "MW-BODR-2026",
     verificationStatus: "VERIFIED",
     status: "HUB_ACTIVE",
@@ -2031,6 +2035,22 @@ export function getEcosystemOrganizationById(
   return undefined;
 }
 
+export function isDigitalMarineCityOrg(
+  org?: Partial<EcosystemOrganizationSummary> | null
+): boolean {
+  if (!org) return false;
+  if (org.ecosystemCategory === "DIGITAL_MARINE_CITY") return true;
+  if (org.ecosystemCategory === "ECOSYSTEM_ORGANIZATION") return false;
+  if (org.organizationType === "DIGITAL_MARINE_CITY") return true;
+  const name = String(org.name || "").toLowerCase();
+  const slugOrId = `${org.slug || ""} ${org.id || ""}`.toLowerCase();
+  return (
+    /digital\s+marine\s+city|marine\s+city|maritime\s+city/i.test(name) ||
+    /digital-marine-city|marine-city/i.test(slugOrId) ||
+    String(org.slug || "").toLowerCase() === "bodrum"
+  );
+}
+
 /**
  * Resolves a Regional Digital Marine City organization for a port/region slug (e.g. "bodrum", "monaco", "gocek").
  * First checks registered ecosystem organizations by slug, alias, or headquarters city; if none exists yet,
@@ -2073,7 +2093,8 @@ export function resolveRegionalDigitalCity(
     name: `${regionUpper} DIGITAL MARINE CITY`,
     legalName: `${displayRegion} Digital Marine City Regional Hub`,
     slug: cleanSlug,
-    organizationType: "INSTITUTION",
+    organizationType: "DIGITAL_MARINE_CITY",
+    ecosystemCategory: "DIGITAL_MARINE_CITY",
     businessId: `MW-${shortCode}-2026`,
     verificationStatus: "VERIFIED",
     status: "HUB_ACTIVE",

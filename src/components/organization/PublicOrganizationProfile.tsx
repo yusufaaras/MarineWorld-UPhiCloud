@@ -56,6 +56,7 @@ import {
   getEcosystemNewsPublications,
   getEcosystemOrganizationById,
   getEcosystemOrganizationByIdAsync,
+  isDigitalMarineCityOrg,
   subscribeEcosystemOrganizationsRegistry,
   syncOrganizationMembersFromFirestore,
   syncOrganizationPublicationsFromFirestore,
@@ -96,6 +97,8 @@ export function PublicOrganizationProfile({
   isEmbeddedPreview = false,
   onNavigateUrl,
 }: PublicOrganizationProfileProps) {
+  const isDigitalMarineCity = isDigitalMarineCityOrg(organizationProp);
+
   // Normalize initial tab from prop, URL pathname (/companies/:slug/members), or ?tab= query param
   const normalizeTab = (tabStr?: string): PublicOrgTab => {
     let candidate = tabStr;
@@ -117,16 +120,19 @@ export function PublicOrganizationProfile({
     const lower = candidate.toLowerCase();
     if (lower === "members" || lower === "network") return "members";
     if (
-      lower === "vessel-ids" ||
-      lower === "yacht-ids" ||
-      lower === "yacht-id" ||
-      lower === "vessel-id" ||
-      lower === "digital-ids" ||
-      lower === "vessels"
+      isDigitalMarineCity &&
+      (lower === "vessel-ids" ||
+        lower === "yacht-ids" ||
+        lower === "yacht-id" ||
+        lower === "vessel-id" ||
+        lower === "digital-ids" ||
+        lower === "vessels")
     )
       return "vessel-ids";
-    if (lower === "go-charter" || lower === "charter" || lower === "charters") return "go-charter";
-    if (lower === "co-brokerage" || lower === "brokerage" || lower === "pre-owned" || lower === "mls") return "co-brokerage";
+    if (isDigitalMarineCity && (lower === "go-charter" || lower === "charter" || lower === "charters"))
+      return "go-charter";
+    if (isDigitalMarineCity && (lower === "co-brokerage" || lower === "brokerage" || lower === "pre-owned" || lower === "mls"))
+      return "co-brokerage";
     if (lower === "identity" || lower === "corporate" || lower === "about" || lower === "overview") return "overview";
     if (lower === "governance" || lower === "accreditation" || lower === "publications" || lower === "news") return "governance";
     if (lower === "knowledge" || lower === "articles") return "knowledge";
@@ -1206,50 +1212,54 @@ export function PublicOrganizationProfile({
             </span>
           </button>
 
-          <button
-            type="button"
-            id="tab-org-vessel-ids"
-            onClick={() => handleTabChange("vessel-ids")}
-            className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === "vessel-ids"
-              ? "border-royal text-royal"
-              : "border-transparent text-stone hover:text-graphite"
-              }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            <span>Yacht ID</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold">
-              5
-            </span>
-          </button>
+          {isDigitalMarineCity && (
+            <>
+              <button
+                type="button"
+                id="tab-org-vessel-ids"
+                onClick={() => handleTabChange("vessel-ids")}
+                className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === "vessel-ids"
+                  ? "border-royal text-royal"
+                  : "border-transparent text-stone hover:text-graphite"
+                  }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Yacht ID</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold">
+                  5
+                </span>
+              </button>
 
-          <button
-            type="button"
-            id="tab-org-go-charter"
-            onClick={() => handleTabChange("go-charter")}
-            className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === "go-charter"
-              ? "border-sky-600 text-sky-700"
-              : "border-transparent text-stone hover:text-graphite"
-              }`}
-          >
-            <Compass className="w-4 h-4" />
-            <span>GO·CHARTER</span>
-          </button>
+              <button
+                type="button"
+                id="tab-org-go-charter"
+                onClick={() => handleTabChange("go-charter")}
+                className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === "go-charter"
+                  ? "border-sky-600 text-sky-700"
+                  : "border-transparent text-stone hover:text-graphite"
+                  }`}
+              >
+                <Compass className="w-4 h-4" />
+                <span>GO·CHARTER</span>
+              </button>
 
-          <button
-            type="button"
-            id="tab-org-co-brokerage"
-            onClick={() => handleTabChange("co-brokerage")}
-            className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === "co-brokerage"
-              ? "border-royal text-royal"
-              : "border-transparent text-stone hover:text-graphite"
-              }`}
-          >
-            <Briefcase className="w-4 h-4" />
-            <span>CO·BROKERAGE</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-bold">
-              MLS
-            </span>
-          </button>
+              <button
+                type="button"
+                id="tab-org-co-brokerage"
+                onClick={() => handleTabChange("co-brokerage")}
+                className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === "co-brokerage"
+                  ? "border-royal text-royal"
+                  : "border-transparent text-stone hover:text-graphite"
+                  }`}
+              >
+                <Briefcase className="w-4 h-4" />
+                <span>CO·BROKERAGE</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[9.5px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-bold">
+                  MLS
+                </span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1566,8 +1576,8 @@ export function PublicOrganizationProfile({
           </div>
         )}
 
-        {/* TAB 1B: YACHT & VESSEL DIGITAL ID REGISTRY CENTERS */}
-        {activeTab === "vessel-ids" && (() => {
+        {/* TAB 1B: YACHT & VESSEL DIGITAL ID REGISTRY CENTERS (Digital Marine City only) */}
+        {isDigitalMarineCity && activeTab === "vessel-ids" && (() => {
           const rawRegion =
             String((organization as any)?.headquartersCity || "").split(",")[0].trim() ||
             String((organization as any)?.city || "").split(",")[0].trim() ||
@@ -1881,8 +1891,8 @@ export function PublicOrganizationProfile({
           );
         })()}
 
-        {/* TAB 1C: 2. KADEME — GO·CHARTER | {REGION} (CHARTER.CITY SYNC) */}
-        {activeTab === "go-charter" && (() => {
+        {/* TAB 1C: 2. KADEME — GO·CHARTER | {REGION} (Digital Marine City only) */}
+        {isDigitalMarineCity && activeTab === "go-charter" && (() => {
           const rawRegion =
             String((organization as any)?.headquartersCity || "").split(",")[0].trim() ||
             String((organization as any)?.city || "").split(",")[0].trim() ||
@@ -2064,8 +2074,8 @@ export function PublicOrganizationProfile({
           );
         })()}
 
-        {/* TAB 1D: 3. KADEME — CO·BROKERAGE | {REGION} (YACHTSALES.CITY / BROKERAGE.CITY SYNC) */}
-        {activeTab === "co-brokerage" && (() => {
+        {/* TAB 1D: 3. KADEME — CO·BROKERAGE | {REGION} (Digital Marine City only) */}
+        {isDigitalMarineCity && activeTab === "co-brokerage" && (() => {
           const rawRegion =
             String((organization as any)?.headquartersCity || "").split(",")[0].trim() ||
             String((organization as any)?.city || "").split(",")[0].trim() ||

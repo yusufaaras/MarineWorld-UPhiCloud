@@ -1710,6 +1710,7 @@ export interface IdentityResolutionResult {
    ==================================================================== */
 
 export type OrganizationEntityType =
+  | "DIGITAL_MARINE_CITY"
   | "COMPANY"
   | "ASSOCIATION"
   | "CHAMBER"
