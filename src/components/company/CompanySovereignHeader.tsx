@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useMemo } from "react";
 import type { CompanyProfile, SectorCity, IndustryDomainEntity, SectorConfig } from "@/lib/types";
 import { DigiContainer } from "@/components/digione/primitives";
+import { StyledBrandName } from "@/components/foundation/StyledBrandName";
 import {
   resolveAccessContext,
   setActiveOrganizationContext,
@@ -570,13 +571,13 @@ export function CompanySovereignHeader({
                   <div className="space-y-1 min-w-0 flex-1">
                     {/* Dominant Company Name & Inline Verification */}
                     <div className="flex flex-wrap items-baseline sm:items-center gap-x-2.5 gap-y-1">
-                      <h1 className="text-xl sm:text-2xl md:text-[26px] font-semibold text-graphite tracking-tight leading-tight font-sans break-words">
+                      <h1 className="text-xl sm:text-2xl md:text-[26px] text-graphite tracking-tight leading-tight font-sans break-words">
                         <a
                           href={companyHref}
                           className="hover:text-royal hover:underline transition-colors"
                           title={`View ${displayName} Profile`}
                         >
-                          {displayName}
+                          <StyledBrandName name={displayName} style={(company as any)?.brandNameStyle} />
                         </a>
                       </h1>
 

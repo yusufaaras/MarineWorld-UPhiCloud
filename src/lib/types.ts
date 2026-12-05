@@ -317,6 +317,8 @@ export interface GoogleDriveOfferingSync {
   pendingChangesCount?: number;
 }
 
+export type BrandNameTypographyStyle = "BOLD" | "NORMAL" | "BOLD_NORMAL" | "ITALIC";
+
 export type VesselDigitalIdType =
   | "MOTOR_YACHT"
   | "SAILING_YACHT"
@@ -1450,6 +1452,7 @@ export interface CompanyEntity {
 
   // Backwards compatibility fields for legacy services & UI
   brandName?: string;
+  brandNameStyle?: "BOLD" | "NORMAL" | "BOLD_NORMAL" | "ITALIC";
   shortDescription?: string;
   logo?: string;
   coverImage?: string;
@@ -1554,6 +1557,7 @@ export interface CompanyNodeEntity {
   nodeType?: CompanyNodeType | string;
   sectorCityId?: string;
   brandName?: string;
+  brandNameStyle?: "BOLD" | "NORMAL" | "BOLD_NORMAL" | "ITALIC";
   description?: string;
   logo?: string;
   banner?: string;
