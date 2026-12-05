@@ -668,50 +668,49 @@ export const CompanyStudioIdentityView: React.FC<CompanyStudioIdentityViewProps>
               className="w-full h-11 px-3.5 rounded-xl border border-line bg-canvas focus:bg-white focus:border-royal focus:outline-none text-xs text-graphite font-medium transition"
             />
 
-            {/* Brand Name Display Style (Fixed Inter font & size — Bold / Normal / Bold-Normal / Italic only) */}
-            <div className="pt-1.5 space-y-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10.5px] font-semibold text-stone">
-                  Header Style (Inter)
-                </span>
-                <div className="inline-flex items-center rounded-lg border border-line bg-canvas p-0.5 gap-0.5">
-                  {(
-                    [
-                      { id: "BOLD", label: "Bold", previewClass: "font-bold" },
-                      { id: "NORMAL", label: "Normal", previewClass: "font-normal" },
-                      { id: "BOLD_NORMAL", label: "Bold - Normal", previewClass: "font-semibold" },
-                      { id: "ITALIC", label: "Italic", previewClass: "italic font-semibold" },
-                    ] as const
-                  ).map((opt) => {
-                    const active = (formData.brandNameStyle || "BOLD") === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setFormData({ ...formData, brandNameStyle: opt.id })}
-                        className={`px-2 py-1 rounded-md text-[10.5px] transition cursor-pointer ${opt.previewClass} ${
-                          active
-                            ? "bg-white text-royal shadow-2xs border border-royal/25"
-                            : "text-stone hover:text-graphite"
+            {/* Brand Name Display Style (Fixed Inter font & size — 4-row visual selector) */}
+            <div className="pt-1.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10.5px] font-semibold text-stone">
+                <span>Brand Display Style (Inter)</span>
+                <span className="font-mono text-[10px] text-slate-400">Select one</span>
+              </div>
+
+              <div className="rounded-xl border border-line bg-canvas p-1.5 space-y-1">
+                {(
+                  [
+                    { id: "BOLD", label: "Bold" },
+                    { id: "NORMAL", label: "Regular" },
+                    { id: "BOLD_NORMAL", label: "Bold - Regular" },
+                    { id: "ITALIC", label: "Italic" },
+                  ] as const
+                ).map((opt) => {
+                  const active = (formData.brandNameStyle || "BOLD") === opt.id;
+                  const previewName =
+                    formData.brandName.trim() || formData.legalName.trim() || "RIVA | Pre Owned";
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, brandNameStyle: opt.id })}
+                      className={`w-full px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                        active
+                          ? "bg-white border border-royal/40 shadow-2xs ring-1 ring-royal/15"
+                          : "border border-transparent hover:bg-white/70"
+                      }`}
+                    >
+                      <span className="text-[14px] text-graphite tracking-tight truncate">
+                        <StyledBrandName name={previewName} style={opt.id} />
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono shrink-0 ${
+                          active ? "font-bold text-royal" : "font-medium text-stone"
                         }`}
                       >
                         {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 shrink-0">
-                  Preview
-                </span>
-                <span className="text-[15px] text-graphite tracking-tight truncate">
-                  <StyledBrandName
-                    name={formData.brandName.trim() || formData.legalName.trim() || "RIVA | Pre Owned"}
-                    style={formData.brandNameStyle}
-                  />
-                </span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
