@@ -960,11 +960,11 @@ export function PersonalWorkspacePage({
               </div>
             </div>
 
-            <div className="flex flex-col items-start md:items-center justify-between gap-2.5 shrink-0">
+            <div className="flex flex-col items-start md:items-center justify-between gap-2 shrink-0">
               <img
                 src="/ucommerce-logo.svg"
                 alt="1N uCommerce"
-                className="h-9 w-auto object-contain select-none"
+                className="h-14 sm:h-16 w-auto -my-2 object-contain select-none"
               />
 
               <a
