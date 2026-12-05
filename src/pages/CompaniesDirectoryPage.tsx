@@ -508,13 +508,28 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                 </div>
               </div>
 
-              <h1 className="text-display mt-5 max-w-4xl text-graphite">
-                AI-Native Maritime Companies
-              </h1>
+              <div className="mt-5 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                <div className="max-w-3xl">
+                  <h1 className="text-display text-graphite">
+                    AI-Native Maritime Companies
+                  </h1>
 
-              <p className="text-lead mt-3.5 max-w-3xl text-stone">
-                Accredited commercial maritime enterprises, sovereign digital business twins, and technical operators across the global ocean economy. Drill down through specialized Sector Cities or use the enterprise search below.
-              </p>
+                  <p className="text-lead mt-3.5 text-stone">
+                    Accredited commercial maritime enterprises, sovereign digital business twins, and technical operators across the global ocean economy. Drill down through specialized Sector Cities or use the enterprise search below.
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-start lg:items-center justify-center shrink-0 lg:pr-4">
+                  <img
+                    src="/ucommerce-logo.svg"
+                    alt="1N uCommerce"
+                    className="h-14 sm:h-16 w-auto -my-2 object-contain select-none"
+                  />
+                  <span className="text-[12px] font-semibold text-slate-700 tracking-tight mt-1">
+                    One Record. Unlimited Showrooms
+                  </span>
+                </div>
+              </div>
             </Reveal>
 
             {/* QUICK DOMAIN NAVIGATION BAR */}
@@ -1281,11 +1296,21 @@ export function CompaniesDirectoryPage({ config }: { config: SectorConfig }) {
                               </div>
 
                               {/* Name & Sector City */}
-                              <h3 className="mt-4 text-base font-bold text-graphite group-hover:text-royal transition-colors">
-                                <a href={`/companies/${comp.slug || comp.id}`}>
-                                  {comp.displayName || comp.name}
-                                </a>
-                              </h3>
+                              {(() => {
+                                const cardTitle = String(comp.displayName || comp.name || "");
+                                const isLongTitle = cardTitle.length > 20;
+                                return (
+                                  <h3
+                                    className={`mt-4 font-bold text-graphite group-hover:text-royal transition-colors leading-snug ${
+                                      isLongTitle ? "text-[13px] tracking-tight" : "text-[15px]"
+                                    }`}
+                                  >
+                                    <a href={`/companies/${comp.slug || comp.id}`}>
+                                      {cardTitle}
+                                    </a>
+                                  </h3>
+                                );
+                              })()}
                               {(() => {
                                 const companyCities = resolveCompanySectorCities(comp);
                                 if (companyCities.length > 0) {
