@@ -2042,7 +2042,7 @@ export function isDigitalMarineCityOrg(
   if (org.ecosystemCategory === "DIGITAL_MARINE_CITY") return true;
   if (org.ecosystemCategory === "ECOSYSTEM_ORGANIZATION") return false;
   if (org.organizationType === "DIGITAL_MARINE_CITY") return true;
-  const name = String(org.name || "").toLowerCase();
+  const name = `${org.name || ""} ${org.legalName || ""}`.toLowerCase();
   const slugOrId = `${org.slug || ""} ${org.id || ""}`.toLowerCase();
   return (
     /digital\s+marine\s+city|marine\s+city|maritime\s+city/i.test(name) ||

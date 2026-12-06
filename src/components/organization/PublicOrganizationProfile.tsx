@@ -493,6 +493,9 @@ export function PublicOrganizationProfile({
   const [editHeadline, setEditHeadline] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editMwCode, setEditMwCode] = useState("");
+  const [editHubModel, setEditHubModel] = useState<"DIGITAL_MARINE_CITY" | "ECOSYSTEM_ORGANIZATION">(
+    isDigitalMarineCityOrg(organizationProp) ? "DIGITAL_MARINE_CITY" : "ECOSYSTEM_ORGANIZATION"
+  );
   const [isSavingQuickRevise, setIsSavingQuickRevise] = useState(false);
 
   const openQuickReviseModal = () => {
@@ -509,6 +512,7 @@ export function PublicOrganizationProfile({
       `Connecting companies, dealers, and partners across ${organization.country || "Türkiye"}.`
     );
     setEditMwCode(organizationMwCode || organization.enrollmentCode || "");
+    setEditHubModel(isDigitalMarineCityOrg(organization) ? "DIGITAL_MARINE_CITY" : "ECOSYSTEM_ORGANIZATION");
     setIsQuickReviseOpen(true);
   };
 
@@ -528,6 +532,12 @@ export function PublicOrganizationProfile({
         tagline: cleanHeadline,
         heroTitle: cleanHeadline,
         ecosystemSubtitle: cleanHeadline,
+        ecosystemCategory: editHubModel,
+        ...(editHubModel === "DIGITAL_MARINE_CITY"
+          ? { organizationType: "DIGITAL_MARINE_CITY" as any }
+          : organization.organizationType === "DIGITAL_MARINE_CITY"
+            ? { organizationType: "INSTITUTION" as any }
+            : {}),
         aboutDescription: cleanDesc,
         description: cleanDesc,
         enrollmentCode: cleanCode,
@@ -3112,6 +3122,42 @@ export function PublicOrganizationProfile({
             </div>
 
             <form onSubmit={handleSaveQuickRevise} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  Hub Model (Ecosystem Organization vs Digital Marine City)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditHubModel("ECOSYSTEM_ORGANIZATION")}
+                    className={`text-left p-3 rounded-xl border-2 transition cursor-pointer ${
+                      editHubModel === "ECOSYSTEM_ORGANIZATION"
+                        ? "border-[#0D3868] bg-blue-50/40"
+                        : "border-slate-200 bg-white hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold text-slate-900">Ecosystem Organization</div>
+                    <p className="text-[10.5px] text-slate-500 mt-0.5">
+                      Private / institutional member hub (hides Yacht ID, GO·CHARTER &amp; CO·BROKERAGE).
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditHubModel("DIGITAL_MARINE_CITY")}
+                    className={`text-left p-3 rounded-xl border-2 transition cursor-pointer ${
+                      editHubModel === "DIGITAL_MARINE_CITY"
+                        ? "border-emerald-600 bg-emerald-50/40"
+                        : "border-slate-200 bg-white hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold text-slate-900">Digital Marine City</div>
+                    <p className="text-[10.5px] text-slate-500 mt-0.5">
+                      Public regional maritime hub (enables Yacht ID, GO·CHARTER &amp; CO·BROKERAGE).
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                   1. Ecosystem Organization Name (Yeşil Alan / Kuruluş Adı)

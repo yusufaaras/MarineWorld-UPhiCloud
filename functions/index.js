@@ -529,6 +529,114 @@ async function lookupEntityByDigitalId(rawId) {
   return null;
 }
 
+// ============================================================================
+// SERVER-SIDE STRIPE ECOSYSTEM CHECKOUT & VERIFICATION
+// Keeps STRIPE_SECRET_KEY securely on Cloud Functions (never in browser bundle)
+// ============================================================================
+app.post("/api/stripe/create-ecosystem-checkout", async (req, res) => {
+  try {
+    const secretKey = String(process.env.STRIPE_SECRET_KEY || process.env.STRIPE_API_KEY || "").trim();
+    if (!secretKey) {
+      return res.status(500).json({ success: false, error: "STRIPE_SECRET_KEY is not configured on backend." });
+    }
+
+    const { draftId, organizationName, officialEmail, billingCycle = "ANNUAL", amountUsd, appBaseUrl } = req.body || {};
+    if (!draftId || !organizationName || !officialEmail) {
+      return res.status(400).json({ success: false, error: "draftId, organizationName, and officialEmail are required." });
+    }
+
+    const host = req.headers["x-forwarded-host"] || req.headers.host || "marineworld.city";
+    const baseUrl = String(appBaseUrl || `https://${host}`).replace(/\/$/, "");
+    const amountCents = Math.round((Number(amountUsd) || (billingCycle === "ANNUAL" ? 10000 : 1000)) * 100);
+    const interval = billingCycle === "ANNUAL" ? "year" : "month";
+
+    const successUrl = `${baseUrl}/ecosystem/onboarding?mode=create&eco_stripe_status=success&session_id={CHECKOUT_SESSION_ID}&draft_id=${encodeURIComponent(draftId)}`;
+    const cancelUrl = `${baseUrl}/ecosystem/onboarding?mode=create&eco_stripe_status=canceled&draft_id=${encodeURIComponent(draftId)}`;
+
+    const form = new URLSearchParams();
+    form.append("mode", "subscription");
+    form.append("payment_method_types[0]", "card");
+    form.append("customer_email", String(officialEmail).trim());
+    form.append("line_items[0][price_data][currency]", "usd");
+    form.append("line_items[0][price_data][unit_amount]", String(amountCents));
+    form.append("line_items[0][price_data][recurring][interval]", interval);
+    form.append(
+      "line_items[0][price_data][product_data][name]",
+      `MarineWorld Ecosystem Hub — ${String(organizationName).trim()}`
+    );
+    form.append(
+      "line_items[0][price_data][product_data][description]",
+      `Official EaaS Ecosystem / Digital Marine City subscription (${billingCycle === "ANNUAL" ? "Annual" : "Monthly"}).`
+    );
+    form.append("line_items[0][quantity]", "1");
+    form.append("metadata[draftId]", String(draftId));
+    form.append("metadata[organizationName]", String(organizationName).trim());
+    form.append("metadata[billingCycle]", String(billingCycle));
+    form.append("success_url", successUrl);
+    form.append("cancel_url", cancelUrl);
+
+    const stripeResp = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: form.toString(),
+    });
+    const data = await stripeResp.json();
+    if (stripeResp.ok && data && data.id && data.url) {
+      return res.status(200).json({ success: true, sessionId: data.id, url: data.url });
+    }
+    return res.status(400).json({
+      success: false,
+      error: (data && data.error && data.error.message) || "Failed to create Stripe Checkout session.",
+    });
+  } catch (err) {
+    console.error("[Functions /api/stripe/create-ecosystem-checkout] Error:", err);
+    return res.status(500).json({ success: false, error: (err && err.message) || "Stripe checkout error." });
+  }
+});
+
+app.get("/api/stripe/verify-ecosystem-session", async (req, res) => {
+  try {
+    const sessionId = String(req.query.session_id || "").trim();
+    if (!sessionId || !sessionId.startsWith("cs_")) {
+      return res.status(400).json({ verified: false, status: "INVALID_SESSION", sessionId, error: "Invalid Stripe session ID." });
+    }
+    const secretKey = String(process.env.STRIPE_SECRET_KEY || process.env.STRIPE_API_KEY || "").trim();
+    if (!secretKey) {
+      return res.status(500).json({ verified: false, status: "NO_KEY", sessionId, error: "STRIPE_SECRET_KEY is not configured." });
+    }
+
+    const stripeResp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${secretKey}` },
+    });
+    const session = await stripeResp.json();
+    if (!stripeResp.ok || !session || session.error) {
+      return res.status(400).json({
+        verified: false,
+        status: "ERROR",
+        sessionId,
+        error: (session && session.error && session.error.message) || "Could not verify Stripe session.",
+      });
+    }
+
+    const isPaid = session.payment_status === "paid" || session.status === "complete";
+    return res.status(200).json({
+      verified: isPaid,
+      status: isPaid ? "PAID" : String(session.payment_status || session.status || "UNPAID").toUpperCase(),
+      sessionId: session.id,
+      amountPaid: typeof session.amount_total === "number" ? session.amount_total / 100 : undefined,
+      customerEmail: (session.customer_details && session.customer_details.email) || session.customer_email,
+      metadata: session.metadata || {},
+    });
+  } catch (err) {
+    console.error("[Functions /api/stripe/verify-ecosystem-session] Error:", err);
+    return res.status(500).json({ verified: false, status: "ERROR", error: (err && err.message) || "Verification failed." });
+  }
+});
+
 // Authoritative Backend JSON Resolver for any Digital ID (bypasses client Firestore rules & cold-cache misses)
 app.get("/api/digital-id/:digitalId", async (req, res) => {
   try {

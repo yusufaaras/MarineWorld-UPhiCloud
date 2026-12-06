@@ -793,6 +793,41 @@ export async function createEcosystemStripeCheckoutSession(
   )}`;
 
   const secretKey = getStripeSecretKey();
+  // In browser environments, delegate Stripe Checkout creation to secure backend Cloud Function
+  if (!secretKey && typeof window !== "undefined") {
+    try {
+      const resp = await fetch("/api/stripe/create-ecosystem-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          draftId,
+          organizationName,
+          officialEmail,
+          billingCycle,
+          amountUsd,
+          appBaseUrl: baseUrl,
+        }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data && data.success && data.url) {
+        return {
+          success: true,
+          sessionId: data.sessionId,
+          url: data.url,
+        };
+      }
+      return {
+        success: false,
+        error: data?.error || "Failed to initialize Stripe Checkout session.",
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || "Network error connecting to Stripe checkout backend.",
+      };
+    }
+  }
+
   if (!secretKey) {
     return {
       success: false,
@@ -887,6 +922,40 @@ export async function verifyEcosystemStripeSession(
   }
 
   const secretKey = getStripeSecretKey();
+  if (!secretKey && typeof window !== "undefined") {
+    try {
+      const resp = await fetch(
+        `/api/stripe/verify-ecosystem-session?session_id=${encodeURIComponent(sessionId)}`,
+        { headers: { Accept: "application/json" } }
+      );
+      const data = await resp.json();
+      if (resp.ok && data) {
+        return {
+          verified: Boolean(data.verified),
+          status: data.status || (data.verified ? "PAID" : "UNPAID"),
+          sessionId: data.sessionId || sessionId,
+          amountPaid: data.amountPaid,
+          customerEmail: data.customerEmail,
+          metadata: data.metadata,
+          error: data.error,
+        };
+      }
+      return {
+        verified: false,
+        status: "ERROR",
+        sessionId,
+        error: data?.error || "Could not verify Stripe session.",
+      };
+    } catch (err: any) {
+      return {
+        verified: false,
+        status: "ERROR",
+        sessionId,
+        error: err?.message || "Network error verifying Stripe session.",
+      };
+    }
+  }
+
   if (!secretKey) {
     return {
       verified: false,
