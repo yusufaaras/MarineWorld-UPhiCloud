@@ -321,9 +321,29 @@ export async function resolveCompanyStudioAccessAsync(
   requestedCompanyId?: string
 ): Promise<CompanyStudioAccessResult> {
   const currentAuth = auth || getCurrentAuthSession();
-  const syncResult = resolveCompanyStudioAccess(currentAuth, requestedCompanyId);
+  const lockedKey = currentAuth.uid ? `mw_locked_studio_company_id_${currentAuth.uid}` : "";
+  let lockedCompanyId: string | undefined;
+  if (lockedKey && typeof window !== "undefined") {
+    try {
+      lockedCompanyId = window.localStorage.getItem(lockedKey) || undefined;
+    } catch {}
+  }
+
+  // Strictly prioritize explicit requestedCompanyId -> auth.companyId -> locked session companyId -> activeOrgContext
+  const preferredCompanyId =
+    requestedCompanyId ||
+    currentAuth.companyId ||
+    lockedCompanyId ||
+    (currentAuth.uid ? getActiveOrganizationContext(currentAuth.uid) : undefined);
+
+  const syncResult = resolveCompanyStudioAccess(currentAuth, preferredCompanyId);
 
   if (syncResult.isAllowed && syncResult.companyId) {
+    if (lockedKey && typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(lockedKey, syncResult.companyId);
+      } catch {}
+    }
     return syncResult;
   }
 
@@ -331,21 +351,58 @@ export async function resolveCompanyStudioAccessAsync(
     return syncResult;
   }
 
-  // Attempt Firestore lookup for company records owned by or associated with user
+  // Attempt Firestore lookup for the EXACT preferred company first (prevents cold-reload hijacking by another company sharing the same email!)
   try {
-    if (requestedCompanyId) {
-      const comp = await getCompanyRecord(requestedCompanyId);
+    if (preferredCompanyId) {
+      const comp = await getCompanyRecord(preferredCompanyId);
       if (comp) {
         setActiveOrganizationContext(currentAuth.uid, comp.id);
+        if (lockedKey && typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(lockedKey, comp.id);
+          } catch {}
+        }
         return resolveCompanyStudioAccess(currentAuth, comp.id);
       }
     }
 
     const comps = await findCompaniesByOwnerOrEmail(currentAuth.uid, currentAuth.email);
     if (comps && comps.length > 0) {
-      const activeComp = comps[0];
-      setActiveOrganizationContext(currentAuth.uid, activeComp.id);
-      return resolveCompanyStudioAccess(currentAuth, activeComp.id);
+      const authNameLower = String(currentAuth.displayName || "").trim().toLowerCase();
+      // 1. Exact ID/slug match with preferredCompanyId
+      // 2. Exact displayName/name match with currentAuth.displayName (e.g. MAREX)
+      // 3. Prefer standard Company records over Digital Marine City / Institution hubs
+      const matched =
+        (preferredCompanyId &&
+          comps.find(
+            (c) =>
+              c.id === preferredCompanyId ||
+              c.slug === preferredCompanyId ||
+              c.businessId === preferredCompanyId
+          )) ||
+        (authNameLower &&
+          comps.find((c) => {
+            const cn = String(c.displayName || (c as any).name || c.legalName || "").trim().toLowerCase();
+            return cn === authNameLower;
+          })) ||
+        comps.find((c) => {
+          const ot = String((c as any).organizationType || "").toUpperCase();
+          const cn = String(c.displayName || (c as any).name || "").toLowerCase();
+          return (
+            ot !== "INSTITUTION" &&
+            ot !== "DIGITAL_MARINE_CITY" &&
+            !cn.includes("digital marine city")
+          );
+        }) ||
+        comps[0];
+
+      setActiveOrganizationContext(currentAuth.uid, matched.id);
+      if (lockedKey && typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(lockedKey, matched.id);
+        } catch {}
+      }
+      return resolveCompanyStudioAccess(currentAuth, matched.id);
     }
   } catch (err) {
     console.warn("[StudioService] resolveCompanyStudioAccessAsync Firestore lookup error:", err);
