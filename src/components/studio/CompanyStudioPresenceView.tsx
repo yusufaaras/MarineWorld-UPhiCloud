@@ -7,6 +7,7 @@ import {
   Trash2,
   Edit2,
   Save,
+  Loader2,
   AlertCircle,
   ShieldCheck,
   Globe2,
@@ -238,6 +239,9 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingFacility, setIsSavingFacility] = useState(false);
+  const [facilitySavedFlash, setFacilitySavedFlash] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Load Initial Data
   const loadData = async () => {
@@ -335,6 +339,13 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
     setFormYearEstablished(new Date().getFullYear().toString());
     setFormSectorCityLinks([]);
     setFormMedia([]);
+    setNewMediaUrl("");
+    setNewMediaTitle("");
+    setNewMediaCaption("");
+    setEditingMediaCaptionId(null);
+    setMediaFeedbackMessage(null);
+    setModalError(null);
+    setFacilitySavedFlash(false);
     setIsEditorOpen(true);
   };
 
@@ -357,7 +368,14 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
     setFormOpeningHours(facility.openingHours || facility.operatingHours || "Mon - Fri: 08:30 - 17:30 CET");
     setFormYearEstablished(facility.yearEstablished ? facility.yearEstablished.toString() : "2020");
     setFormSectorCityLinks(facility.sectorCityLinks ? [...facility.sectorCityLinks] : []);
-    setFormMedia(facility.media ? [...facility.media] : []);
+    setFormMedia(Array.isArray(facility.media) ? facility.media.map((m) => ({ ...m })) : []);
+    setNewMediaUrl("");
+    setNewMediaTitle("");
+    setNewMediaCaption("");
+    setEditingMediaCaptionId(null);
+    setMediaFeedbackMessage(null);
+    setModalError(null);
+    setFacilitySavedFlash(false);
     setIsEditorOpen(true);
   };
 
@@ -365,123 +383,141 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
   const handleSaveFacilityForm = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setModalError(null);
 
     if (!formFacilityName.trim()) {
-      setErrorMessage("Facility Name is required.");
+      setActiveEditorTab("identity");
+      setModalError("Facility Name is required.");
       return;
     }
     if (!formFacilityType) {
-      setErrorMessage("Facility Type is required.");
+      setActiveEditorTab("identity");
+      setModalError("Facility Type is required.");
       return;
     }
     if (!formCountry.trim()) {
-      setErrorMessage("Country is required.");
+      setActiveEditorTab("location");
+      setModalError("Country is required.");
       return;
     }
     if (!formCity.trim()) {
-      setErrorMessage("City is required.");
+      setActiveEditorTab("location");
+      setModalError("City / Port Hub is required.");
       return;
     }
     if (!formAddress.trim()) {
-      setErrorMessage("Full physical street address is required.");
-      return;
-    }
-    if (!formOperationalScope.trim()) {
-      setErrorMessage("Operational Scope is required.");
+      setActiveEditorTab("location");
+      setModalError("Full Physical Street Address is required.");
       return;
     }
 
+    const resolvedOperationalScope =
+      formOperationalScope.trim() ||
+      `${formFacilityType} operations in ${formCity.trim() || formCountry.trim()}`;
+
+    const hasExplicitCover = formMedia.some((item) => item.isCover);
     const normalizedMedia: FacilityMediaItem[] = formMedia.map((m, idx) => ({
       ...m,
       image: m.url || m.image,
       url: m.url || m.image,
       sortOrder: idx,
-      isCover: formMedia.some((item) => item.isCover) ? Boolean(m.isCover) : idx === 0,
+      isCover: hasExplicitCover ? Boolean(m.isCover) : idx === 0,
     }));
 
+    setIsSavingFacility(true);
     try {
       if (editingFacilityId) {
-        updatePhysicalFacility(companyId, editingFacilityId, {
-          facilityName: formFacilityName,
+        const updatedFac = updatePhysicalFacility(companyId, editingFacilityId, {
+          facilityName: formFacilityName.trim(),
           facilityType: formFacilityType,
-          country: formCountry,
-          city: formCity,
-          address: formAddress,
-          description: formDescription,
-          operationalScope: formOperationalScope,
-          contactEmail: formContactEmail,
-          contactPhone: formContactPhone,
-          telephone: formContactPhone,
+          country: formCountry.trim(),
+          city: formCity.trim(),
+          address: formAddress.trim(),
+          description: formDescription.trim(),
+          operationalScope: resolvedOperationalScope,
+          contactEmail: formContactEmail.trim(),
+          contactPhone: formContactPhone.trim(),
+          telephone: formContactPhone.trim(),
           status: formStatus,
           operatingStatus: formStatus,
           visibility: formVisibility,
           isHeadquarters: formIsHeadquarters,
-          sectorCityLinks: formSectorCityLinks,
-          openingHours: formOpeningHours,
-          operatingHours: formOpeningHours,
+          sectorCityLinks: [...formSectorCityLinks],
+          openingHours: formOpeningHours.trim(),
+          operatingHours: formOpeningHours.trim(),
           yearEstablished: formYearEstablished,
           media: normalizedMedia,
         });
-        setSuccessMessage(`Facility "${formFacilityName}" updated successfully.`);
+        if (!updatedFac) {
+          throw new Error("Could not locate facility record to update.");
+        }
+        setSuccessMessage(`Facility "${formFacilityName.trim()}" updated successfully.`);
         recordPresenceAudit(
           companyId,
           "FACILITY_UPDATED",
-          editingFacility.id,
+          editingFacilityId,
           {
             next: {
-              name: formFacilityName,
-              city: formCity,
-              country: formCountry,
+              name: formFacilityName.trim(),
+              city: formCity.trim(),
+              country: formCountry.trim(),
               isHeadquarters: formIsHeadquarters,
             },
           },
-          { reason: `Facility ${formFacilityName} updated in Presence Studio` }
+          { reason: `Facility ${formFacilityName.trim()} updated in Presence Studio` }
         ).catch(() => {});
       } else {
         const newFac = addPhysicalFacility(companyId, {
-          facilityName: formFacilityName,
+          facilityName: formFacilityName.trim(),
           facilityType: formFacilityType,
-          country: formCountry,
-          city: formCity,
-          address: formAddress,
-          description: formDescription,
-          operationalScope: formOperationalScope,
-          contactEmail: formContactEmail,
-          contactPhone: formContactPhone,
-          telephone: formContactPhone,
+          country: formCountry.trim(),
+          city: formCity.trim(),
+          address: formAddress.trim(),
+          description: formDescription.trim(),
+          operationalScope: resolvedOperationalScope,
+          contactEmail: formContactEmail.trim(),
+          contactPhone: formContactPhone.trim(),
+          telephone: formContactPhone.trim(),
           status: formStatus,
           operatingStatus: formStatus,
           visibility: formVisibility,
           isHeadquarters: formIsHeadquarters,
           verificationStatus: "VERIFIED",
-          sectorCityLinks: formSectorCityLinks,
-          openingHours: formOpeningHours,
-          operatingHours: formOpeningHours,
+          sectorCityLinks: [...formSectorCityLinks],
+          openingHours: formOpeningHours.trim(),
+          operatingHours: formOpeningHours.trim(),
           yearEstablished: formYearEstablished,
           media: normalizedMedia,
         });
-        setSuccessMessage(`Physical facility "${formFacilityName}" added.`);
+        setSuccessMessage(`Physical facility "${formFacilityName.trim()}" added successfully.`);
         recordPresenceAudit(
           companyId,
           "FACILITY_CREATED",
           newFac.id,
           {
             next: {
-              name: formFacilityName,
-              city: formCity,
-              country: formCountry,
+              name: formFacilityName.trim(),
+              city: formCity.trim(),
+              country: formCountry.trim(),
               isHeadquarters: formIsHeadquarters,
             },
           },
-          { reason: `New facility ${formFacilityName} added in Presence Studio` }
+          { reason: `New facility ${formFacilityName.trim()} added in Presence Studio` }
         ).catch(() => {});
       }
 
       loadData();
-      setIsEditorOpen(false);
-      setTimeout(() => setSuccessMessage(null), 3500);
+      setFacilitySavedFlash(true);
       if (onSaved) onSaved();
+      setTimeout(() => {
+        setIsSavingFacility(false);
+        setFacilitySavedFlash(false);
+        setIsEditorOpen(false);
+      }, 550);
+      setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
+      setIsSavingFacility(false);
+      setModalError(err?.message || "Failed to save facility.");
       setErrorMessage(err?.message || "Failed to save facility.");
     }
   };
@@ -588,11 +624,12 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
 
       setFormMedia((prev) => {
         const hasExistingCover = prev.some((m) => m.isCover);
-        const combined = [...prev, ...newItems];
-        if (!hasExistingCover && combined.length > 0) {
-          combined[0].isCover = true;
-        }
-        return combined.map((m, idx) => ({ ...m, sortOrder: idx }));
+        const combined = [...prev.map((m) => ({ ...m })), ...newItems.map((m) => ({ ...m }))];
+        return combined.map((m, idx) => ({
+          ...m,
+          isCover: hasExistingCover ? Boolean(m.isCover) : idx === 0,
+          sortOrder: idx,
+        }));
       });
 
       setMediaFeedbackMessage({
@@ -1790,7 +1827,7 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
             </div>
 
             {/* Form Content */}
-            <form onSubmit={handleSaveFacilityForm} className="flex-1 overflow-y-auto p-6 space-y-5">
+            <form noValidate onSubmit={handleSaveFacilityForm} className="flex-1 overflow-y-auto p-6 space-y-5">
               {/* TAB 1: IDENTITY & TYPE */}
               {activeEditorTab === "identity" && (
                 <div className="space-y-4">
@@ -2501,12 +2538,21 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
                 </div>
               )}
 
+              {/* Inline Modal Validation / Save Error Banner */}
+              {modalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
               {/* Modal Footer */}
               <div className="pt-4 border-t border-line flex items-center justify-between gap-3">
                 <button
                   type="button"
+                  disabled={isSavingFacility}
                   onClick={() => setIsEditorOpen(false)}
-                  className="px-4 py-2 text-stone hover:text-graphite text-xs font-bold font-mono"
+                  className="px-4 py-2 text-stone hover:text-graphite text-xs font-bold font-mono cursor-pointer disabled:opacity-50"
                 >
                   CANCEL
                 </button>
@@ -2514,10 +2560,29 @@ export const CompanyStudioPresenceView: React.FC<CompanyStudioPresenceViewProps>
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 bg-royal hover:bg-royal/90 text-white rounded-xl text-xs font-bold font-mono uppercase tracking-wider flex items-center gap-1.5 shadow-sm"
+                    disabled={isSavingFacility}
+                    className={`px-5 py-2.5 rounded-xl text-xs font-bold font-mono uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-75 ${
+                      facilitySavedFlash
+                        ? "bg-emerald-600 text-white"
+                        : "bg-royal hover:bg-royal/90 text-white"
+                    }`}
                   >
-                    <Save className="w-4 h-4" />
-                    SAVE FACILITY
+                    {facilitySavedFlash ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>SAVED</span>
+                      </>
+                    ) : isSavingFacility ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>SAVING...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4" />
+                        <span>SAVE FACILITY</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

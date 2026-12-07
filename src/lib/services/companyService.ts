@@ -609,7 +609,10 @@ export function addPhysicalFacility(
   companyId: string,
   facilityData: Omit<PhysicalFacility, "id" | "companyId" | "createdAt" | "updatedAt">
 ): PhysicalFacility {
-  const facilities = getPhysicalFacilities(companyId);
+  const facilities = getPhysicalFacilities(companyId).map((f) => ({
+    ...f,
+    media: Array.isArray(f.media) ? f.media.map((m) => ({ ...m })) : [],
+  }));
 
   // If this new facility is marked as HQ, unmark existing HQs
   if (facilityData.isHeadquarters) {
@@ -620,7 +623,8 @@ export function addPhysicalFacility(
 
   const newFacility: PhysicalFacility = {
     ...facilityData,
-    id: `fac-${companyId}-${Date.now()}`,
+    media: Array.isArray(facilityData.media) ? facilityData.media.map((m) => ({ ...m })) : [],
+    id: `fac-${companyId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     companyId,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -670,7 +674,10 @@ export function updatePhysicalFacility(
   facilityId: string,
   updates: Partial<PhysicalFacility>
 ): PhysicalFacility | undefined {
-  const facilities = getPhysicalFacilities(companyId);
+  const facilities = getPhysicalFacilities(companyId).map((f) => ({
+    ...f,
+    media: Array.isArray(f.media) ? f.media.map((m) => ({ ...m })) : [],
+  }));
   const index = facilities.findIndex((f) => f.id === facilityId);
   if (index === -1) return undefined;
 
@@ -684,6 +691,9 @@ export function updatePhysicalFacility(
   facilities[index] = {
     ...facilities[index],
     ...updates,
+    media: Array.isArray(updates.media)
+      ? updates.media.map((m) => ({ ...m }))
+      : facilities[index].media,
     updatedAt: new Date().toISOString(),
   };
 
