@@ -257,8 +257,21 @@ export const CompanyStudioShell: React.FC<CompanyStudioShellProps> = ({
           if (isMounted) {
             setRefreshKey((k) => k + 1);
           }
-        });
+        }).catch(() => {});
       }
+    }).catch((err) => {
+      console.warn("[CompanyStudioShell] resolveCompanyStudioAccessAsync error:", err);
+      if (!isMounted) return;
+      const fallbackCompId =
+        requestedCompanyId ||
+        auth.companyId ||
+        (auth.email?.startsWith("setup.") ? auth.email.replace("setup.", "").split("@")[0] : "");
+      setAccessResult({
+        status: fallbackCompId ? "ACTIVE" : "NO_COMPANY_MEMBERSHIP",
+        isAllowed: Boolean(fallbackCompId),
+        companyId: fallbackCompId || undefined,
+        denialReason: fallbackCompId ? undefined : "Could not resolve company workspace. Please sign in again.",
+      });
     });
 
     return () => {

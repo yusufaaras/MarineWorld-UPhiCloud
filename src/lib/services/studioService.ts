@@ -329,12 +329,21 @@ export async function resolveCompanyStudioAccessAsync(
     } catch {}
   }
 
+  const activeOrgCtx = currentAuth.uid ? getActiveOrganizationContext(currentAuth.uid) : null;
+  const activeOrgCompanyId =
+    typeof activeOrgCtx === "string"
+      ? activeOrgCtx
+      : (activeOrgCtx as any)?.companyId || (activeOrgCtx as any)?.organizationId || undefined;
+
+  const toCleanId = (v: unknown): string | undefined =>
+    typeof v === "string" && v.trim() ? v.trim() : undefined;
+
   // Strictly prioritize explicit requestedCompanyId -> auth.companyId -> locked session companyId -> activeOrgContext
   const preferredCompanyId =
-    requestedCompanyId ||
-    currentAuth.companyId ||
-    lockedCompanyId ||
-    (currentAuth.uid ? getActiveOrganizationContext(currentAuth.uid) : undefined);
+    toCleanId(requestedCompanyId) ||
+    toCleanId(currentAuth.companyId) ||
+    toCleanId(lockedCompanyId) ||
+    toCleanId(activeOrgCompanyId);
 
   const syncResult = resolveCompanyStudioAccess(currentAuth, preferredCompanyId);
 

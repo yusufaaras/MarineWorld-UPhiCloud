@@ -120,6 +120,11 @@ export function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
         if (comp) {
           clearEcosystemSessionToken();
           setActiveOrganizationContext(auth.uid, comp.id);
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem(`mw_locked_studio_company_id_${auth.uid}`, comp.id);
+            } catch {}
+          }
           setActiveOrgId(comp.id);
 
           if (comp.lifecycleStatus === "ACTIVE" || comp.status === "ACTIVE" || comp.onboardingCompleted || comp.isReserved) {

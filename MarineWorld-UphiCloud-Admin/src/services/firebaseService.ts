@@ -2688,8 +2688,30 @@ export async function createReservedCompany(data: {
   const now = new Date().toISOString();
 
   let reservationCode = (data.reservationCode || "").trim().toUpperCase();
-  if (!reservationCode || reservationCode.length !== 6) {
-    reservationCode = generateUniqueReservationCode();
+  const usedCodes = new Set(
+    reservedCompaniesCache
+      .map((c) => (c.reservationCode || "").trim().toUpperCase())
+      .filter(Boolean)
+  );
+  if (!reservationCode || reservationCode.length !== 6 || usedCodes.has(reservationCode)) {
+    // If numeric 6-digit code is already taken, bump sequentially within its block
+    const parsedNum = /^\d{6}$/.test(reservationCode) ? parseInt(reservationCode, 10) : NaN;
+    if (!isNaN(parsedNum) && parsedNum >= 100000 && parsedNum <= 999999) {
+      let candidate = parsedNum + 1;
+      while (candidate <= 999999 && usedCodes.has(String(candidate).padStart(6, "0"))) {
+        candidate += 1;
+      }
+      reservationCode =
+        candidate <= 999999
+          ? String(candidate).padStart(6, "0")
+          : generateUniqueReservationCode();
+    } else {
+      let nextCode = generateUniqueReservationCode();
+      while (usedCodes.has(nextCode)) {
+        nextCode = generateUniqueReservationCode();
+      }
+      reservationCode = nextCode;
+    }
   }
 
   const businessTwinUrl = `https://marineworld.city/${cleanSlug}`;
@@ -2779,6 +2801,29 @@ export async function createReservedCompany(data: {
 
 
 
+
+export async function fixDuplicateReservedCompanyCodes(
+  updates: Array<{ id: string; reservationCode: string }>
+): Promise<void> {
+  if (!updates || updates.length === 0) return;
+  const now = new Date().toISOString();
+  const batch = writeBatch(db);
+  for (const item of updates) {
+    const cleanCode = (item.reservationCode || "").trim().toUpperCase();
+    if (!item.id || !cleanCode) continue;
+    batch.set(
+      doc(db, COLL_RESERVED_COMPANIES, item.id),
+      { reservationCode: cleanCode, updatedAt: now },
+      { merge: true }
+    );
+    batch.set(
+      doc(db, COLL_COMPANIES, item.id),
+      { reservationCode: cleanCode, updatedAt: now },
+      { merge: true }
+    );
+  }
+  await batch.commit();
+}
 
 export async function deleteReservedCompany(id: string): Promise<void> {
   await deleteDoc(doc(db, COLL_RESERVED_COMPANIES, id));

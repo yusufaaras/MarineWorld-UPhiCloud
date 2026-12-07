@@ -36,6 +36,7 @@ import type {
 import {
   fetchSectorCities,
   generateUniqueReservationCode,
+  fixDuplicateReservedCompanyCodes,
 } from "../services/firebaseService";
 import {
   SECTOR_CITIES as STATIC_SECTOR_CITIES,
@@ -169,6 +170,40 @@ export const suggestNextCollectionCode = (
   return String(max + 10000).padStart(6, "0");
 };
 
+export const suggestNextUniqueCompanyCode = (
+  col: ReservedCompanyCollection | null,
+  existingCompanies: ReservedCompany[],
+  extraUsedCodes?: Set<string>
+): string => {
+  const usedCodes = new Set<string>();
+  existingCompanies.forEach((c) => {
+    const code = (c.reservationCode || "").trim().toUpperCase();
+    if (code) usedCodes.add(code);
+  });
+  if (extraUsedCodes) {
+    extraUsedCodes.forEach((c) => usedCodes.add(c.trim().toUpperCase()));
+  }
+
+  const baseRaw = (col?.collectionCode || "").trim();
+  const baseNum = /^\d{6}$/.test(baseRaw) ? parseInt(baseRaw, 10) : NaN;
+  if (!isNaN(baseNum) && baseNum >= 100000 && baseNum <= 990000) {
+    for (let offset = 1; offset <= 9999; offset++) {
+      const candidate = String(baseNum + offset).padStart(6, "0");
+      if (!usedCodes.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  let randomCode = generateUniqueReservationCode();
+  let guard = 0;
+  while (usedCodes.has(randomCode) && guard < 100) {
+    randomCode = generateUniqueReservationCode();
+    guard += 1;
+  }
+  return randomCode;
+};
+
 export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollectionsPageProps> = ({
   collections,
   companies,
@@ -184,6 +219,7 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
   const [collectionSearchQuery, setCollectionSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "RESERVED" | "CLAIMED">("ALL");
+  const [isFixingDuplicateCodes, setIsFixingDuplicateCodes] = useState(false);
 
   // Sync selected collection with URL parameter for shareability and persistence
   useEffect(() => {
@@ -317,6 +353,64 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
     });
     return list;
   }, [activeCollection, companyMap]);
+
+  // Detect duplicate or missing reservation codes inside the active collection
+  const duplicateCodeCompanies = useMemo(() => {
+    const counts = new Map<string, number>();
+    activeCollectionCompanies.forEach((c) => {
+      const code = (c.reservationCode || "").trim().toUpperCase();
+      if (code) counts.set(code, (counts.get(code) || 0) + 1);
+    });
+    return activeCollectionCompanies.filter((c) => {
+      const code = (c.reservationCode || "").trim().toUpperCase();
+      return !code || (counts.get(code) || 0) > 1;
+    });
+  }, [activeCollectionCompanies]);
+
+  const handleFixDuplicateCodes = async () => {
+    if (!activeCollection || duplicateCodeCompanies.length === 0) return;
+    if (
+      !window.confirm(
+        `Bu koleksiyonda aynı veya eksik koda sahip ${duplicateCodeCompanies.length} firma tespit edildi. Her birine benzersiz 6 haneli rezervasyon kodu atansın mı?`
+      )
+    ) {
+      return;
+    }
+    setIsFixingDuplicateCodes(true);
+    try {
+      const assignedCodes = new Set<string>();
+      const seenCodesInCollection = new Set<string>();
+      const updates: Array<{ id: string; reservationCode: string }> = [];
+      const baseColCode = (activeCollection.collectionCode || "").trim().toUpperCase();
+
+      // Keep already-unique codes intact; assign new unique codes to duplicates/missing/base-code collisions
+      activeCollectionCompanies.forEach((c) => {
+        const currentCode = (c.reservationCode || "").trim().toUpperCase();
+        const isDuplicate = duplicateCodeCompanies.some((d) => d.id === c.id);
+        if (!isDuplicate && currentCode) {
+          seenCodesInCollection.add(currentCode);
+          return;
+        }
+        // If this is the first occurrence of a non-base duplicate code, keep it; otherwise assign fresh unique code
+        if (currentCode && currentCode !== baseColCode && !seenCodesInCollection.has(currentCode)) {
+          seenCodesInCollection.add(currentCode);
+          return;
+        }
+        const nextCode = suggestNextUniqueCompanyCode(activeCollection, companies, assignedCodes);
+        assignedCodes.add(nextCode);
+        seenCodesInCollection.add(nextCode);
+        updates.push({ id: c.id, reservationCode: nextCode });
+      });
+
+      if (updates.length > 0) {
+        await fixDuplicateReservedCompanyCodes(updates);
+      }
+    } catch (err: any) {
+      alert("Kodlar güncellenirken hata oluştu: " + (err?.message || ""));
+    } finally {
+      setIsFixingDuplicateCodes(false);
+    }
+  };
 
   // Filtered companies inside the active collection based on in-collection search & status filter
   const displayedCollectionCompanies = useMemo(() => {
@@ -485,7 +579,7 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
 
   // Open Direct New Company in Collection Modal
   const openNewCompanyModal = (col: ReservedCompanyCollection) => {
-    const code = col.collectionCode?.trim() || "100000";
+    const code = suggestNextUniqueCompanyCode(col, companies);
     setTargetCollectionForCompany(col);
     setDisplayName("");
     setLegalName("");
@@ -498,7 +592,7 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
     setSetupEmail(buildDemoSetupEmail("company", "", code));
     setSetupPassword("Marine#2026!");
     setReservationCode(code);
-    setNotes(`Koleksiyon: ${col.name} [${code}]`);
+    setNotes(`Koleksiyon: ${col.name} [${col.collectionCode || code}]`);
     setCompanyModalError(null);
     setIsNewCompanyModalOpen(true);
   };
@@ -516,7 +610,14 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
     }
 
     const selectedCity = availableCities.find((c) => c.id === sectorCityId) || availableCities[0];
-    const finalCode = (companyCode.trim() || reservationCode.trim() || targetCollectionForCompany.collectionCode || "100000").toUpperCase();
+    const requestedCode = (companyCode.trim() || reservationCode.trim()).toUpperCase();
+    const isCodeTaken = companies.some(
+      (c) => (c.reservationCode || "").trim().toUpperCase() === requestedCode
+    );
+    const finalCode =
+      !requestedCode || requestedCode.length !== 6 || isCodeTaken
+        ? suggestNextUniqueCompanyCode(targetCollectionForCompany, companies)
+        : requestedCode;
     const finalEmail = setupEmail.trim().toLowerCase() || buildDemoSetupEmail(accountEmailType, cleanSlug, finalCode);
     setIsSubmittingCompany(true);
     try {
@@ -999,6 +1100,31 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
                 </button>
               </div>
             </div>
+
+            {/* Duplicate Reservation Code Warning & 1-Click Fix Banner */}
+            {duplicateCodeCompanies.length > 0 && (
+              <div className="px-4 sm:px-6 py-3 bg-amber-50 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-amber-950">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <p className="text-xs font-semibold">
+                    Bu koleksiyonda <strong>{duplicateCodeCompanies.length} firmada</strong> aynı veya eksik rezervasyon kodu tespit edildi. Her firmaya benzersiz 6 haneli kod atayabilirsiniz.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isFixingDuplicateCodes}
+                  onClick={handleFixDuplicateCodes}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {isFixingDuplicateCodes
+                      ? "Kodlar Güncelleniyor..."
+                      : `Tekrarlanan Kodları Benzersiz Yap (${duplicateCodeCompanies.length})`}
+                  </span>
+                </button>
+              </div>
+            )}
 
             {/* In-Collection Search and Filter Row */}
             <div className="p-4 sm:px-6 bg-white border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2035,14 +2161,14 @@ export const ReservedCompanyCollectionsPage: React.FC<ReservedCompanyCollections
                   {targetCollectionForCompany.collectionCode && (
                     <button
                       type="button"
-                      onClick={() => handleCompanyCodeChange(targetCollectionForCompany.collectionCode!)}
-                      className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded-md border transition cursor-pointer ${
-                        companyCode === targetCollectionForCompany.collectionCode
-                          ? "bg-cyan-500 text-slate-950 border-cyan-400"
-                          : "bg-white/10 text-cyan-300 border-white/20 hover:bg-white/20"
-                      }`}
+                      onClick={() =>
+                        handleCompanyCodeChange(
+                          suggestNextUniqueCompanyCode(targetCollectionForCompany, companies)
+                        )
+                      }
+                      className="px-2 py-0.5 text-[10px] font-mono font-bold rounded-md border bg-cyan-500/20 text-cyan-300 border-cyan-400/40 hover:bg-cyan-500/30 transition cursor-pointer"
                     >
-                      Koleksiyon ({targetCollectionForCompany.collectionCode})
+                      Sıradaki Benzersiz Kod ({suggestNextUniqueCompanyCode(targetCollectionForCompany, companies)})
                     </button>
                   )}
                   {["100000", "110000", "120000", "130000", "200000"].map((preset) => (
