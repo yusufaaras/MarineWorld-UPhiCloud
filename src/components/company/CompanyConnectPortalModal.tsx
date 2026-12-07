@@ -196,30 +196,42 @@ export function CompanyConnectPortalModal({
   company,
   primaryCity,
   parentDomain,
+  previewContacts,
 }: {
   isOpen: boolean;
   onClose: () => void;
   company: CompanyProfile;
   primaryCity?: SectorCity;
   parentDomain?: IndustryDomainEntity;
+  previewContacts?: CompanyContactsPackage;
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectedStaff, setSelectedStaff] = useState<StaffMemberInfo | null>(null);
   const [isShareCompanyOpen, setIsShareCompanyOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
-  // Dynamic contacts package synced with Studio
+  // Dynamic contacts package synced with Studio (uses live previewContacts when provided)
   const [contactsPkg, setContactsPkg] = useState<CompanyContactsPackage>(() =>
-    getCompanyContacts(company)
+    previewContacts || getCompanyContacts(company)
   );
 
   useEffect(() => {
+    if (previewContacts) {
+      setContactsPkg(previewContacts);
+      return;
+    }
     setContactsPkg(getCompanyContacts(company));
     const unsubscribe = subscribeCompanyContacts(company.id || "company", (updated) => {
       setContactsPkg(updated);
     });
     return () => unsubscribe();
-  }, [company.id, company]);
+  }, [company.id, company, previewContacts]);
+
+  useEffect(() => {
+    setSelectedStaff(null);
+    setIsShareCompanyOpen(false);
+    setLogoError(false);
+  }, [company.id, isOpen]);
 
   // Close on Escape key
   useEffect(() => {

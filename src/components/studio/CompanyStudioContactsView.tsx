@@ -399,7 +399,11 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => setIsLiveModalOpen(true)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsLiveModalOpen(true);
+              }}
               className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-line bg-white hover:bg-canvas text-xs font-bold text-graphite transition shadow-2xs cursor-pointer min-h-[40px]"
             >
               <Eye className="w-4 h-4 text-royal" />
@@ -976,7 +980,11 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
                 {/* Open Modal Fullscreen Button */}
                 <button
                   type="button"
-                  onClick={() => setIsLiveModalOpen(true)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsLiveModalOpen(true);
+                  }}
                   className="w-full py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
                 >
                   <Eye className="w-4 h-4 text-royal-light" />
@@ -1389,9 +1397,11 @@ export const CompanyStudioContactsView: React.FC<CompanyStudioContactsViewProps>
 
       {/* FULL LIVE PUBLIC MODAL PREVIEW */}
       <CompanyConnectPortalModal
+        key={canonicalCompany.id || companyId}
         isOpen={isLiveModalOpen}
         onClose={() => setIsLiveModalOpen(false)}
         company={canonicalCompany as any}
+        previewContacts={data}
       />
     </div>
   );
