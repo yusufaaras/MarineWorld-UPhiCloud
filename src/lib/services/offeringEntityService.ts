@@ -212,22 +212,23 @@ export function resolveVesselDigitalIdInfo(
     sanitizePortCandidate(offering?.registeredPort) ||
     sanitizePortCandidate((company as any)?.headquartersCity) ||
     sanitizePortCandidate((company as any)?.city) ||
-    "Bodrum";
-  const portSlug =
-    portName
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/ı/g, "i")
-      .replace(/ğ/g, "g")
-      .replace(/ü/g, "u")
-      .replace(/ş/g, "s")
-      .replace(/ö/g, "o")
-      .replace(/ç/g, "c")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "bodrum";
+    "";
+  const portSlug = portName
+    ? portName
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/ı/g, "i")
+        .replace(/ğ/g, "g")
+        .replace(/ü/g, "u")
+        .replace(/ş/g, "s")
+        .replace(/ö/g, "o")
+        .replace(/ç/g, "c")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+    : "";
 
-  const displayBadge = `${typeLabel} | ${portName.toUpperCase()}`;
+  const displayBadge = portName ? `${typeLabel} | ${portName.toUpperCase()}` : typeLabel;
   const routePath = `/digital-id/${digitalId}`;
 
   return {

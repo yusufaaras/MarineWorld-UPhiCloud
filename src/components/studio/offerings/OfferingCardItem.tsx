@@ -501,10 +501,10 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
               return (
                 <span
                   translate="no"
-                  className="notranslate inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-mono font-bold border bg-emerald-50 text-emerald-800 border-emerald-200 uppercase tracking-wider"
-                  title={`Dynamic Asset ID: ${vInfo.displayBadge} (${vInfo.routePath})`}
+                  className="notranslate inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-mono font-bold border bg-emerald-50 text-emerald-800 border-emerald-200 tracking-normal"
+                  title={`Digital ID: ${vInfo.digitalId} (${vInfo.routePath})`}
                 >
-                  <span>{vInfo.displayBadge}</span>
+                  <span>Digital ID: {vInfo.digitalId}</span>
                 </span>
               );
             })()}
@@ -587,9 +587,9 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
             </div>
           )}
 
-          {/* 1-Click 3-Tier Regional Ecosystem Syndication (Single Record -> YACHT ID / GO·CHARTER / CO·BROKERAGE) */}
+          {/* 1-Click 3-Tier Regional Ecosystem Syndication (Single Record -> Digital ID / GO·CHARTER / CO·BROKERAGE) */}
           {!isPassiveByPlanLimit && !isArchived && onToggleRegionalChannel && (() => {
-            const portLabel = (offering.registeredPort || "BODRUM").split(",")[0].trim().toUpperCase() || "BODRUM";
+            const portLabel = (offering.registeredPort || "").split(",")[0].trim().toUpperCase();
             const charterOn = Boolean(offering.charterEnabled);
             const brokerageOn = Boolean(offering.brokerageEnabled);
             return (
@@ -598,8 +598,8 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
                 className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-2 space-y-1.5"
               >
                 <div className="flex items-center justify-between text-[9.5px] font-mono font-bold uppercase tracking-wider text-slate-500">
-                  <span>1-CLICK ECOSYSTEM SYNC · {portLabel}</span>
-                  <span className="text-emerald-700">YACHT ID SEALED</span>
+                  <span>{portLabel ? `1-CLICK ECOSYSTEM SYNC · ${portLabel}` : "1-CLICK ECOSYSTEM SYNC"}</span>
+                  <span className="text-emerald-700">DIGITAL ID SEALED</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
