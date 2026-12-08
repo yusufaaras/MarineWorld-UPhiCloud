@@ -38,6 +38,9 @@ import {
   AlertTriangle,
   Edit2,
   Settings,
+  LayoutGrid,
+  List,
+  ChevronLeft,
 } from "lucide-react";
 import { ShareProtocolModal } from "@/components/company/ShareProtocolModal";
 import { openOrDownloadStorageUrl } from "@/lib/services/storageService";
@@ -389,6 +392,62 @@ export function PublicOrganizationProfile({
   }, [liveRegistryOrg?.slug, organization.slug, organizationProp.id, isEmbeddedPreview]);
 
   const [brokerageFilter, setBrokerageFilter] = useState<"ALL" | "PUBLIC" | "BROKER_NETWORK">("ALL");
+  const [charterCategory, setCharterCategory] = useState<"ALL" | "MOTOR_YACHT" | "SAILING_YACHT" | "CATAMARAN" | "BOAT_VESSEL">("ALL");
+  const [charterSearch, setCharterSearch] = useState("");
+  const [charterViewMode, setCharterViewMode] = useState<"CARDS" | "LIST">("CARDS");
+  const [charterExpanded, setCharterExpanded] = useState(false);
+  const [charterPage, setCharterPage] = useState(1);
+
+  const [brokerageCategory, setBrokerageCategory] = useState<"ALL" | "MOTOR_YACHT" | "SAILING_YACHT" | "CATAMARAN" | "BOAT_VESSEL">("ALL");
+  const [brokerageSearch, setBrokerageSearch] = useState("");
+  const [brokerageViewMode, setBrokerageViewMode] = useState<"CARDS" | "LIST">("CARDS");
+  const [brokerageExpanded, setBrokerageExpanded] = useState(false);
+  const [brokeragePage, setBrokeragePage] = useState(1);
+
+  const resolveOfferingCoverImage = (offering: any): string => {
+    const candidates = [
+      offering?.coverImage,
+      offering?.primaryImage,
+      offering?.imageUrl,
+      Array.isArray(offering?.images) ? offering.images[0] : null,
+      Array.isArray(offering?.gallery) ? offering.gallery[0] : null,
+      Array.isArray(offering?.media) ? offering.media.find((m: any) => m?.url)?.url : null,
+      Array.isArray(offering?.mediaReferences) ? offering.mediaReferences.find((m: any) => m?.url)?.url : null,
+    ];
+    for (const c of candidates) {
+      if (typeof c === "string" && c.trim().length > 4) return c.trim();
+    }
+    return "";
+  };
+
+  const classifyVesselUnitKey = (
+    offering: any,
+    idInfo: any
+  ): "MOTOR_YACHT" | "SAILING_YACHT" | "CATAMARAN" | "BOAT_VESSEL" => {
+    const haystack = [
+      offering?.vesselType,
+      idInfo?.vesselType,
+      offering?.category,
+      offering?.name,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toUpperCase();
+    if (haystack.includes("CATAMARAN") || haystack.includes("MULTIHULL")) return "CATAMARAN";
+    if (haystack.includes("SAIL") || haystack.includes("GULET") || haystack.includes("SLOOP") || haystack.includes("KETCH")) return "SAILING_YACHT";
+    if (
+      haystack.includes("BOAT ID") ||
+      haystack.includes("VESSEL ID") ||
+      haystack.includes("TENDER") ||
+      haystack.includes("DAYBOAT") ||
+      haystack.includes("RIB") ||
+      haystack.includes("WORKBOAT") ||
+      haystack.includes("COMMERCIAL")
+    ) {
+      return "BOAT_VESSEL";
+    }
+    return "MOTOR_YACHT";
+  };
 
   const handleTabChange = (tab: PublicOrgTab) => {
     setActiveTab(tab);
@@ -1933,35 +1992,75 @@ export function PublicOrganizationProfile({
               .map((o) => ({ offering: o, company: comp, idInfo: resolveVesselDigitalIdInfo(o, comp) }));
           });
 
-          const charterUnits = [
+          const charterUnits: Array<{
+            key: "MOTOR_YACHT" | "SAILING_YACHT" | "CATAMARAN" | "BOAT_VESSEL";
+            shortLabel: string;
+            title: string;
+            subtitle: string;
+          }> = [
             {
-              key: "MOTOR_CHARTER",
-              title: `MOTOR YACHT CHARTER | ${regionUpper}`,
-              subtitle: "Daily & Weekly Motor Yacht Charter Showcase",
-              desc: "Crewed luxury motor yachts & superyachts synced directly from verified YACHT ID technical passports.",
+              key: "MOTOR_YACHT",
+              shortLabel: "Motor Yacht",
+              title: `MOTOR YACHT | ${regionUpper}`,
+              subtitle: "Crewed luxury motor yachts & superyachts",
             },
             {
-              key: "SAILING_CHARTER",
-              title: `SAILING CHARTER | ${regionUpper}`,
-              subtitle: "Sailing Yacht, Bareboat & Skippered Charter",
-              desc: "Performance cruisers, classic sailing yachts, and blue-voyage gulets operating out of regional marinas.",
+              key: "SAILING_YACHT",
+              shortLabel: "Sailing Yacht",
+              title: `SAILING YACHT | ${regionUpper}`,
+              subtitle: "Sailing yachts, bareboat & blue-voyage gulets",
             },
             {
-              key: "CATAMARAN_CHARTER",
-              title: `CATAMARAN CHARTER | ${regionUpper}`,
-              subtitle: "Catamaran Fleet & Weekly Charter",
-              desc: "High-demand multihull charter fleet with real-time OKF layout, cabin, and equipment specs.",
+              key: "CATAMARAN",
+              shortLabel: "Catamaran",
+              title: `CATAMARAN | ${regionUpper}`,
+              subtitle: "Multihull & weekly charter fleet",
             },
             {
-              key: "DAYBOAT_CHARTER",
+              key: "BOAT_VESSEL",
+              shortLabel: "Dayboat & Tender",
               title: `DAYBOAT & TENDER | ${regionUpper}`,
-              subtitle: "Dayboat, Chase Boat & VIP Transfer",
-              desc: "Express dayboats, luxury tenders, and VIP bay-to-bay transfer vessels.",
+              subtitle: "Dayboats, chase boats & VIP transfers",
             },
           ];
 
+          const enrichedCharter = syncedCharterVessels.map((item) => ({
+            ...item,
+            unitKey: classifyVesselUnitKey(item.offering, item.idInfo),
+            coverImage: resolveOfferingCoverImage(item.offering),
+          }));
+
+          const charterCountsByUnit: Record<string, number> = {
+            ALL: enrichedCharter.length,
+            MOTOR_YACHT: enrichedCharter.filter((v) => v.unitKey === "MOTOR_YACHT").length,
+            SAILING_YACHT: enrichedCharter.filter((v) => v.unitKey === "SAILING_YACHT").length,
+            CATAMARAN: enrichedCharter.filter((v) => v.unitKey === "CATAMARAN").length,
+            BOAT_VESSEL: enrichedCharter.filter((v) => v.unitKey === "BOAT_VESSEL").length,
+          };
+
+          const qCharter = charterSearch.trim().toLowerCase();
+          const filteredCharter = enrichedCharter.filter((item) => {
+            if (charterCategory !== "ALL" && item.unitKey !== charterCategory) return false;
+            if (!qCharter) return true;
+            return (
+              item.offering.name?.toLowerCase().includes(qCharter) ||
+              item.company.name?.toLowerCase().includes(qCharter) ||
+              item.idInfo.digitalId?.toLowerCase().includes(qCharter) ||
+              item.offering.category?.toLowerCase().includes(qCharter)
+            );
+          });
+
+          const charterInitialLimit = charterViewMode === "CARDS" ? 6 : 8;
+          const charterPageSize = charterViewMode === "CARDS" ? 12 : 16;
+          const charterTotalPages = Math.max(1, Math.ceil(filteredCharter.length / charterPageSize));
+          const safeCharterPage = Math.min(charterPage, charterTotalPages);
+          const visibleCharter = charterExpanded
+            ? filteredCharter.slice((safeCharterPage - 1) * charterPageSize, safeCharterPage * charterPageSize)
+            : filteredCharter.slice(0, charterInitialLimit);
+          const selectedCharterUnitObj = charterUnits.find((u) => u.key === charterCategory);
+
           return (
-            <div className="space-y-6 animate-in fade-in duration-150">
+            <div className="space-y-5 animate-in fade-in duration-150">
               <div className="bg-white rounded-3xl border border-line p-6 sm:p-7 shadow-xs space-y-5">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1.5 max-w-2xl">
@@ -2014,71 +2113,302 @@ export function PublicOrganizationProfile({
                 </div>
               </div>
 
-              {syncedCharterVessels.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-extrabold text-graphite uppercase tracking-wider">
-                    Live OKF-Synced Charter Vessels ({syncedCharterVessels.length})
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {syncedCharterVessels.map(({ offering, company, idInfo }) => (
+              {/* Compact Interactive 4-Unit Regional Sub-Registry Bar */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {charterUnits.map((unit) => {
+                  const isSelected = charterCategory === unit.key;
+                  const count = charterCountsByUnit[unit.key] || 0;
+                  return (
+                    <button
+                      key={unit.key}
+                      type="button"
+                      onClick={() => {
+                        setCharterCategory(isSelected ? "ALL" : unit.key);
+                        setCharterPage(1);
+                      }}
+                      className={`text-left rounded-2xl border p-3.5 transition cursor-pointer flex flex-col justify-between gap-2 ${
+                        isSelected
+                          ? "bg-sky-50/80 border-sky-500 ring-1 ring-sky-500/30 shadow-xs"
+                          : "bg-white border-line hover:border-sky-300 hover:shadow-xs"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-bold uppercase text-sky-800 bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded">
+                          <Compass className="w-2.5 h-2.5" />
+                          <span>GO·CHARTER</span>
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono font-extrabold px-2 py-0.5 rounded-full ${
+                            count > 0
+                              ? "bg-sky-600 text-white"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </div>
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                          {unit.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {unit.subtitle}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Live OKF-Synced Charter Showcase with Search, View Mode & Show-All / Pagination */}
+              <div className="bg-white rounded-3xl border border-line p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xs sm:text-sm font-extrabold text-graphite uppercase tracking-wider">
+                      Live OKF-Synced Charter Fleet ({filteredCharter.length})
+                    </h3>
+                    {charterCategory !== "ALL" && selectedCharterUnitObj && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCharterCategory("ALL");
+                          setCharterPage(1);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[11px] font-bold hover:bg-sky-200 transition cursor-pointer"
+                      >
+                        <span>{selectedCharterUnitObj.shortLabel}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 sm:flex-initial">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={charterSearch}
+                        onChange={(e) => {
+                          setCharterSearch(e.target.value);
+                          setCharterPage(1);
+                        }}
+                        placeholder="Search yacht, operator, mw-..."
+                        className="w-full sm:w-56 pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/60">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCharterViewMode("CARDS");
+                          setCharterPage(1);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          charterViewMode === "CARDS"
+                            ? "bg-white text-sky-700 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                        title="Card Grid View"
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <span>Cards</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCharterViewMode("LIST");
+                          setCharterPage(1);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          charterViewMode === "LIST"
+                            ? "bg-white text-sky-700 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                        title="Compact Fleet List View"
+                      >
+                        <List className="w-3.5 h-3.5" />
+                        <span>List</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {filteredCharter.length === 0 ? (
+                  <div className="py-8 px-4 rounded-2xl bg-slate-50/70 border border-dashed border-slate-200 text-center space-y-2.5">
+                    <div className="text-xs font-bold text-slate-700">
+                      {selectedCharterUnitObj
+                        ? `No live synced charter vessels in ${selectedCharterUnitObj.title} yet.`
+                        : "No matching charter vessels found."}
+                    </div>
+                    <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                      Operators can activate GO·CHARTER in 1 click from their sealed YACHT ID record in Company Studio, or request fleet onboarding below.
+                    </p>
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      {charterCategory !== "ALL" && (
+                        <button
+                          type="button"
+                          onClick={() => setCharterCategory("ALL")}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
+                        >
+                          Show All Categories ({enrichedCharter.length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInquiryModalTitle(
+                            `${selectedCharterUnitObj?.title || `GO·CHARTER | ${regionUpper}`} — Charter Inquiry`
+                          );
+                          setInquirySubmitted(false);
+                          setInquiryModalOpen(true);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        Inquire / Sync Vessel
+                      </button>
+                    </div>
+                  </div>
+                ) : charterViewMode === "CARDS" ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {visibleCharter.map(({ offering, company, idInfo, coverImage }) => (
                       <a
                         key={offering.id}
                         href={idInfo.routePath}
-                        className="bg-white rounded-2xl border border-line hover:border-sky-400 hover:shadow-md transition p-5 flex flex-col justify-between gap-3"
+                        className="group bg-white rounded-2xl border border-line hover:border-sky-400 hover:shadow-md transition overflow-hidden flex flex-col justify-between"
                       >
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                              GO·CHARTER · {idInfo.portName.toUpperCase()}
-                            </span>
-                            <span className="text-[10px] font-mono text-slate-400">{idInfo.digitalId}</span>
+                        {coverImage && (
+                          <div className="h-36 w-full bg-slate-100 overflow-hidden relative">
+                            <img
+                              src={coverImage}
+                              alt={offering.name}
+                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                              loading="lazy"
+                            />
+                            {offering.price && (
+                              <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-slate-900/85 text-white text-[10.5px] font-mono font-bold backdrop-blur-xs">
+                                {offering.price}
+                              </span>
+                            )}
                           </div>
-                          <h4 className="text-base font-extrabold text-slate-900">{offering.name}</h4>
-                          <p className="text-xs text-slate-600 line-clamp-2">
-                            {offering.shortDescription || "Verified OKF technical passport synced to GO·CHARTER."}
-                          </p>
+                        )}
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-2.5">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 truncate">
+                                GO·CHARTER · {idInfo.portName.toUpperCase()}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400 shrink-0">{idInfo.digitalId}</span>
+                            </div>
+                            <h4 className="text-sm font-extrabold text-slate-900 line-clamp-1 group-hover:text-sky-700 transition">
+                              {offering.name}
+                            </h4>
+                            <p className="text-xs text-slate-600 line-clamp-2">
+                              {offering.shortDescription || "Verified OKF technical passport synced to GO·CHARTER."}
+                            </p>
+                          </div>
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-sky-700">
+                            <span className="truncate">{company.name}</span>
+                            <span className="inline-flex items-center gap-1 shrink-0">
+                              View Dossier <ArrowRight className="w-3.5 h-3.5" />
+                            </span>
+                          </div>
                         </div>
-                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-sky-700">
-                          <span>{company.name}</span>
-                          <span className="inline-flex items-center gap-1">
-                            View Dossier <ArrowRight className="w-3.5 h-3.5" />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                    {visibleCharter.map(({ offering, company, idInfo, coverImage, unitKey }) => (
+                      <a
+                        key={offering.id}
+                        href={idInfo.routePath}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-sky-50/40 transition"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {coverImage ? (
+                            <img
+                              src={coverImage}
+                              alt={offering.name}
+                              className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-12 h-9 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center shrink-0">
+                              <Compass className="w-4 h-4 text-sky-600" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-extrabold text-slate-900 truncate">{offering.name}</span>
+                              <span className="text-[10px] font-mono text-slate-400">{idInfo.digitalId}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                              <span className="font-semibold text-slate-700">{company.name}</span>
+                              <span>·</span>
+                              <span>{unitKey.replace("_", " ")}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          {offering.price && (
+                            <span className="text-xs font-mono font-bold text-slate-800">{offering.price}</span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-sky-700">
+                            Dossier <ArrowRight className="w-3.5 h-3.5" />
                           </span>
                         </div>
                       </a>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {charterUnits.map((unit) => (
-                  <div
-                    key={unit.key}
-                    className="bg-white rounded-2xl border border-line hover:border-sky-300 hover:shadow-md transition p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-mono font-bold uppercase">
-                        <Compass className="w-3 h-3" />
-                        <span>GO·CHARTER UNIT</span>
-                      </span>
-                      <h3 className="text-base font-extrabold text-slate-900">{unit.title}</h3>
-                      <p className="text-xs font-semibold text-sky-700">{unit.subtitle}</p>
-                      <p className="text-xs text-slate-600 leading-relaxed">{unit.desc}</p>
+                {/* Compact Show All / Pagination Footer */}
+                {filteredCharter.length > charterInitialLimit && (
+                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-slate-500">
+                      Showing <strong className="text-slate-800">{visibleCharter.length}</strong> of{" "}
+                      <strong className="text-slate-800">{filteredCharter.length}</strong> vessels
+                    </span>
+
+                    <div className="flex items-center gap-2">
+                      {charterExpanded && charterTotalPages > 1 && (
+                        <div className="inline-flex items-center gap-1.5 mr-2">
+                          <button
+                            type="button"
+                            disabled={safeCharterPage <= 1}
+                            onClick={() => setCharterPage((p) => Math.max(1, p - 1))}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-xs font-mono font-bold text-slate-700 px-1.5">
+                            {safeCharterPage} / {charterTotalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeCharterPage >= charterTotalPages}
+                            onClick={() => setCharterPage((p) => Math.min(charterTotalPages, p + 1))}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCharterExpanded((prev) => !prev);
+                          setCharterPage(1);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        {charterExpanded
+                          ? "Show Compact View"
+                          : `View All ${filteredCharter.length} Vessels`}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInquiryModalTitle(`${unit.title} — Charter Inquiry`);
-                        setInquirySubmitted(false);
-                        setInquiryModalOpen(true);
-                      }}
-                      className="w-full py-2 px-3.5 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <span>Inquire / Sync Vessel</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
                   </div>
-                ))}
+                )}
               </div>
             </div>
           );
@@ -2121,35 +2451,75 @@ export function PublicOrganizationProfile({
               .map((o) => ({ offering: o, company: comp, idInfo: resolveVesselDigitalIdInfo(o, comp) }));
           });
 
-          const brokerageUnits = [
+          const brokerageUnits: Array<{
+            key: "MOTOR_YACHT" | "SAILING_YACHT" | "CATAMARAN" | "BOAT_VESSEL";
+            shortLabel: string;
+            title: string;
+            subtitle: string;
+          }> = [
             {
-              key: "PRE_OWNED_MOTOR",
+              key: "MOTOR_YACHT",
+              shortLabel: "Motor Yacht",
               title: `PRE-OWNED MOTOR YACHT | ${regionUpper}`,
-              subtitle: "Pre-Owned Motor Yacht & Superyacht Co-Brokerage (MLS)",
-              desc: "Verified pre-owned motor yachts published directly from their sealed YACHT ID technical passport.",
+              subtitle: "Motor yacht & superyacht Co-Brokerage (MLS)",
             },
             {
-              key: "PRE_OWNED_SAILING",
+              key: "SAILING_YACHT",
+              shortLabel: "Sailing Yacht",
               title: `PRE-OWNED SAILING YACHT | ${regionUpper}`,
-              subtitle: "Pre-Owned Sailing Yacht Portfolio",
-              desc: "Blue-water cruisers and performance sailing yachts with complete OKF survey & refit history.",
+              subtitle: "Blue-water cruisers & sailing yacht portfolio",
             },
             {
-              key: "PRE_OWNED_CATAMARAN",
+              key: "CATAMARAN",
+              shortLabel: "Catamaran",
               title: `PRE-OWNED CATAMARAN | ${regionUpper}`,
-              subtitle: "Pre-Owned Catamaran & Multihull Sales",
-              desc: "Private and ex-charter catamarans available for direct purchase or co-brokerage commission sharing.",
+              subtitle: "Private & ex-charter catamaran sales",
             },
             {
-              key: "PRE_OWNED_BOAT",
+              key: "BOAT_VESSEL",
+              shortLabel: "Boat & Vessel",
               title: `PRE-OWNED BOAT & VESSEL | ${regionUpper}`,
-              subtitle: "Pre-Owned Boats, Tenders & Commercial Vessels",
-              desc: "Dayboats, tenders, workboats, and commercial vessels listed on the regional co-brokerage exchange.",
+              subtitle: "Dayboats, tenders & commercial vessels",
             },
           ];
 
+          const enrichedBrokerage = syncedBrokerageVessels.map((item) => ({
+            ...item,
+            unitKey: classifyVesselUnitKey(item.offering, item.idInfo),
+            coverImage: resolveOfferingCoverImage(item.offering),
+          }));
+
+          const brokerageCountsByUnit: Record<string, number> = {
+            ALL: enrichedBrokerage.length,
+            MOTOR_YACHT: enrichedBrokerage.filter((v) => v.unitKey === "MOTOR_YACHT").length,
+            SAILING_YACHT: enrichedBrokerage.filter((v) => v.unitKey === "SAILING_YACHT").length,
+            CATAMARAN: enrichedBrokerage.filter((v) => v.unitKey === "CATAMARAN").length,
+            BOAT_VESSEL: enrichedBrokerage.filter((v) => v.unitKey === "BOAT_VESSEL").length,
+          };
+
+          const qBrokerage = brokerageSearch.trim().toLowerCase();
+          const filteredBrokerage = enrichedBrokerage.filter((item) => {
+            if (brokerageCategory !== "ALL" && item.unitKey !== brokerageCategory) return false;
+            if (!qBrokerage) return true;
+            return (
+              item.offering.name?.toLowerCase().includes(qBrokerage) ||
+              item.company.name?.toLowerCase().includes(qBrokerage) ||
+              item.idInfo.digitalId?.toLowerCase().includes(qBrokerage) ||
+              item.offering.category?.toLowerCase().includes(qBrokerage)
+            );
+          });
+
+          const brokerageInitialLimit = brokerageViewMode === "CARDS" ? 6 : 8;
+          const brokeragePageSize = brokerageViewMode === "CARDS" ? 12 : 16;
+          const brokerageTotalPages = Math.max(1, Math.ceil(filteredBrokerage.length / brokeragePageSize));
+          const safeBrokeragePage = Math.min(brokeragePage, brokerageTotalPages);
+          const visibleBrokerage = brokerageExpanded
+            ? filteredBrokerage.slice((safeBrokeragePage - 1) * brokeragePageSize, safeBrokeragePage * brokeragePageSize)
+            : filteredBrokerage.slice(0, brokerageInitialLimit);
+          const selectedBrokerageUnitObj = brokerageUnits.find((u) => u.key === brokerageCategory);
+
           return (
-            <div className="space-y-6 animate-in fade-in duration-150">
+            <div className="space-y-5 animate-in fade-in duration-150">
               <div className="bg-white rounded-3xl border border-line p-6 sm:p-7 shadow-xs space-y-5">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1.5 max-w-2xl">
@@ -2204,7 +2574,10 @@ export function PublicOrganizationProfile({
                       <button
                         key={mode}
                         type="button"
-                        onClick={() => setBrokerageFilter(mode)}
+                        onClick={() => {
+                          setBrokerageFilter(mode);
+                          setBrokeragePage(1);
+                        }}
                         className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
                           brokerageFilter === mode
                             ? "bg-white text-[#0f356c] shadow-2xs"
@@ -2218,71 +2591,306 @@ export function PublicOrganizationProfile({
                 </div>
               </div>
 
-              {syncedBrokerageVessels.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-extrabold text-graphite uppercase tracking-wider">
-                    Live OKF-Synced Co-Brokerage Listings ({syncedBrokerageVessels.length})
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {syncedBrokerageVessels.map(({ offering, company, idInfo }) => (
+              {/* Compact Interactive 4-Unit Regional MLS Sub-Registry Bar */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {brokerageUnits.map((unit) => {
+                  const isSelected = brokerageCategory === unit.key;
+                  const count = brokerageCountsByUnit[unit.key] || 0;
+                  return (
+                    <button
+                      key={unit.key}
+                      type="button"
+                      onClick={() => {
+                        setBrokerageCategory(isSelected ? "ALL" : unit.key);
+                        setBrokeragePage(1);
+                      }}
+                      className={`text-left rounded-2xl border p-3.5 transition cursor-pointer flex flex-col justify-between gap-2 ${
+                        isSelected
+                          ? "bg-indigo-50/80 border-indigo-500 ring-1 ring-indigo-500/30 shadow-xs"
+                          : "bg-white border-line hover:border-indigo-300 hover:shadow-xs"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-bold uppercase text-indigo-800 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded">
+                          <Briefcase className="w-2.5 h-2.5" />
+                          <span>CO·BROKERAGE MLS</span>
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono font-extrabold px-2 py-0.5 rounded-full ${
+                            count > 0
+                              ? "bg-[#0f356c] text-white"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </div>
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                          {unit.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {unit.subtitle}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Live OKF-Synced Co-Brokerage MLS Panel with Search, View Mode & Show-All / Pagination */}
+              <div className="bg-white rounded-3xl border border-line p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xs sm:text-sm font-extrabold text-graphite uppercase tracking-wider">
+                      Live OKF-Synced Co-Brokerage Listings ({filteredBrokerage.length})
+                    </h3>
+                    {brokerageCategory !== "ALL" && selectedBrokerageUnitObj && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrokerageCategory("ALL");
+                          setBrokeragePage(1);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[11px] font-bold hover:bg-indigo-200 transition cursor-pointer"
+                      >
+                        <span>{selectedBrokerageUnitObj.shortLabel}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 sm:flex-initial">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={brokerageSearch}
+                        onChange={(e) => {
+                          setBrokerageSearch(e.target.value);
+                          setBrokeragePage(1);
+                        }}
+                        placeholder="Search yacht, broker, mw-..."
+                        className="w-full sm:w-56 pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/60">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrokerageViewMode("CARDS");
+                          setBrokeragePage(1);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          brokerageViewMode === "CARDS"
+                            ? "bg-white text-[#0f356c] shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                        title="Card Showcase View"
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <span>Cards</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrokerageViewMode("LIST");
+                          setBrokeragePage(1);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          brokerageViewMode === "LIST"
+                            ? "bg-white text-[#0f356c] shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                        title="Compact Broker MLS List"
+                      >
+                        <List className="w-3.5 h-3.5" />
+                        <span>MLS List</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {filteredBrokerage.length === 0 ? (
+                  <div className="py-8 px-4 rounded-2xl bg-slate-50/70 border border-dashed border-slate-200 text-center space-y-2.5">
+                    <div className="text-xs font-bold text-slate-700">
+                      {selectedBrokerageUnitObj
+                        ? `No live Co-Brokerage listings in ${selectedBrokerageUnitObj.title} yet.`
+                        : "No matching Co-Brokerage listings found."}
+                    </div>
+                    <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                      Owners and brokers can syndicate sealed YACHT ID dossiers to Co-Brokerage MLS in 1 click from Company Studio, or submit a listing request below.
+                    </p>
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      {brokerageCategory !== "ALL" && (
+                        <button
+                          type="button"
+                          onClick={() => setBrokerageCategory("ALL")}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
+                        >
+                          Show All Categories ({enrichedBrokerage.length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInquiryModalTitle(
+                            `${selectedBrokerageUnitObj?.title || `CO·BROKERAGE | ${regionUpper}`} — Co-Brokerage Inquiry`
+                          );
+                          setInquirySubmitted(false);
+                          setInquiryModalOpen(true);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#0f356c] hover:bg-[#0b2852] text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        Request MLS Access / List Vessel
+                      </button>
+                    </div>
+                  </div>
+                ) : brokerageViewMode === "CARDS" ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {visibleBrokerage.map(({ offering, company, idInfo, coverImage }) => (
                       <a
                         key={offering.id}
                         href={idInfo.routePath}
-                        className="bg-white rounded-2xl border border-line hover:border-indigo-400 hover:shadow-md transition p-5 flex flex-col justify-between gap-3"
+                        className="group bg-white rounded-2xl border border-line hover:border-indigo-400 hover:shadow-md transition overflow-hidden flex flex-col justify-between"
                       >
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
-                              {offering.brokerageVisibility === "BROKER_NETWORK" ? "BROKER MLS ONLY" : "PUBLIC PRE-OWNED"}
-                            </span>
-                            <span className="text-[10px] font-mono text-slate-400">{idInfo.digitalId}</span>
+                        {coverImage && (
+                          <div className="h-36 w-full bg-slate-100 overflow-hidden relative">
+                            <img
+                              src={coverImage}
+                              alt={offering.name}
+                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                              loading="lazy"
+                            />
+                            {offering.price && (
+                              <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-slate-900/85 text-white text-[10.5px] font-mono font-bold backdrop-blur-xs">
+                                {offering.price}
+                              </span>
+                            )}
                           </div>
-                          <h4 className="text-base font-extrabold text-slate-900">{offering.name}</h4>
-                          <p className="text-xs text-slate-600 line-clamp-2">
-                            {offering.shortDescription || "Sealed OKF yacht passport open for Co-Brokerage."}
-                          </p>
+                        )}
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-2.5">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 truncate">
+                                {offering.brokerageVisibility === "BROKER_NETWORK" ? "BROKER MLS ONLY" : "PUBLIC PRE-OWNED"}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400 shrink-0">{idInfo.digitalId}</span>
+                            </div>
+                            <h4 className="text-sm font-extrabold text-slate-900 line-clamp-1 group-hover:text-[#0f356c] transition">
+                              {offering.name}
+                            </h4>
+                            <p className="text-xs text-slate-600 line-clamp-2">
+                              {offering.shortDescription || "Sealed OKF yacht passport open for Co-Brokerage."}
+                            </p>
+                          </div>
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#0f356c]">
+                            <span className="truncate">{company.name}</span>
+                            <span className="inline-flex items-center gap-1 shrink-0">
+                              Open Passport <ArrowRight className="w-3.5 h-3.5" />
+                            </span>
+                          </div>
                         </div>
-                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#0f356c]">
-                          <span>{company.name}</span>
-                          <span className="inline-flex items-center gap-1">
-                            Open Passport <ArrowRight className="w-3.5 h-3.5" />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                    {visibleBrokerage.map(({ offering, company, idInfo, coverImage, unitKey }) => (
+                      <a
+                        key={offering.id}
+                        href={idInfo.routePath}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-indigo-50/40 transition"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {coverImage ? (
+                            <img
+                              src={coverImage}
+                              alt={offering.name}
+                              className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-12 h-9 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center shrink-0">
+                              <Briefcase className="w-4 h-4 text-indigo-600" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-extrabold text-slate-900 truncate">{offering.name}</span>
+                              <span className="text-[10px] font-mono text-slate-400">{idInfo.digitalId}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                              <span className="font-semibold text-slate-700">{company.name}</span>
+                              <span>·</span>
+                              <span>{unitKey.replace("_", " ")}</span>
+                              <span>·</span>
+                              <span className="text-indigo-700 font-semibold">
+                                {offering.brokerageVisibility === "BROKER_NETWORK" ? "Broker MLS" : "Public"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          {offering.price && (
+                            <span className="text-xs font-mono font-bold text-slate-800">{offering.price}</span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0f356c]">
+                            Passport <ArrowRight className="w-3.5 h-3.5" />
                           </span>
                         </div>
                       </a>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {brokerageUnits.map((unit) => (
-                  <div
-                    key={unit.key}
-                    className="bg-white rounded-2xl border border-line hover:border-indigo-300 hover:shadow-md transition p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-mono font-bold uppercase">
-                        <Briefcase className="w-3 h-3" />
-                        <span>CO·BROKERAGE MLS</span>
-                      </span>
-                      <h3 className="text-base font-extrabold text-slate-900">{unit.title}</h3>
-                      <p className="text-xs font-semibold text-[#0f356c]">{unit.subtitle}</p>
-                      <p className="text-xs text-slate-600 leading-relaxed">{unit.desc}</p>
+                {/* Compact Show All / Pagination Footer */}
+                {filteredBrokerage.length > brokerageInitialLimit && (
+                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-slate-500">
+                      Showing <strong className="text-slate-800">{visibleBrokerage.length}</strong> of{" "}
+                      <strong className="text-slate-800">{filteredBrokerage.length}</strong> listings
+                    </span>
+
+                    <div className="flex items-center gap-2">
+                      {brokerageExpanded && brokerageTotalPages > 1 && (
+                        <div className="inline-flex items-center gap-1.5 mr-2">
+                          <button
+                            type="button"
+                            disabled={safeBrokeragePage <= 1}
+                            onClick={() => setBrokeragePage((p) => Math.max(1, p - 1))}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-xs font-mono font-bold text-slate-700 px-1.5">
+                            {safeBrokeragePage} / {brokerageTotalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeBrokeragePage >= brokerageTotalPages}
+                            onClick={() => setBrokeragePage((p) => Math.min(brokerageTotalPages, p + 1))}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrokerageExpanded((prev) => !prev);
+                          setBrokeragePage(1);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-[#0f356c] text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        {brokerageExpanded
+                          ? "Show Compact View"
+                          : `View All ${filteredBrokerage.length} Listings`}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInquiryModalTitle(`${unit.title} — Co-Brokerage Inquiry`);
-                        setInquirySubmitted(false);
-                        setInquiryModalOpen(true);
-                      }}
-                      className="w-full py-2 px-3.5 rounded-xl bg-slate-900 hover:bg-[#0f356c] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <span>Request MLS Access / List Vessel</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
                   </div>
-                ))}
+                )}
               </div>
             </div>
           );
