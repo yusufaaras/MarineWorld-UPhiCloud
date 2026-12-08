@@ -109,6 +109,9 @@ export function OfferingEntityHeader({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-900 text-white font-mono font-bold uppercase tracking-wider text-[9.5px] sm:text-[10px]">
+              {vesselInfo.displayBadge}
+            </span>
             <button
               type="button"
               onClick={handleCopyDigitalId}

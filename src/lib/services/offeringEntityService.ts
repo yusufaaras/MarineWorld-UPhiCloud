@@ -229,7 +229,7 @@ export function resolveVesselDigitalIdInfo(
     : "";
 
   const displayBadge = portName ? `${typeLabel} | ${portName.toUpperCase()}` : typeLabel;
-  const routePath = `/digital-id/${digitalId}`;
+  const routePath = portSlug ? `/${portSlug}/yacht-id/${digitalId}` : `/digital-id/${digitalId}`;
 
   return {
     vesselType,

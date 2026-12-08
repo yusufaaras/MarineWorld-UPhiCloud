@@ -1677,7 +1677,7 @@ export function PublicOrganizationProfile({
               subtitle: "Motor Yacht Digital Identity Registry Center",
               description:
                 "Verified sovereign digital identity records, technical dossiers, refit logs, and QR verification keys for motor yachts and superyachts.",
-              samplePath: `/digital-id/mw-857942-x9k2p`,
+              samplePath: `/${regionSlug}/yacht-id/mw-857942-x9k2p`,
               badge: "Motor Yacht",
             },
             {
@@ -1686,7 +1686,7 @@ export function PublicOrganizationProfile({
               subtitle: "Sailing Yacht Digital Identity Registry Center",
               description:
                 "Permanent digital identity registry for sailing yachts, rigging & sail inventories, class certificates, and port clearance history.",
-              samplePath: `/digital-id/mw-857943-a4b9c`,
+              samplePath: `/${regionSlug}/yacht-id/mw-857943-a4b9c`,
               badge: "Sailing Yacht",
             },
             {
@@ -1695,7 +1695,7 @@ export function PublicOrganizationProfile({
               subtitle: "Catamaran Digital Identity Registry Center",
               description:
                 "Dedicated multihull and catamaran digital identity hub for charter fleets, private owners, and regional brokers.",
-              samplePath: `/digital-id/mw-857944-d7e2f`,
+              samplePath: `/${regionSlug}/yacht-id/mw-857944-d7e2f`,
               badge: "Catamaran",
             },
             {
@@ -1704,7 +1704,7 @@ export function PublicOrganizationProfile({
               subtitle: "Boat & Tender Digital Identity Registry Center",
               description:
                 "Digital ID registration unit for dayboats, tenders, RIBs, speedboats, and coastal recreational vessels.",
-              samplePath: `/digital-id/mw-857945-g1h8j`,
+              samplePath: `/${regionSlug}/yacht-id/mw-857945-g1h8j`,
               badge: "Boat / Tender",
             },
             {
@@ -1713,7 +1713,7 @@ export function PublicOrganizationProfile({
               subtitle: "General & Commercial Vessel Registry Center",
               description:
                 "Commercial ships, workboats, passenger vessels, and general maritime assets managed under unified sovereign registry standards.",
-              samplePath: `/digital-id/mw-857946-k5m3n`,
+              samplePath: `/${regionSlug}/yacht-id/mw-857946-k5m3n`,
               badge: "Commercial Vessel",
             },
           ];
@@ -1732,8 +1732,8 @@ export function PublicOrganizationProfile({
                       Yacht &amp; Vessel Digital ID Centers
                     </h2>
                     <p className="text-xs sm:text-sm text-stone leading-relaxed">
-                      All 5 marine asset categories operate under a single universal, brand-free Digital ID URL (
-                      <code className="font-mono text-royal font-semibold">/digital-id/mw-...</code>) with dynamic regional registration for operators and verified owners.
+                      All 5 marine asset categories dynamically adapt their UI title while sharing a single standard route (
+                      <code className="font-mono text-royal font-semibold">/{regionSlug}/yacht-id/mw-...</code>) for unified regional registration.
                     </p>
                   </div>
 
@@ -1805,7 +1805,7 @@ export function PublicOrganizationProfile({
                       </span>
                     </div>
                     <div className="font-mono text-xs font-bold text-slate-800 truncate">
-                      marineworld.city/digital-id/mw-857942-x9k2p
+                      marineworld.city/{regionSlug}/yacht-id/mw-857942-x9k2p
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">
                       Sealed OKF identity card shared directly by owner
