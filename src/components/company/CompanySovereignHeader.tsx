@@ -230,6 +230,57 @@ export function CompanySovereignHeader({
 
   const enrolledOrg = getEnrolledOrganizationForCompany(company.id || company.slug || "");
 
+  const lastMarineCityContext = useMemo<{
+    id?: string;
+    slug?: string;
+    name: string;
+    tab?: string;
+    url: string;
+  } | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem("mw_last_marine_city_context");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.name && parsed?.url) {
+        return parsed;
+      }
+    } catch {}
+    return null;
+  }, [company.id, company.slug]);
+
+  const returnMarineCity = useMemo(() => {
+    if (lastMarineCityContext) return lastMarineCityContext;
+    if (enrolledOrg) {
+      const orgSlug = (enrolledOrg as any).slug || enrolledOrg.id;
+      return {
+        id: enrolledOrg.id,
+        slug: orgSlug,
+        name: enrolledOrg.name,
+        url: `/companies/${encodeURIComponent(orgSlug)}`,
+      };
+    }
+    return null;
+  }, [lastMarineCityContext, enrolledOrg]);
+
+  // Avoid showing an unrelated stale ecosystem (e.g. ANTALYA) in the top-right badge when viewing a
+  // company belonging to or navigated from a different Digital Marine City (e.g. SMYRNA).
+  const activeOrgNameNorm = String(activeOrg?.organizationName || (activeOrg as any)?.displayName || "").trim().toLowerCase();
+  const returnCityNameNorm = String(returnMarineCity?.name || "").trim().toLowerCase();
+  const isStaleOtherEcosystem =
+    accessContext.contextType === "ECOSYSTEM_ORGANIZATION" &&
+    Boolean(returnMarineCity) &&
+    Boolean(activeOrgNameNorm) &&
+    activeOrgNameNorm !== returnCityNameNorm;
+
+  const headerAccountLabel = isStaleOtherEcosystem
+    ? returnMarineCity!.name
+    : activeOrg?.organizationName ||
+      (activeOrg as any)?.displayName ||
+      company.displayName ||
+      company.name ||
+      "Company";
+
   const navItems = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "offerings", label: "Offerings", icon: Package, count: offeringsCount > 0 ? offeringsCount : undefined },
@@ -291,12 +342,14 @@ export function CompanySovereignHeader({
 
               <a
                 id="btn-sovereign-back-to-city"
-                href={`/cities/${citySlug}`}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white/90 hover:bg-white px-2 py-0.5 text-[10.5px] font-sans font-medium text-slate-700 transition shrink-0 shadow-2xs"
-                title={`Return to ${formattedSectorCity}`}
+                href={returnMarineCity ? returnMarineCity.url : `/cities/${citySlug}`}
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white/90 hover:bg-white px-2 py-0.5 text-[10.5px] font-sans font-semibold text-slate-700 transition shrink-0 shadow-2xs max-w-[190px]"
+                title={returnMarineCity ? `Return to ${returnMarineCity.name}` : `Return to ${formattedSectorCity}`}
               >
                 <ArrowLeft className="w-2.5 h-2.5 text-slate-500 shrink-0" />
-                <span className="hidden sm:inline">Back to City</span>
+                <span className="hidden sm:inline truncate">
+                  {returnMarineCity ? returnMarineCity.name : "Back to City"}
+                </span>
                 <span className="sm:hidden">City</span>
               </a>
 
@@ -370,11 +423,7 @@ export function CompanySovereignHeader({
                   >
                     <Building2 className="w-3 h-3 text-royal shrink-0" />
                     <span className="truncate max-w-[110px] sm:max-w-[150px]">
-                      {activeOrg?.organizationName ||
-                        (activeOrg as any)?.displayName ||
-                        company.displayName ||
-                        company.name ||
-                        "Company"}
+                      {headerAccountLabel}
                     </span>
                     <ChevronDown className="w-2.5 h-2.5 text-royal/60 shrink-0" />
                   </button>
@@ -386,28 +435,36 @@ export function CompanySovereignHeader({
                     >
                       <div className="p-2.5 bg-slate-50 rounded-lg space-y-1 font-sans">
                         <div className="text-xs font-bold text-graphite">
-                          {activeOrg?.organizationName ||
-                            (activeOrg as any)?.displayName ||
-                            company.displayName ||
-                            company.name ||
-                            "Company"}
+                          {headerAccountLabel}
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-royal text-white">
                             {activeOrg?.role || "OWNER"}
                           </span>
                           <span className="text-[11px] font-sans text-stone">
-                            {accessContext.contextType === "ECOSYSTEM_ORGANIZATION"
-                              ? "Ecosystem Context"
-                              : "Company Account"}
+                            {isStaleOtherEcosystem
+                              ? "Digital Marine City"
+                              : accessContext.contextType === "ECOSYSTEM_ORGANIZATION"
+                                ? "Ecosystem Context"
+                                : "Company Account"}
                           </span>
                         </div>
                       </div>
 
                       <div className="pt-2 border-t border-line/60 space-y-1">
+                        {returnMarineCity && (
+                          <a
+                            href={returnMarineCity.url}
+                            onClick={() => setDropdownOpen(false)}
+                            className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-bold text-sky-800 bg-sky-50 hover:bg-sky-100 flex items-center justify-between transition"
+                          >
+                            <span className="truncate">← {returnMarineCity.name}</span>
+                            <ArrowRight className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                          </a>
+                        )}
                         {isFromHub && (
                             <a
-                              href="/ecosystem/dashboard?tab=members"
+                              href={returnUrl}
                               onClick={() => setDropdownOpen(false)}
                               className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-bold text-royal bg-royal/5 hover:bg-royal/10 flex items-center justify-between transition"
                             >
@@ -420,7 +477,9 @@ export function CompanySovereignHeader({
                           id="btn-open-studio-workspace"
                           onClick={() => {
                             setDropdownOpen(false);
-                            const targetCompanyId = activeOrg?.companyId || company.slug || company.id;
+                            const targetCompanyId = isStaleOtherEcosystem
+                              ? company.slug || company.id
+                              : activeOrg?.companyId || company.slug || company.id;
                             if (targetCompanyId) {
                               setActiveOrganizationContext(targetCompanyId);
                             }

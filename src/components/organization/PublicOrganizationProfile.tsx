@@ -149,6 +149,35 @@ export function PublicOrganizationProfile({
   useEffect(() => {
     setActiveTab(normalizeTab(initialTab));
   }, [initialTab]);
+
+  // Persist last visited Digital Marine City / Ecosystem context so clicking into a yacht
+  // passport or company showroom always provides a 1-click return back to this exact city & tab.
+  useEffect(() => {
+    if (typeof window === "undefined" || isEmbeddedPreview) return;
+    try {
+      const slug =
+        (organizationProp.slug && !organizationProp.slug.startsWith("org-") ? organizationProp.slug : null) ||
+        organizationProp.slug ||
+        organizationProp.id;
+      const name = organizationProp.name || "Digital Marine City";
+      const basePath = `/companies/${encodeURIComponent(slug)}`;
+      const tabUrl =
+        activeTab && activeTab !== "members"
+          ? `${basePath}?tab=${encodeURIComponent(activeTab)}`
+          : basePath;
+      sessionStorage.setItem(
+        "mw_last_marine_city_context",
+        JSON.stringify({
+          id: organizationProp.id,
+          slug,
+          name,
+          tab: activeTab,
+          url: tabUrl,
+          ts: Date.now(),
+        })
+      );
+    } catch {}
+  }, [organizationProp.id, organizationProp.slug, organizationProp.name, activeTab, isEmbeddedPreview]);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [memberSearch, setMemberSearch] = useState("");

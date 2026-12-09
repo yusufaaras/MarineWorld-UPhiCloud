@@ -88,6 +88,18 @@ export function OfferingEntityHeader({
 
   const formattedSectorCity = (offering.sectorCity || "SHIPYARD.CITY").toUpperCase();
 
+  const lastMarineCity = (() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem("mw_last_marine_city_context");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.name && parsed?.url ? (parsed as { name: string; url: string }) : null;
+    } catch {
+      return null;
+    }
+  })();
+
   return (
     <header className="bg-white border-b border-line font-sans">
       {/* Top Protocol & Sovereignty Banner - Aligned to exact max-w-7xl container grid */}
@@ -95,6 +107,18 @@ export function OfferingEntityHeader({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[10px] sm:text-[11px] font-sans text-stone whitespace-nowrap">
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {lastMarineCity && (
+              <>
+                <a
+                  href={lastMarineCity.url}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold border border-sky-200/80 text-[9.5px] sm:text-[10px] transition"
+                  title={`Return to ${lastMarineCity.name}`}
+                >
+                  <span>← {lastMarineCity.name}</span>
+                </a>
+                <span className="text-slate-300">/</span>
+              </>
+            )}
             <span className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded bg-royal/10 text-royal font-bold border border-royal/20 uppercase tracking-wider text-[9px] sm:text-[10px]">
               U-Commerce | EaaS
             </span>
