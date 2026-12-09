@@ -1044,12 +1044,9 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
     );
     setOfferingToDelete(null);
 
-    // Synchronously clean in-memory & localStorage stores across all company aliases
-    targetKeys.forEach((k) => deleteOffering(companyId, k));
-
     try {
-      // 2. Perform direct permanent deletion across all Firestore subcollections, company doc, and Storage
-      await deleteOfferingAsync(companyId, target.id);
+      // 2. Single authoritative permanent deletion across all Firestore subcollections, company doc (+ tombstone), and local caches
+      await deleteOfferingAsync(companyId, target.id, target);
       setSuccessMessage(`Offering "${target.name}" and all associated files permanently deleted from database.`);
       setTimeout(() => setSuccessMessage(null), 3500);
       if (onSaved) onSaved();

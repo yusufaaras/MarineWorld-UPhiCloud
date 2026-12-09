@@ -1251,54 +1251,59 @@ export async function fetchCompanyOfferingsAsync(companyId: string): Promise<Com
         }
       });
 
-      const firestorePersistedIds = new Set<string>(mergedMap.keys());
-      const unsyncedLocalOfferings: CompanyOffering[] = [];
+      const deletedIdsSet = new Set<string>();
+      liveCompDocs.forEach((liveComp) => {
+        if (Array.isArray(liveComp?.deletedOfferingIds)) {
+          liveComp.deletedOfferingIds.forEach((did: any) => {
+            if (typeof did === "string" && did.trim()) deletedIdsSet.add(did.trim());
+          });
+        }
+      });
+      if (typeof window !== "undefined") {
+        allAliasIds.forEach((id) => {
+          try {
+            const raw = localStorage.getItem(`mw_deleted_offerings_${id.toLowerCase()}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) {
+                parsed.forEach((did: any) => {
+                  if (typeof did === "string" && did.trim()) deletedIdsSet.add(did.trim());
+                });
+              }
+            }
+          } catch {}
+        });
+      }
 
-      // 3. Guarantee that offerings held in local cache / memory for THIS company are NEVER dropped,
-      // and automatically self-heal/sync any local Studio offerings missing from Firestore!
+      const isOfferingDeleted = (o: any): boolean => {
+        if (!o) return false;
+        const keys = [o.id, o.slug, o.offeringId, o.digitalId].filter(Boolean);
+        return keys.some((k) => deletedIdsSet.has(String(k)));
+      };
+
+      // Remove any tombstoned/deleted offerings from mergedMap so deleted records can NEVER resurface
+      Array.from(mergedMap.entries()).forEach(([id, item]) => {
+        if (deletedIdsSet.has(id) || isOfferingDeleted(item)) {
+          mergedMap.delete(id);
+        }
+      });
+
+      // Only preserve local media references for offerings that STILL exist in Firestore.
+      // NEVER resurrect offerings from stale localStorage that were deleted in Firestore!
       existingCacheMap.forEach((cachedItem, id) => {
         if (!doesOfferingBelongToCompany(cachedItem, allAliasIds)) return;
-        if (!mergedMap.has(id)) {
-          const normalizedCached = initializeCanonicalOfferingDefaults(cachedItem, comp);
-          mergedMap.set(id, normalizedCached);
-          if (
-            !firestorePersistedIds.has(id) &&
-            !/-prod-\d+$|-serv-\d+$|-cap-\d+$/i.test(id) &&
-            String(normalizedCached.status || "").toUpperCase() !== "ARCHIVED"
-          ) {
-            unsyncedLocalOfferings.push(normalizedCached);
-          }
-        } else {
+        if (deletedIdsSet.has(id) || isOfferingDeleted(cachedItem)) return;
+        if (mergedMap.has(id)) {
           const current = mergedMap.get(id)!;
           mergedMap.set(id, mergePreservingMedia(cachedItem, current));
         }
       });
 
       const result = sortOfferingsBySortOrder(
-        Array.from(mergedMap.values()).filter((o) => doesOfferingBelongToCompany(o, allAliasIds))
+        Array.from(mergedMap.values()).filter(
+          (o) => doesOfferingBelongToCompany(o, allAliasIds) && !isOfferingDeleted(o)
+        )
       );
-
-      // Background self-heal: if Studio/owner browser had offerings in localStorage that previously
-      // failed Firestore's 1MB limit, sync them cleanly to Firestore now so Live & Preview match 100%.
-      if (typeof window !== "undefined" && unsyncedLocalOfferings.length > 0 && comp?.id) {
-        const effectiveSlug = comp.slug || targetSlug || comp.id;
-        Promise.resolve().then(async () => {
-          for (const missingOff of unsyncedLocalOfferings) {
-            try {
-              await persistOfferingToFirestore(
-                comp as CompanyEntity,
-                comp.id,
-                effectiveSlug,
-                missingOff.id,
-                missingOff,
-                result
-              );
-            } catch (syncErr) {
-              console.warn("[OfferingEntityService] Auto-sync local offering warning:", syncErr);
-            }
-          }
-        });
-      }
       const now = Date.now();
       offeringsLastFetchedAtMap.set(normKey, now);
 
@@ -2279,7 +2284,11 @@ export function archiveOffering(
  * 4. Company document offerings/products/services arrays in Firestore
  * 5. In-memory runtime stores and Twin listeners
  */
-export async function deleteOfferingAsync(companyId: string, offeringId: string): Promise<boolean> {
+export async function deleteOfferingAsync(
+  companyId: string,
+  offeringId: string,
+  knownOffering?: Partial<CompanyOffering> | null
+): Promise<boolean> {
   if (!companyId || !offeringId) return false;
 
   const company = (await getCompanyRecord(companyId)) || getCompanyById(companyId) || getCompanyBySlug(companyId) || (getCompanyRecordSync(companyId) as unknown as CompanyEntity);
@@ -2303,12 +2312,14 @@ export async function deleteOfferingAsync(companyId: string, offeringId: string)
     if (!targetCompanyIds.includes("ra-powers")) targetCompanyIds.push("ra-powers");
   }
 
-  // Find target offering across all memory stores
-  let targetOffering: CompanyOffering | undefined;
-  for (const cId of targetCompanyIds) {
-    const list = canonicalOfferingsStore.get(cId) || [];
-    targetOffering = list.find((o) => o.id === offeringId || o.slug === offeringId || (o as any).offeringId === offeringId);
-    if (targetOffering) break;
+  // Find target offering across all memory stores (or use explicitly passed knownOffering)
+  let targetOffering: Partial<CompanyOffering> | undefined = knownOffering || undefined;
+  if (!targetOffering) {
+    for (const cId of targetCompanyIds) {
+      const list = canonicalOfferingsStore.get(cId) || [];
+      targetOffering = list.find((o) => o.id === offeringId || o.slug === offeringId || (o as any).offeringId === offeringId);
+      if (targetOffering) break;
+    }
   }
   if (!targetOffering) {
     const list = getCompanyOfferings(companyId);
@@ -2316,9 +2327,27 @@ export async function deleteOfferingAsync(companyId: string, offeringId: string)
   }
 
   const targetSlug = targetOffering?.slug;
+  const targetDigitalId = (targetOffering as any)?.digitalId;
   const offKeys = Array.from(
-    new Set([offeringId, targetSlug, targetOffering?.id, (targetOffering as any)?.offeringId].filter(Boolean) as string[])
+    new Set(
+      [offeringId, targetSlug, targetOffering?.id, (targetOffering as any)?.offeringId, targetDigitalId].filter(
+        Boolean
+      ) as string[]
+    )
   );
+
+  // Persist local tombstone immediately so no other tab or cache read can resurrect this offering
+  if (typeof window !== "undefined") {
+    targetCompanyIds.forEach((cId) => {
+      try {
+        const key = `mw_deleted_offerings_${cId.toLowerCase()}`;
+        const existingRaw = localStorage.getItem(key);
+        const existingArr: string[] = existingRaw ? JSON.parse(existingRaw) : [];
+        const merged = Array.from(new Set([...existingArr, ...offKeys])).slice(-200);
+        localStorage.setItem(key, JSON.stringify(merged));
+      } catch {}
+    });
+  }
 
   // 1. Immediately and synchronously clean in-memory stores and localStorage across ALL aliases
   targetCompanyIds.forEach((cId) => {
@@ -2416,7 +2445,7 @@ export async function deleteOfferingAsync(companyId: string, offeringId: string)
               offKeys.includes(data.id) ||
               offKeys.includes(data.slug) ||
               offKeys.includes(data.offeringId) ||
-              (targetOffering?.name && data.name?.trim().toLowerCase() === targetOffering.name.trim().toLowerCase());
+              (data.digitalId && offKeys.includes(data.digitalId));
             if (matches) {
               docDeletes.push(deleteDoc(d.ref).catch(() => {}));
             }
@@ -2441,12 +2470,15 @@ export async function deleteOfferingAsync(companyId: string, offeringId: string)
           const filteredServices = (data.services || []).filter(
             (s: any) => (typeof s === "string" ? !offKeys.includes(s) : !offKeys.includes(s.id) && !offKeys.includes(s.slug))
           );
+          const existingDeleted: string[] = Array.isArray(data.deletedOfferingIds) ? data.deletedOfferingIds : [];
+          const updatedDeletedIds = Array.from(new Set([...existingDeleted, ...offKeys])).slice(-200);
           return setDoc(
             compDocRef,
             cleanFirestorePayload({
               offerings: filteredOfferings,
               products: filteredProducts,
               services: filteredServices,
+              deletedOfferingIds: updatedDeletedIds,
               updatedAt: new Date().toISOString(),
             }),
             { merge: true }
@@ -2509,8 +2541,8 @@ export async function deleteOfferingAsync(companyId: string, offeringId: string)
     } catch {}
   }
 
-  // Safety timeout guard on network deletions so UI never hangs
-  const timeoutGuard = new Promise<void>((resolve) => setTimeout(resolve, 3500));
+  // Safety timeout guard on network deletions so Firestore writes finish cleanly
+  const timeoutGuard = new Promise<void>((resolve) => setTimeout(resolve, 10000));
   await Promise.race([Promise.allSettled(firestoreDeletePromises), timeoutGuard]);
 
   notifyTwinListeners();
