@@ -22,6 +22,10 @@ import {
   Eye,
   EyeOff,
   Lock,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  LogIn,
 } from "lucide-react";
 import type { OfficialOrganizationRecord, OrganizationAccreditation } from "../types";
 import {
@@ -43,6 +47,9 @@ export const OfficialOrganizationsPage: React.FC<OfficialOrganizationsPageProps>
   onSelectOrganization,
 }) => {
   const [activeCategory, setActiveCategory] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "CLAIMED" | "DEMO">("ALL");
+  const [viewMode, setViewMode] = useState<"TABLE" | "CARDS">("TABLE");
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRegion, setSelectedRegion] = useState<string>("ALL");
   const [selectedType, setSelectedType] = useState<string>("ALL");
@@ -195,13 +202,34 @@ export const OfficialOrganizationsPage: React.FC<OfficialOrganizationsPageProps>
     return deduplicateOrganizations(organizations);
   }, [organizations]);
 
+  const isDigitalMarineCityRecord = (org: OfficialOrganizationRecord): boolean => {
+    const text = `${org.name || ""} ${org.legalName || ""} ${org.orgTypeDisplay || ""}`.toLowerCase();
+    return text.includes("digital marine city") || text.includes("marine city");
+  };
+
+  const getOrgLoginSlug = (org: OfficialOrganizationRecord): string => {
+    if (org.slug && !org.slug.startsWith("org-")) return org.slug;
+    return (org.name || org.id)
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || org.id;
+  };
+
   const filteredOrgs = useMemo(() => {
     return uniqueOrganizations.filter((org) => {
       // Category
+      if (activeCategory === "DMC" && !isDigitalMarineCityRecord(org)) return false;
       if (activeCategory === "DEVLET_LIMAN" && org.category !== "DEVLET_LIMAN") return false;
       if (activeCategory === "OZEL_EKOSISTEM" && org.category !== "OZEL_EKOSISTEM") return false;
       if (activeCategory === "ODA_FEDERASYON" && org.category !== "ODA_FEDERASYON") return false;
       if (activeCategory === "AKADEMI_ARASTIRMA" && org.category !== "AKADEMI_ARASTIRMA") return false;
+
+      // Status filter
+      const isClaimed = org.reservationStatus === "CLAIMED";
+      if (statusFilter === "CLAIMED" && !isClaimed) return false;
+      if (statusFilter === "DEMO" && isClaimed) return false;
 
       // Search
       if (searchQuery) {
@@ -225,526 +253,599 @@ export const OfficialOrganizationsPage: React.FC<OfficialOrganizationsPageProps>
 
       return true;
     });
-  }, [uniqueOrganizations, activeCategory, searchQuery, selectedRegion, selectedType]);
+  }, [uniqueOrganizations, activeCategory, statusFilter, searchQuery, selectedRegion, selectedType]);
+
+  const pageSize = viewMode === "CARDS" ? 12 : 15;
+  const totalPages = Math.max(1, Math.ceil(filteredOrgs.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedOrgs = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredOrgs.slice(start, start + pageSize);
+  }, [filteredOrgs, safePage, pageSize]);
+
+  const dmcCount = useMemo(() => uniqueOrganizations.filter(isDigitalMarineCityRecord).length, [uniqueOrganizations]);
+  const liveCount = useMemo(() => uniqueOrganizations.filter((o) => o.reservationStatus === "CLAIMED").length, [uniqueOrganizations]);
+  const demoCount = uniqueOrganizations.length - liveCount;
 
   const categories = useMemo(
     () => [
       { id: "ALL", label: `Tümü (${uniqueOrganizations.length})` },
-      { id: "DEVLET_LIMAN", label: "Devlet & Liman Otoriteleri" },
-      { id: "OZEL_EKOSISTEM", label: "Kendi Özel Ekosistemini Kuranlar" },
-      { id: "ODA_FEDERASYON", label: "Oda & Federasyonlar" },
-      { id: "AKADEMI_ARASTIRMA", label: "Akademi & Araştırma" },
+      { id: "DMC", label: `Digital Marine Cities (${dmcCount})` },
+      { id: "OZEL_EKOSISTEM", label: "Özel Ekosistemler" },
+      { id: "DEVLET_LIMAN", label: "Devlet & Liman" },
+      { id: "ODA_FEDERASYON", label: "Oda & Federasyon" },
+      { id: "AKADEMI_ARASTIRMA", label: "Akademi" },
     ],
-    [uniqueOrganizations.length]
+    [uniqueOrganizations.length, dmcCount]
   );
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
-      {/* Page Header matching Screenshot 4 */}
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto">
+      {/* Compact Header & Quick KPI Strip */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+        <div className="space-y-1">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-              Resmi Ekosistem Kuruluşları (Official Organizations)
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+              Resmi Ekosistem Kuruluşları
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700 border border-purple-200">
-              Devlet & Otorite
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+              {uniqueOrganizations.length} Toplam
             </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700 border border-sky-200">
-              Kendi Özel Ekosistemini Kuranlar
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              {liveCount} Canlı
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+              {demoCount} Demo / Rezerve
             </span>
           </div>
-          <p className="mt-1.5 text-xs sm:text-sm text-slate-500 font-normal leading-relaxed max-w-4xl">
-            Devlet makamları, liman başkanlıkları, uluslararası birlikler, deniz ticaret odaları, federasyonlar ve kendi özel ekosistemini (sovereign cluster network) kuran bağımsız konsorsiyumların merkezi yönetimi, kurumsal katılım ve yetkilendirme servisleri.
+          <p className="text-xs text-slate-500 max-w-3xl">
+            Digital Marine City ve özel ekosistemlerin giriş bilgileri, katılım kodları (%20 üye iskontosu) ve doğrudan yönetim bağlantıları.
           </p>
         </div>
 
         <button
           onClick={onOpenAddModal}
-          className="px-5 py-2.5 rounded-xl bg-[#0a2540] hover:bg-[#071c33] active:scale-[0.99] text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow shrink-0"
+          className="px-4 py-2.5 rounded-xl bg-[#0a2540] hover:bg-[#071c33] active:scale-[0.99] text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-sm shrink-0 self-start lg:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>Yeni Ekosistem Kuruluşu Ekle</span>
+          <span>Yeni Ekosistem Ekle</span>
         </button>
       </div>
 
-      {/* Organization Enrollment Code Protocol Banner matching Screenshot 4 */}
-      <div className="p-5 rounded-2xl bg-gradient-to-r from-[#0a2540] to-[#0f3460] text-white shadow-md border border-slate-800 flex items-start gap-4">
-        <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0 mt-0.5">
-          <Landmark className="w-5 h-5 text-sky-300" />
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-extrabold tracking-wide uppercase">
-              ORGANIZATION ENROLLMENT CODE (KURUMSAL ÜYE KATILIM PROTOKOLÜ)
-            </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              20% Member Benefit Applied
-            </span>
+      {/* Unified Category + Status + Search + View Switcher Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {categories.map((cat) => {
+              const isActive = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  onClick={() => {
+                    setActiveCategory(cat.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-[#0a2540] text-white shadow-2xs"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed font-normal">
-            Not: Bu kod üye şirket kurulumunda belirtilirse şirket doğrudan resmi akreditasyon kazanır ve indirimli pakete geçer. Kuruluşlar ekosistemdeki şirket sayısı genişledikçe kurumsal üye komisyonlarından pay alırlar (%15 - %20 indirimli kayıtlar).
-          </p>
-        </div>
-      </div>
 
-      {/* Category Pills matching Screenshot 4 */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3 overflow-x-auto">
-        {categories.map((cat) => {
-          const isActive = activeCategory === cat.id;
-          return (
-            <button
-              key={cat.id}
-              onClick={() => setActiveCategory(cat.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                isActive
-                  ? "bg-[#0a2540] text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
+          <div className="flex items-center gap-2">
+            {/* Status segmented toggle */}
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+              {(["ALL", "CLAIMED", "DEMO"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(st);
+                    setCurrentPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                    statusFilter === st
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {st === "ALL" ? "Hepsi" : st === "CLAIMED" ? "Canlı" : "Demo"}
+                </button>
+              ))}
+            </div>
+
+            {/* Table / Cards toggle */}
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode("TABLE");
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  viewMode === "TABLE"
+                    ? "bg-white text-[#0a2540] shadow-2xs"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+                title="Kompakt Tablo Görünümü"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Liste</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode("CARDS");
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  viewMode === "CARDS"
+                    ? "bg-white text-[#0a2540] shadow-2xs"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+                title="Kart Görünümü"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Kart</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col md:flex-row items-center gap-2.5">
+          <div className="relative flex-1 w-full">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Kuruluş adı, e-posta, katılım kodu veya şehir ara..."
+              className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 bg-slate-50/60 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 w-full md:w-auto">
+            <select
+              value={selectedRegion}
+              onChange={(e) => {
+                setSelectedRegion(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-none cursor-pointer flex-1 md:flex-initial"
             >
-              {cat.label}
-            </button>
-          );
-        })}
-      </div>
+              <option value="ALL">Tüm Bölgeler</option>
+              <option value="GLOBAL">Global</option>
+              <option value="WESTERN EUROPE">Western Europe</option>
+              <option value="MEDITERRANEAN">Mediterranean</option>
+              <option value="NORTHERN EUROPE">Northern Europe</option>
+              <option value="MIDDLE EAST">Middle East</option>
+              <option value="NORTH AMERICA">North America</option>
+            </select>
 
-      {/* Search & Filter Bar matching Screenshot 4 */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 flex flex-col md:flex-row items-center gap-3">
-        <div className="relative flex-1 w-full">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Kuruluş adı, resmi unvan, katılım kodu veya akreditasyon konumu ara..."
-            className="w-full h-10 pl-10 pr-4 rounded-xl border border-slate-200 bg-slate-50/50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
-          />
-        </div>
-
-        <div className="flex items-center gap-2.5 w-full md:w-auto">
-          <select
-            value={selectedRegion}
-            onChange={(e) => setSelectedRegion(e.target.value)}
-            className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-          >
-            <option value="ALL">Bölge: Tüm Bölgeler ({organizations.length})</option>
-            <option value="GLOBAL">Global</option>
-            <option value="WESTERN EUROPE">Western Europe</option>
-            <option value="MEDITERRANEAN">Mediterranean</option>
-            <option value="NORTHERN EUROPE">Northern Europe</option>
-            <option value="MIDDLE EAST">Middle East</option>
-            <option value="NORTH AMERICA">North America</option>
-          </select>
-
-          <select
-            value={selectedType}
-            onChange={(e) => setSelectedType(e.target.value)}
-            className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-          >
-            <option value="ALL">Tüm Kuruluş Tipleri</option>
-            <option value="DEVLET_LIMAN">Liman Otoriteleri</option>
-            <option value="ODA_FEDERASYON">Oda & Federasyonlar</option>
-            <option value="OZEL_EKOSISTEM">Özel Konsorsiyumlar</option>
-            <option value="AKADEMI_ARASTIRMA">Akademi & Araştırma</option>
-          </select>
+            <select
+              value={selectedType}
+              onChange={(e) => {
+                setSelectedType(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-none cursor-pointer flex-1 md:flex-initial"
+            >
+              <option value="ALL">Tüm Tipler</option>
+              <option value="DEVLET_LIMAN">Liman Otoriteleri</option>
+              <option value="ODA_FEDERASYON">Oda & Federasyon</option>
+              <option value="OZEL_EKOSISTEM">Özel Konsorsiyum</option>
+              <option value="AKADEMI_ARASTIRMA">Akademi</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      {/* Organizations Table matching Screenshot 4 */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="py-3.5 px-4">RESMİ KURULUŞ & UNVAN</th>
-                <th className="py-3.5 px-4">ŞEHİR & ÜLKE</th>
-                <th className="py-3.5 px-4">KURUMSAL KATILIM KODU & İSKONTO</th>
-                <th className="py-3.5 px-4">YETKİ KODU / DURUM</th>
-                <th className="py-3.5 px-4">HESAP & GİRİŞ BİLGİLERİ</th>
-                <th className="py-3.5 px-4">KURULUŞ TİPİ</th>
-                <th className="py-3.5 px-4">AKREDİTASYON</th>
-                <th className="py-3.5 px-4 text-center">DURUM</th>
-                <th className="py-3.5 px-4 text-center">İŞLEMLER</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredOrgs.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
-                    <div className="flex flex-col items-center justify-center gap-2">
-                      <Landmark className="w-8 h-8 text-slate-300" />
-                      <div className="text-sm font-bold text-slate-700">Henüz Resmi Kuruluş Kaydı Bulunamadı</div>
-                      <p className="text-xs text-slate-400 max-w-md">
-                        Firebase `ecosystemOrganizations` koleksiyonunda kayıt bulunmamaktadır.
-                      </p>
-                    </div>
-                  </td>
+      {/* Main Content: Compact 5-Column Zero-Clipping Table OR Clean 3-Col Cards */}
+      {filteredOrgs.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs py-12 px-4 text-center text-slate-400">
+          <div className="flex flex-col items-center justify-center gap-2">
+            <Landmark className="w-8 h-8 text-slate-300" />
+            <div className="text-sm font-bold text-slate-700">Eşleşen Kuruluş Bulunamadı</div>
+            <p className="text-xs text-slate-400 max-w-md">
+              Arama veya filtre kriterlerinizi değiştirerek tekrar deneyebilirsiniz.
+            </p>
+          </div>
+        </div>
+      ) : viewMode === "TABLE" ? (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th className="py-3 px-4">KURULUŞ &amp; KONUM</th>
+                  <th className="py-3 px-3">KATILIM KODU</th>
+                  <th className="py-3 px-3">GİRİŞ BİLGİLERİ</th>
+                  <th className="py-3 px-3">DURUM &amp; TİP</th>
+                  <th className="py-3 px-4 text-right">İŞLEMLER</th>
                 </tr>
-              ) : (
-                filteredOrgs.map((org) => {
-                const isPortAuth = org.category === "DEVLET_LIMAN";
-                const isChamber = org.category === "ODA_FEDERASYON";
-                const isConsortium = org.category === "OZEL_EKOSISTEM";
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {paginatedOrgs.map((org) => {
+                  const isClaimed = org.reservationStatus === "CLAIMED";
+                  const isDmc = isDigitalMarineCityRecord(org);
+                  const orgSlug = getOrgLoginSlug(org);
+                  const loginUrl = `https://marineworld.city/ecosystem?orgId=${encodeURIComponent(orgSlug)}`;
+                  const publicUrl = `https://marineworld.city/companies/${encodeURIComponent(orgSlug)}`;
+                  const displayEmail = isClaimed
+                    ? org.claimedByEmail || org.officialContactEmail || org.setupEmail || org.contactEmail || "—"
+                    : org.setupEmail || org.contactEmail || `setup.${orgSlug.slice(0, 30)}@marineworld.city`;
+                  const displayPass = isClaimed
+                    ? org.setupPassword || org.password || ""
+                    : org.setupPassword || "Marine#2026!";
+                  const isPassVisible = visiblePasswords[org.id] || false;
 
-                return (
-                  <tr
-                    key={org.id}
-                    className="hover:bg-slate-50/80 transition-colors group"
-                  >
-                    {/* Organization Name & ID */}
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 shrink-0">
-                          <Landmark className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-extrabold text-slate-900 truncate">
-                              {org.name}
-                            </span>
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                              {org.codeId}
-                            </span>
-                            {org.reservationStatus === "CLAIMED" && (
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                CANLI
+                  return (
+                    <tr key={org.id} className="hover:bg-slate-50/80 transition-colors">
+                      {/* 1. Organization & Location */}
+                      <td className="py-3 px-4 max-w-[260px]">
+                        <div className="flex items-start gap-2.5">
+                          <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${isDmc ? "bg-sky-50 border-sky-200 text-sky-700" : "bg-slate-100 border-slate-200 text-slate-600"}`}>
+                            <Landmark className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-extrabold text-slate-900 truncate max-w-[185px]" title={org.name}>
+                                {org.name}
                               </span>
-                            )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
+                              <span className="font-semibold text-slate-700">
+                                {org.city}{org.countryCode ? `, ${org.countryCode}` : ""}
+                              </span>
+                              <span>•</span>
+                              <span className="font-mono text-[10px] text-slate-400">{org.codeId}</span>
+                            </div>
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {org.legalName}
-                          </div>
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* City & Country */}
-                    <td className="py-3.5 px-4">
-                      <div>
-                        <div className="font-bold text-slate-800">
-                          {org.city}, {org.countryCode}
-                        </div>
-                        <div className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mt-0.5">
-                          {org.region}
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Enrollment Code & Discount */}
-                    <td className="py-3.5 px-4">
-                      <div className="space-y-1">
-                        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-50/80 border border-emerald-200/80 text-emerald-900 font-mono text-[11px] font-bold">
+                      {/* 2. Enrollment Code & Members */}
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-900 font-mono text-[11px] font-bold">
                           <span>{org.enrollmentCode}</span>
                           <button
+                            type="button"
                             onClick={() => handleCopy(org.enrollmentCode)}
-                            title="Kodu Kopyala"
+                            title="Katılım Kodunu Kopyala"
                             className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
                           >
                             {copiedCode === org.enrollmentCode ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3 h-3 text-emerald-600" />
                             ) : (
-                              <Copy className="w-3.5 h-3.5" />
+                              <Copy className="w-3 h-3" />
                             )}
                           </button>
-                          <a
-                            href={`mailto:?subject=MarineWorld Kurumsal Katılım Protokolü&body=Katılım Kodunuz: ${org.enrollmentCode}`}
-                            title="Üyelere E-posta İle Gönder"
-                            className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-                          >
-                            <Mail className="w-3.5 h-3.5" />
-                          </a>
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-500 font-medium">
-                          <span className="text-emerald-700 font-bold">%{org.discountRate} Üye İskontosu</span>
-                          <span>•</span>
-                          <span>{org.memberCompanyCount} Üye Firma</span>
+                        <div className="text-[10.5px] text-slate-500 mt-1">
+                          <span className="text-emerald-700 font-bold">%{org.discountRate}</span> · {org.memberCompanyCount} Üye
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* Demo / Reservation Code & Claim Status */}
-                    <td className="py-3.5 px-4">
-                      {org.reservationStatus === "CLAIMED" ? (
-                        <div className="space-y-1">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 font-sans text-[11px] font-bold shadow-2xs">
-                            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span>Canlıya Alındı</span>
-                          </div>
-                          <div className="text-[10px] text-slate-400 font-medium">
-                            Yetki Kodu Kullanıldı
-                          </div>
-                        </div>
-                      ) : org.reservationCode ? (
-                        <div className="space-y-1">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 font-mono text-[11px] font-bold">
-                            <KeyRound className="w-3 h-3 text-sky-600" />
-                            <span>{org.reservationCode}</span>
-                            <button
-                              onClick={() => handleCopy(org.reservationCode!)}
-                              title="Yetki Kodunu Kopyala"
-                              className="text-sky-600 hover:text-sky-900 cursor-pointer ml-1"
-                            >
-                              {copiedCode === org.reservationCode ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            <button
-                              onClick={() => handleOpenCodeModal(org)}
-                              title="Kodu Düzenle"
-                              className="text-slate-400 hover:text-slate-700 cursor-pointer ml-0.5"
-                            >
-                              <Edit2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                          <div>
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                              Demo / Rezerve
+                      {/* 3. Credentials (Email, Password, Auth Code) */}
+                      <td className="py-3 px-3 max-w-[260px]">
+                        <div className="space-y-1 font-mono text-[11px]">
+                          <div className="flex items-center gap-1.5 text-slate-900">
+                            <Mail className={`w-3 h-3 shrink-0 ${isClaimed ? "text-emerald-600" : "text-slate-400"}`} />
+                            <span className="truncate max-w-[175px] font-semibold" title={displayEmail}>
+                              {displayEmail}
                             </span>
+                            {displayEmail !== "—" && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(displayEmail, `mail-${org.id}`)}
+                                className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer shrink-0"
+                                title="E-postayı Kopyala"
+                              >
+                                {copiedKey === `mail-${org.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                              </button>
+                            )}
                           </div>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => handleOpenCodeModal(org)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-slate-300 text-slate-500 hover:text-slate-900 hover:border-slate-400 text-[11px] font-semibold cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Yetki Kodu Belirle</span>
-                        </button>
-                      )}
-                    </td>
 
-                    {/* Credentials (Email & Password) Column */}
-                    <td className="py-3.5 px-4">
-                      {org.reservationStatus === "CLAIMED" ? (
-                        (() => {
-                          const liveEmail =
-                            org.claimedByEmail ||
-                            org.officialContactEmail ||
-                            org.setupEmail ||
-                            org.contactEmail ||
-                            "Hesap Aktif";
-                          const livePass = org.setupPassword || org.password || "";
-                          const isPassVisible = visiblePasswords[org.id] || false;
-                          const repName = org.principalAuthorityName;
-
-                          return (
-                            <div className="space-y-1 font-mono text-[11px]">
-                              {/* Live Email row with Copy */}
-                              <div className="flex items-center gap-1.5 text-slate-900">
-                                <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span className="truncate max-w-[170px] font-bold text-slate-900" title={liveEmail}>
-                                  {liveEmail}
-                                </span>
-                                {liveEmail && liveEmail !== "Hesap Aktif" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyText(liveEmail, `mail-${org.id}`)}
-                                    className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
-                                    title="Canlı E-postayı Kopyala"
-                                  >
-                                    {copiedKey === `mail-${org.id}` ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                )}
-                              </div>
-
-                              {/* Live Password row with Eye toggle & Copy */}
-                              {livePass ? (
-                                <div className="flex items-center gap-1.5 text-slate-600">
-                                  <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
-                                  <span>Şifre:</span>
-                                  <strong className="text-slate-900 font-bold">
-                                    {isPassVisible ? livePass : "••••••••••••"}
-                                  </strong>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setVisiblePasswords((prev) => ({
-                                        ...prev,
-                                        [org.id]: !prev[org.id],
-                                      }))
-                                    }
-                                    className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
-                                    title={isPassVisible ? "Şifreyi Gizle" : "Şifreyi Göster"}
-                                  >
-                                    {isPassVisible ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyText(livePass, `pass-${org.id}`)}
-                                    className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
-                                    title="Şifreyi Kopyala"
-                                  >
-                                    {copiedKey === `pass-${org.id}` ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-1 text-[10px] text-slate-500 font-sans">
-                                  <Lock className="w-3 h-3 text-slate-400" />
-                                  <span>Şifre: Kullanıcı Tarafından Belirlendi</span>
-                                </div>
-                              )}
-
-                              {/* Live Status and Representative */}
-                              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                                  Canlı Yetkili Hesap
-                                </span>
-                                {repName && (
-                                  <span className="text-[10px] text-slate-500 font-sans truncate max-w-[120px]" title={repName}>
-                                    ({repName})
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })()
-                      ) : (
-                        (() => {
-                          const slug = (org.name || org.id)
-                            .toLowerCase()
-                            .replace(/[^a-z0-9]/g, "-")
-                            .replace(/-+/g, "-")
-                            .replace(/^-|-$/g, "")
-                            .slice(0, 30);
-                          const demoEmail = org.setupEmail || org.contactEmail || `setup.${slug || "org"}@marineworld.city`;
-                          const demoPass = org.setupPassword || "Marine#2026!";
-                          const isPassVisible = visiblePasswords[org.id] || false;
-
-                          return (
-                            <div className="space-y-1 font-mono text-[11px]">
-                              {/* Email row with Copy */}
-                              <div className="flex items-center gap-1.5 text-slate-900">
-                                <Mail className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate max-w-[170px] font-semibold text-slate-800" title={demoEmail}>
-                                  {demoEmail}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyText(demoEmail, `mail-${org.id}`)}
-                                  className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
-                                  title="E-postayı Kopyala"
-                                >
-                                  {copiedKey === `mail-${org.id}` ? (
-                                    <Check className="w-3 h-3 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="w-3 h-3" />
-                                  )}
-                                </button>
-                              </div>
-
-                              {/* Password row with Eye toggle & Copy */}
-                              <div className="flex items-center gap-1.5 text-slate-600">
-                                <Lock className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span>Şifre:</span>
-                                <strong className="text-slate-900 font-bold">
-                                  {isPassVisible ? demoPass : "••••••••••••"}
+                          <div className="flex items-center gap-1.5 text-slate-600">
+                            <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                            {displayPass ? (
+                              <>
+                                <strong className="text-slate-800 font-bold">
+                                  {isPassVisible ? displayPass : "••••••••"}
                                 </strong>
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    setVisiblePasswords((prev) => ({
-                                      ...prev,
-                                      [org.id]: !prev[org.id],
-                                    }))
+                                    setVisiblePasswords((prev) => ({ ...prev, [org.id]: !prev[org.id] }))
                                   }
                                   className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
-                                  title={isPassVisible ? "Şifreyi Gizle" : "Şifreyi Göster"}
+                                  title={isPassVisible ? "Gizle" : "Göster"}
                                 >
                                   {isPassVisible ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyText(demoPass, `pass-${org.id}`)}
+                                  onClick={() => handleCopyText(displayPass, `pass-${org.id}`)}
                                   className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
                                   title="Şifreyi Kopyala"
                                 >
-                                  {copiedKey === `pass-${org.id}` ? (
-                                    <Check className="w-3 h-3 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="w-3 h-3" />
-                                  )}
+                                  {copiedKey === `pass-${org.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                                 </button>
-                              </div>
-                            </div>
-                          );
-                        })()
-                      )}
-                    </td>
+                              </>
+                            ) : (
+                              <span className="text-[10px] font-sans text-slate-400">Kullanıcı şifresi</span>
+                            )}
+                            {!isClaimed && org.reservationCode && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(org.reservationCode!)}
+                                className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-bold cursor-pointer"
+                                title="Yetki Kodunu Kopyala"
+                              >
+                                <KeyRound className="w-2.5 h-2.5" />
+                                <span>{org.reservationCode}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
 
-                    {/* Organization Type Badge */}
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`inline-flex px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase ${
-                          isPortAuth
-                            ? "bg-blue-100 text-blue-800 border border-blue-200"
-                            : isChamber
-                            ? "bg-amber-100 text-amber-800 border border-amber-200"
-                            : isConsortium
-                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                            : "bg-purple-100 text-purple-800 border border-purple-200"
-                        }`}
-                      >
-                        {org.orgTypeDisplay}
-                      </span>
-                    </td>
+                      {/* 4. Status & Type */}
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-1">
+                          {isClaimed ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              Canlı
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              Demo / Rezerve
+                            </span>
+                          )}
+                          <span className="text-[10px] font-bold text-slate-500 uppercase truncate max-w-[140px]" title={org.orgTypeDisplay}>
+                            {isDmc ? "Digital Marine City" : org.orgTypeDisplay}
+                          </span>
+                        </div>
+                      </td>
 
-                    {/* Accreditation Badge */}
-                    <td className="py-3.5 px-4">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-extrabold bg-purple-50 text-purple-800 border border-purple-200 uppercase">
-                        <ShieldCheck className="w-3 h-3 text-purple-600" />
-                        {org.accreditation}
-                      </span>
-                    </td>
-
-                    {/* Status Badge */}
-                    <td className="py-3.5 px-4 text-center">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        AKREDİTE
-                      </span>
-                    </td>
-
-                    {/* Actions Column */}
-                    <td className="py-3.5 px-4 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFullOrgEdit(org)}
-                          title="Kuruluş Bilgilerini Düzenle / Revize Et"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors cursor-pointer"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setOrgToDelete(org)}
-                          title="Kuruluşu Sil"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              }))}
-            </tbody>
-          </table>
+                      {/* 5. Always-Visible Quick Actions */}
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <a
+                            href={loginUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Bu Ekosistemin Giriş Ekranını Aç"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0a2540] hover:bg-sky-700 text-white text-[11px] font-bold transition"
+                          >
+                            <LogIn className="w-3 h-3" />
+                            <span>Giriş</span>
+                          </a>
+                          <a
+                            href={publicUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Canlı Ekosistem Portalını Aç"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCodeModal(org)}
+                            title="Yetki Kodu ve Giriş Bilgilerini Düzenle"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFullOrgEdit(org)}
+                            title="Kuruluş Bilgilerini Düzenle"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition cursor-pointer"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOrgToDelete(org)}
+                            title="Kuruluşu Sil"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {paginatedOrgs.map((org) => {
+            const isClaimed = org.reservationStatus === "CLAIMED";
+            const isDmc = isDigitalMarineCityRecord(org);
+            const orgSlug = getOrgLoginSlug(org);
+            const loginUrl = `https://marineworld.city/ecosystem?orgId=${encodeURIComponent(orgSlug)}`;
+            const publicUrl = `https://marineworld.city/companies/${encodeURIComponent(orgSlug)}`;
+            const displayEmail = isClaimed
+              ? org.claimedByEmail || org.officialContactEmail || org.setupEmail || org.contactEmail || "—"
+              : org.setupEmail || org.contactEmail || `setup.${orgSlug.slice(0, 30)}@marineworld.city`;
+            const displayPass = isClaimed
+              ? org.setupPassword || org.password || ""
+              : org.setupPassword || "Marine#2026!";
+            const isPassVisible = visiblePasswords[org.id] || false;
+
+            return (
+              <div
+                key={org.id}
+                className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-2xs p-4 flex flex-col justify-between gap-3 transition"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-slate-900 truncate" title={org.name}>
+                        {org.name}
+                      </h3>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {org.city}{org.countryCode ? `, ${org.countryCode}` : ""} ·{" "}
+                        <span className="font-mono text-[10px]">{org.enrollmentCode}</span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        isClaimed
+                          ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border border-amber-200"
+                      }`}
+                    >
+                      {isClaimed ? "Canlı" : "Demo"}
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5 font-mono text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-slate-800 font-semibold" title={displayEmail}>
+                        {displayEmail}
+                      </span>
+                      {displayEmail !== "—" && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(displayEmail, `mail-${org.id}`)}
+                          className="text-slate-400 hover:text-slate-800 cursor-pointer shrink-0"
+                        >
+                          {copiedKey === `mail-${org.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        </button>
+                      )}
+                    </div>
+                    {displayPass && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
+                        <span className="text-slate-700 font-bold">
+                          {isPassVisible ? displayPass : "••••••••"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVisiblePasswords((prev) => ({ ...prev, [org.id]: !prev[org.id] }))
+                            }
+                            className="text-slate-400 hover:text-slate-800 cursor-pointer"
+                          >
+                            {isPassVisible ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(displayPass, `pass-${org.id}`)}
+                            className="text-slate-400 hover:text-slate-800 cursor-pointer"
+                          >
+                            {copiedKey === `pass-${org.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={loginUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0a2540] hover:bg-sky-700 text-white text-[11px] font-bold transition"
+                    >
+                      <LogIn className="w-3 h-3" />
+                      <span>Giriş</span>
+                    </a>
+                    <a
+                      href={publicUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-bold transition"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Portal</span>
+                    </a>
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCodeModal(org)}
+                      title="Yetki Kodu / Şifre"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenFullOrgEdit(org)}
+                      title="Düzenle"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 cursor-pointer"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrgToDelete(org)}
+                      title="Sil"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pagination Footer */}
+      {filteredOrgs.length > pageSize && (
+        <div className="flex items-center justify-between gap-3 px-1 text-xs text-slate-500">
+          <span>
+            Toplam <strong className="text-slate-800">{filteredOrgs.length}</strong> kuruluştan{" "}
+            <strong className="text-slate-800">
+              {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredOrgs.length)}
+            </strong>{" "}
+            gösteriliyor
+          </span>
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="font-mono font-bold text-slate-700 px-2">
+              {safePage} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Reservation / Activation Code Modal */}
       {editingOrg && (

@@ -4066,32 +4066,79 @@ export async function signInToOrganizationHubAsync(
     };
   }
 
-  let org = loadOrganizationRegistry().find((o) => doesOrgMatchEmail(o, cleanEmail));
+  const targetOrgIdNorm = (input.targetOrganizationId || "").trim().toLowerCase();
+  const localRegistry = loadOrganizationRegistry();
+  let org: EcosystemOrganizationSummary | undefined;
+
+  // If the user is explicitly signing into a specific target organization, resolve THAT organization first
+  // (prevents matching the wrong org when the same representative email is associated with multiple ecosystems).
+  if (targetOrgIdNorm) {
+    org = localRegistry.find(
+      (o) =>
+        o.id.toLowerCase() === targetOrgIdNorm ||
+        Boolean(o.slug && o.slug.toLowerCase() === targetOrgIdNorm)
+    );
+    if (!org) {
+      org = (await getEcosystemOrganizationByIdAsync(input.targetOrganizationId!)) || undefined;
+    }
+    // Verify the email actually matches this target organization; if not, keep checking Firestore in case Admin updated it
+    if (org && !doesOrgMatchEmail(org, cleanEmail)) {
+      const freshTarget = await getEcosystemOrganizationByIdAsync(org.id).catch(() => null);
+      if (freshTarget) org = freshTarget;
+    }
+  } else {
+    org = localRegistry.find((o) => doesOrgMatchEmail(o, cleanEmail));
+  }
+
   let matchedCompanyCreds: any = null;
   let matchedUserCreds: any = null;
   const hashedInput = await hashPassword(cleanPassOrCode).catch(() => "");
 
   const isLocalOrgPassMatch =
-    org &&
-    ((org.password && org.password === cleanPassOrCode) ||
+    Boolean(org) &&
+    doesOrgMatchEmail(org!, cleanEmail) &&
+    ((org!.password && org!.password === cleanPassOrCode) ||
       ((org as any).setupPassword && (org as any).setupPassword === cleanPassOrCode) ||
-      (org.passwordHash && hashedInput && org.passwordHash === hashedInput));
+      (org!.passwordHash && hashedInput && org!.passwordHash === hashedInput));
 
   if (!isLocalOrgPassMatch) {
     try {
       const { query, where, getDocs, collection } = await import("firebase/firestore");
-      // 1. Check ecosystemOrganizations collection
+      // 1. Check ecosystemOrganizations collection (prioritizing targetOrganizationId if specified)
       const allOrgsSnap = await getDocs(collection(db, "ecosystemOrganizations"));
+      let targetMatchFromDb: EcosystemOrganizationSummary | undefined;
+      let emailMatchFromDb: EcosystemOrganizationSummary | undefined;
+
       for (const docSnap of allOrgsSnap.docs) {
         const data = { id: docSnap.id, ...docSnap.data() } as EcosystemOrganizationSummary;
+        const isTargetDoc =
+          Boolean(targetOrgIdNorm) &&
+          (data.id.toLowerCase() === targetOrgIdNorm ||
+            Boolean(data.slug && data.slug.toLowerCase() === targetOrgIdNorm));
+
+        if (isTargetDoc) {
+          const idx = DYNAMIC_ORGS_REGISTRY.findIndex((o) => o.id === data.id);
+          if (idx >= 0) DYNAMIC_ORGS_REGISTRY[idx] = data;
+          else DYNAMIC_ORGS_REGISTRY.push(data);
+          saveCachedOrgsToStorage(DYNAMIC_ORGS_REGISTRY);
+          targetMatchFromDb = getEcosystemOrganizationById(data.id) || data;
+        }
+
         if (doesOrgMatchEmail(data, cleanEmail)) {
           const idx = DYNAMIC_ORGS_REGISTRY.findIndex((o) => o.id === data.id);
           if (idx >= 0) DYNAMIC_ORGS_REGISTRY[idx] = data;
           else DYNAMIC_ORGS_REGISTRY.push(data);
           saveCachedOrgsToStorage(DYNAMIC_ORGS_REGISTRY);
-          org = getEcosystemOrganizationById(data.id) || data;
-          break;
+          if (isTargetDoc || !emailMatchFromDb) {
+            emailMatchFromDb = getEcosystemOrganizationById(data.id) || data;
+          }
         }
+      }
+
+      if (targetMatchFromDb && doesOrgMatchEmail(targetMatchFromDb, cleanEmail)) {
+        org = targetMatchFromDb;
+      } else if (emailMatchFromDb) {
+        org = emailMatchFromDb;
       }
 
       // 2. Check users collection

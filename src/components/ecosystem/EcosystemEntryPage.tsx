@@ -557,13 +557,9 @@ export function EcosystemEntryPage({
         setIsLoading(false);
         setIsRedirecting(true);
         setRedirectingOrgName(res.organization.name);
+        // onSuccess updates activeOrg state and normalizes the dashboard URL directly
+        // without triggering a redundant router remount/flash.
         onSuccess(res.organization);
-        if (onNavigateUrl) {
-          const targetSlug = res.organization.slug && !res.organization.slug.startsWith("org-") ? res.organization.slug : res.organization.id;
-          onNavigateUrl(
-            `/ecosystem/dashboard?tab=overview&orgId=${encodeURIComponent(targetSlug)}`
-          );
-        }
         return;
       }
 
@@ -606,13 +602,9 @@ export function EcosystemEntryPage({
         setIsLoading(false);
         setIsRedirecting(true);
         setRedirectingOrgName(res.organization.name);
+        // onSuccess updates activeOrg state and normalizes the dashboard URL directly
+        // without triggering a redundant router remount/flash.
         onSuccess(res.organization);
-        if (onNavigateUrl) {
-          const targetSlug = res.organization.slug && !res.organization.slug.startsWith("org-") ? res.organization.slug : res.organization.id;
-          onNavigateUrl(
-            `/ecosystem/dashboard?tab=overview&orgId=${encodeURIComponent(targetSlug)}`
-          );
-        }
         return;
       }
 

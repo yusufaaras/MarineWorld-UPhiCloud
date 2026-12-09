@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { ArrowLeft, Building2, Newspaper } from "lucide-react";
 import {
   getEcosystemOrganizationById,
@@ -127,6 +127,8 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
 
   const [activeTab, setActiveTab] = useState<EcosystemNavTab>(getTabFromUrl());
   const [activeOrg, setActiveOrg] = useState<EcosystemOrganizationSummary | null>(resolveInitialActiveOrg);
+  const activeOrgRef = useRef<EcosystemOrganizationSummary | null>(activeOrg);
+  activeOrgRef.current = activeOrg;
   const [requestedOrg, setRequestedOrg] = useState<EcosystemOrganizationSummary | null>(null);
   const [hasExplicitTargetOrgParam, setHasExplicitTargetOrgParam] = useState<boolean>(false);
   const [isCreateOnboardingRoute, setIsCreateOnboardingRoute] = useState<boolean>(false);
@@ -165,23 +167,24 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
       return;
     }
 
-    // 1. If an organization is ALREADY active in React state:
+    // 1. If an organization is ALREADY active in React state (read via ref to avoid stale closure):
     // When the user navigates between sidebar tabs, activeOrg must NEVER be wiped to null!
-    if (activeOrg) {
+    const currentActiveOrg = activeOrgRef.current;
+    if (currentActiveOrg) {
       const matchesTarget =
         !targetOrgId ||
-        activeOrg.id.toLowerCase() === targetOrgId.toLowerCase() ||
-        Boolean(activeOrg.slug && activeOrg.slug.toLowerCase() === targetOrgId.toLowerCase());
+        currentActiveOrg.id.toLowerCase() === targetOrgId.toLowerCase() ||
+        Boolean(currentActiveOrg.slug && currentActiveOrg.slug.toLowerCase() === targetOrgId.toLowerCase());
 
       if (matchesTarget) {
-        if (!sessionToken || sessionToken.organizationId.toLowerCase() !== activeOrg.id.toLowerCase()) {
-          const userId = currentAuth.uid || `usr-eco-${activeOrg.slug || activeOrg.id}`;
+        if (!sessionToken || sessionToken.organizationId.toLowerCase() !== currentActiveOrg.id.toLowerCase()) {
+          const userId = currentAuth.uid || `usr-eco-${currentActiveOrg.slug || currentActiveOrg.id}`;
           const email =
             currentAuth.email ||
-            activeOrg.officialContactEmail ||
-            (activeOrg as any).setupEmail ||
+            currentActiveOrg.officialContactEmail ||
+            (currentActiveOrg as any).setupEmail ||
             "ecosystem@mw.city";
-          saveEcosystemSessionToken(activeOrg, userId, email);
+          saveEcosystemSessionToken(currentActiveOrg, userId, email);
         }
         setHasExplicitTargetOrgParam(false);
         setRequestedOrg(null);
@@ -189,7 +192,8 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
       }
     }
 
-    // 2. Strict check: If an explicit targetOrgId is in the URL, verify access
+    // 2. Strict check: If an explicit targetOrgId is in the URL, verify access strictly for THAT org.
+    // NEVER fall back to a different previously-signed-in organization!
     if (targetOrgId) {
       const explicitOrg =
         getEcosystemOrganizationById(targetOrgId) ||
@@ -217,20 +221,13 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
           setActiveOrg(explicitOrg);
           return;
         }
-      }
-
-      // If user has a valid active session token for their own organization, keep them in their active org
-      if (sessionToken && sessionToken.organizationId) {
-        const fallbackOrg =
-          getEcosystemOrganizationById(sessionToken.organizationId) ||
-          sessionToken.organizationSnapshot ||
-          null;
-        if (fallbackOrg && isUserAuthorizedForEcosystemOrg(currentAuth, fallbackOrg)) {
-          setHasExplicitTargetOrgParam(false);
-          setRequestedOrg(null);
-          setActiveOrg(fallbackOrg);
-          return;
-        }
+      } else {
+        // Hydrate requested org from Firestore so the Sign-In card displays the exact target org name
+        getEcosystemOrganizationByIdAsync(targetOrgId).then((fetchedOrg) => {
+          if (fetchedOrg && !activeOrgRef.current) {
+            setRequestedOrg(fetchedOrg);
+          }
+        }).catch(() => { });
       }
 
       setHasExplicitTargetOrgParam(true);
@@ -274,17 +271,25 @@ export function EcosystemOrganizationPage({ onNavigate }: EcosystemOrganizationP
   useEffect(() => {
     refreshContext();
 
-    // Sync latest organization & member records from Firestore using the token's organizationId
+    // Sync latest organization & member records from Firestore using the active/token organizationId
+    // ONLY when it matches the URL target (prevents async flash overriding a different org's Sign-In page)
     const sessionToken = getEcosystemSessionToken();
-    const targetId = sessionToken?.organizationId || activeOrg?.id;
-    if (targetId) {
+    const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const urlOrgParam = (urlParams?.get("orgId") || urlParams?.get("org") || "").trim().toLowerCase();
+    const targetId = activeOrgRef.current?.id || sessionToken?.organizationId;
+    const urlMatchesToken =
+      !urlOrgParam ||
+      (sessionToken?.organizationId && sessionToken.organizationId.toLowerCase() === urlOrgParam) ||
+      (sessionToken?.organizationSlug && sessionToken.organizationSlug.toLowerCase() === urlOrgParam);
+
+    if (targetId && urlMatchesToken) {
       getEcosystemOrganizationByIdAsync(targetId).then((freshOrg) => {
         if (freshOrg) {
           const tok = getEcosystemSessionToken();
-          if (tok && tok.organizationId === freshOrg.id) {
+          if (tok && tok.organizationId.toLowerCase() === freshOrg.id.toLowerCase()) {
             saveEcosystemSessionToken(freshOrg, tok.userId, tok.email);
+            setActiveOrg(freshOrg);
           }
-          setActiveOrg(freshOrg);
         }
       });
       syncOrganizationMembersFromFirestore(targetId).catch(() => { });
