@@ -414,78 +414,96 @@ export async function updateCompanyPackage(
 
 export function deduplicateOrganizations(orgs: OfficialOrganizationRecord[]): OfficialOrganizationRecord[] {
   const result: OfficialOrganizationRecord[] = [];
-  const seenIds = new Set<string>();
+  const seenKeyToIndex = new Map<string, number>();
+
+  const normalizeNameKey = (name?: string) =>
+    (name || "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const getCanonicalGroupKey = (org: OfficialOrganizationRecord): string => {
+    const rawId = (org.id || "").toLowerCase().trim();
+    if (rawId === "sirena-ecosystem" || rawId === "sirena-marine" || rawId === "comp-sirena-ecosystem" || rawId === "sirena-global-ecosystem") {
+      return "slug:sirena-global-ecosystem";
+    }
+    const rawSlug = (org.slug || "").toLowerCase().trim();
+    if (rawSlug && rawSlug !== "ecosystem" && !rawSlug.startsWith("org-")) {
+      return `slug:${rawSlug}`;
+    }
+    const normName = normalizeNameKey(org.name);
+    if (normName) {
+      return `name:${normName}`;
+    }
+    return `id:${rawId}`;
+  };
 
   for (const org of orgs) {
-    const rawId = (org.id || "").toLowerCase().trim();
-    // Normalize aliases for Sirena
-    const cleanId =
-      rawId === "sirena-ecosystem" || rawId === "sirena-marine" || rawId === "comp-sirena-ecosystem"
-        ? "sirena-global-ecosystem"
-        : rawId;
+    const groupKey = getCanonicalGroupKey(org);
+    const existingIdx = seenKeyToIndex.get(groupKey);
 
-    if (!cleanId) {
-      result.push(org);
-      continue;
-    }
+    if (existingIdx !== undefined) {
+      const existingOrg = result[existingIdx];
+      const isCurClaimed =
+        org.reservationStatus === "CLAIMED" ||
+        Boolean(org.claimedByEmail) ||
+        (org as any).isCodeUsed === true ||
+        org.isReserved === false;
+      const isExClaimed =
+        existingOrg.reservationStatus === "CLAIMED" ||
+        Boolean(existingOrg.claimedByEmail) ||
+        (existingOrg as any).isCodeUsed === true ||
+        existingOrg.isReserved === false;
 
-    if (seenIds.has(cleanId)) {
-      // If we encounter an existing doc ID or Sirena alias, keep the claimed / most recently updated one
-      const existingIdx = result.findIndex(
-        (r) => {
-          const curId = (r.id || "").toLowerCase().trim();
-          const curClean =
-            curId === "sirena-ecosystem" || curId === "sirena-marine" || curId === "comp-sirena-ecosystem"
-              ? "sirena-global-ecosystem"
-              : curId;
-          return curClean === cleanId;
-        }
-      );
+      const curIsCleanId = !(org.id || "").startsWith("org-");
+      const exIsCleanId = !(existingOrg.id || "").startsWith("org-");
 
-      if (existingIdx >= 0) {
-        const existingOrg = result[existingIdx];
-        const isCurClaimed =
-          org.reservationStatus === "CLAIMED" ||
-          Boolean(org.claimedByEmail) ||
-          (org as any).isCodeUsed === true ||
-          org.isReserved === false;
-        const isExClaimed =
-          existingOrg.reservationStatus === "CLAIMED" ||
-          Boolean(existingOrg.claimedByEmail) ||
-          (existingOrg as any).isCodeUsed === true ||
-          existingOrg.isReserved === false;
-
-        let winner: OfficialOrganizationRecord;
-        if (isCurClaimed && !isExClaimed) {
-          winner = { ...existingOrg, ...org };
-        } else if (!isCurClaimed && isExClaimed) {
-          winner = { ...org, ...existingOrg };
-        } else {
-          const curTime = new Date(org.updatedAt || org.createdAt || 0).getTime();
-          const exTime = new Date(existingOrg.updatedAt || existingOrg.createdAt || 0).getTime();
-          winner = curTime >= exTime ? { ...existingOrg, ...org } : { ...org, ...existingOrg };
-        }
-
-        if (isCurClaimed || isExClaimed) {
-          winner.reservationStatus = "CLAIMED";
-          winner.isReserved = false;
-          winner.reservationCode = "";
-          winner.claimedByEmail =
-            winner.claimedByEmail || org.claimedByEmail || existingOrg.claimedByEmail || winner.setupEmail || winner.contactEmail;
-          winner.setupEmail = winner.claimedByEmail;
-          winner.contactEmail = winner.claimedByEmail;
-        }
-
-        result[existingIdx] = winner;
+      let winner: OfficialOrganizationRecord;
+      if (isCurClaimed && !isExClaimed) {
+        winner = { ...existingOrg, ...org };
+      } else if (!isCurClaimed && isExClaimed) {
+        winner = { ...org, ...existingOrg };
+      } else if (curIsCleanId && !exIsCleanId) {
+        winner = { ...existingOrg, ...org };
+      } else if (!curIsCleanId && exIsCleanId) {
+        winner = { ...org, ...existingOrg };
+      } else {
+        const curTime = new Date(org.updatedAt || org.createdAt || 0).getTime();
+        const exTime = new Date(existingOrg.updatedAt || existingOrg.createdAt || 0).getTime();
+        winner = curTime >= exTime ? { ...existingOrg, ...org } : { ...org, ...existingOrg };
       }
+
+      // Always prefer a clean non-org-* id and slug when merging duplicate records
+      if (curIsCleanId && !exIsCleanId) {
+        winner.id = org.id;
+      } else if (exIsCleanId && !curIsCleanId) {
+        winner.id = existingOrg.id;
+      }
+      winner.slug =
+        (org.slug && !org.slug.startsWith("org-") ? org.slug : "") ||
+        (existingOrg.slug && !existingOrg.slug.startsWith("org-") ? existingOrg.slug : "") ||
+        winner.slug ||
+        "";
+
+      if (isCurClaimed || isExClaimed) {
+        winner.reservationStatus = "CLAIMED";
+        winner.isReserved = false;
+        winner.reservationCode = "";
+        winner.claimedByEmail =
+          winner.claimedByEmail || org.claimedByEmail || existingOrg.claimedByEmail || winner.setupEmail || winner.contactEmail;
+        winner.setupEmail = winner.claimedByEmail;
+        winner.contactEmail = winner.claimedByEmail;
+      }
+
+      result[existingIdx] = winner;
       continue;
     }
 
-    seenIds.add(cleanId);
+    seenKeyToIndex.set(groupKey, result.length);
     result.push(org);
   }
 
-  return result;
+  return result.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 }
 
 export function subscribeOrganizations(callback: (orgs: OfficialOrganizationRecord[]) => void): Unsubscribe {
@@ -517,9 +535,11 @@ export function subscribeOrganizations(callback: (orgs: OfficialOrganizationReco
 
           return {
             id: d.id,
+            slug: data.slug || "",
             name: data.name || data.legalName || d.id,
             codeId: data.codeId || d.id,
             legalName: data.legalName || data.name || "",
+            officialContactEmail: data.officialContactEmail || liveEmail,
             category: data.category || "DEVLET_LIMAN",
             orgTypeDisplay: data.orgTypeDisplay || (data.organizationType ? String(data.organizationType).replace(/_/g, " ") : "LİMAN BAŞKANLIĞI / OTORİTE"),
             city: data.city || "Global Hub",

@@ -237,6 +237,8 @@ export const OfficialOrganizationsPage: React.FC<OfficialOrganizationsPageProps>
         const match =
           org.name.toLowerCase().includes(q) ||
           org.legalName.toLowerCase().includes(q) ||
+          org.id.toLowerCase().includes(q) ||
+          (org.slug && org.slug.toLowerCase().includes(q)) ||
           org.enrollmentCode.toLowerCase().includes(q) ||
           org.city.toLowerCase().includes(q) ||
           org.country.toLowerCase().includes(q) ||
@@ -255,7 +257,7 @@ export const OfficialOrganizationsPage: React.FC<OfficialOrganizationsPageProps>
     });
   }, [uniqueOrganizations, activeCategory, statusFilter, searchQuery, selectedRegion, selectedType]);
 
-  const pageSize = viewMode === "CARDS" ? 12 : 15;
+  const pageSize = viewMode === "CARDS" ? 36 : 50;
   const totalPages = Math.max(1, Math.ceil(filteredOrgs.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedOrgs = useMemo(() => {
