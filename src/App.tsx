@@ -821,7 +821,7 @@ export default function App() {
     // 4. /companies/:companySlug / :moduleSlug / :productSlug | :serviceSlug (or /company/:slug) -> Company Operating Environment or Public Organization Profile
     if ((path.startsWith("/companies/") || path.startsWith("/company/")) && !path.startsWith("/company/studio") && !path.startsWith("/company/onboarding") && !path.startsWith("/company/billing") && !path.startsWith("/company/invoices")) {
       const parts = path.split("/").filter(Boolean);
-      const companySlug = parts[1] || "crest-group-materials";
+      const companySlug = (parts[1] || "crest-group-materials").replace(/[.,;:]+$/, "");
       const explicitModuleSlug = parts[2];
       const searchParams = new URLSearchParams(window.location.search);
       const queryProduct = searchParams.get("product") || searchParams.get("offering") || undefined;

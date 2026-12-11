@@ -100,12 +100,14 @@ export function CompanyPage({
     }
   }, [activeModule]);
 
-  // Extract slug from URL if not passed explicitly
-  let resolvedSlug = companySlug ? companySlug.split("?")[0].split("#")[0].trim() : undefined;
+  // Extract slug from URL if not passed explicitly (strip trailing punctuation like "." from shared links)
+  let resolvedSlug = companySlug
+    ? companySlug.split("?")[0].split("#")[0].trim().replace(/[.,;:]+$/, "")
+    : undefined;
   if (!resolvedSlug && typeof window !== "undefined") {
     const parts = window.location.pathname.split("/").filter(Boolean);
     if ((parts[0] === "company" || parts[0] === "companies") && parts[1]) {
-      resolvedSlug = parts[1].split("?")[0].split("#")[0].trim();
+      resolvedSlug = parts[1].split("?")[0].split("#")[0].trim().replace(/[.,;:]+$/, "");
     }
   }
 
@@ -137,10 +139,18 @@ export function CompanyPage({
   const [isLoadingCompany, setIsLoadingCompany] = useState(!initialSyncCompany && Boolean(resolvedSlug));
   const [companyFetchError, setCompanyFetchError] = useState<string | null>(null);
 
-  // Resolve company strictly from verified sources (Live Firestore state -> Sync Cache -> Registry)
-  // Never fabricate a fake profile for non-existent slugs so unknown URLs properly trigger 404.
+  // Resolve company strictly from verified sources matching THIS exact slug
+  // Never display a stale previous company when navigating between different company slugs.
+  const cleanResolvedSlug = (resolvedSlug || "").toLowerCase().trim();
+  const liveCompanyMatchesSlug = Boolean(
+    liveCompany &&
+      (!cleanResolvedSlug ||
+        String(liveCompany.id || "").toLowerCase() === cleanResolvedSlug ||
+        String(liveCompany.slug || "").toLowerCase() === cleanResolvedSlug ||
+        String((liveCompany as any).businessId || "").toLowerCase() === cleanResolvedSlug)
+  );
   const realCompany =
-    (liveCompany as unknown as CompanyProfile) ||
+    (liveCompanyMatchesSlug ? (liveCompany as unknown as CompanyProfile) : undefined) ||
     (resolvedSlug ? (getCompanyRecordSync(resolvedSlug) as unknown as CompanyProfile) : undefined) ||
     (resolvedSlug ? getCompanyBySlug(config, resolvedSlug) : undefined);
 

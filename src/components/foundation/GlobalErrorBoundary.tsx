@@ -21,6 +21,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    console.error("[GlobalErrorBoundary] Recovered render error:", error, errorInfo?.componentStack);
     try {
       diagnostics.recordLog({
         level: "WARN",
@@ -46,7 +47,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
             </div>
             <h1 className="text-xl font-black text-slate-900">MarineWorld System Recovery</h1>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Sayfa görüntülenirken geçici bir render durumu oluştu. Verileriniz güvende ve korunmaktadır.
+              A temporary rendering issue occurred while displaying this page. Your data is safe and protected.
             </p>
             <div className="flex gap-2 pt-2">
               <button
@@ -57,14 +58,14 @@ export class GlobalErrorBoundary extends Component<Props, State> {
                 }}
                 className="flex-1 py-2.5 rounded-xl bg-[#0a2540] hover:bg-[#071c33] text-white text-xs font-bold transition shadow-sm cursor-pointer"
               >
-                Sayfayı Yenile
+                Refresh Page
               </button>
               <button
                 type="button"
                 onClick={() => (window.location.href = "/")}
                 className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer"
               >
-                Ana Sayfa
+                Home Page
               </button>
             </div>
           </div>
