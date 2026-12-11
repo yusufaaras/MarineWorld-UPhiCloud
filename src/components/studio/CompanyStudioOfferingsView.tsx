@@ -161,6 +161,7 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const savingOfferingLockRef = React.useRef<Set<string>>(new Set());
 
   const reloadOfferings = async (overrideCompId?: string) => {
     const activeId = overrideCompId || companyId;
@@ -852,21 +853,54 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
     setIsWizardOpen(true);
   };
 
-  // Handle Save from wizard (Fast optimistic UI update + background Firebase sync)
+  // Handle Save from wizard (Fast optimistic UI update + background Firebase sync + duplicate prevention)
   const handleSaveOfferingFromWizard = async (savedOffering: CompanyOffering) => {
-    // 1. Instantly update synchronous state & cache without firing premature un-uploaded Firestore write
-    saveCanonicalOffering(savedOffering, { skipFirestorePersist: true });
-    const immediateList = getCompanyOfferings(companyId);
-    if (immediateList && immediateList.length > 0) {
-      setOfferings(immediateList);
-    }
-    setSuccessMessage(`Offering "${savedOffering.name}" saved successfully.`);
-    setTimeout(() => setSuccessMessage(null), 3500);
-    if (onSaved) onSaved();
+    const normName = (savedOffering.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const lockKey = `${savedOffering.type || "product"}:${normName || savedOffering.id}`;
 
-    // 2. Perform Firebase Storage upload & 1MB-safe Firestore persistence
+    // 0. Prevent double-click / concurrent duplicate submissions for the same offering
+    if (savingOfferingLockRef.current.has(lockKey)) {
+      return;
+    }
+    savingOfferingLockRef.current.add(lockKey);
+
     try {
-      const result = await saveCanonicalOfferingAsync(savedOffering);
+      // Deduplicate against existing non-archived offerings with the exact same name & type
+      const currentPool = [...offerings, ...getCompanyOfferings(companyId)];
+      const existingSameName = currentPool.find((o) => {
+        if (!o || !o.id) return false;
+        if (String(o.status || "").toUpperCase() === "ARCHIVED") return false;
+        if (o.id === savedOffering.id) return false;
+        const oNormName = (o.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+        return Boolean(normName && oNormName === normName && (o.type || "product") === (savedOffering.type || "product"));
+      });
+
+      const canonicalToSave: CompanyOffering = existingSameName
+        ? {
+            ...savedOffering,
+            id: existingSameName.id,
+            offeringId: existingSameName.id,
+            digitalId: existingSameName.digitalId || savedOffering.digitalId,
+            createdAt: existingSameName.createdAt || savedOffering.createdAt,
+          }
+        : savedOffering;
+
+      // 1. Instantly update synchronous state & cache without firing premature un-uploaded Firestore write
+      saveCanonicalOffering(canonicalToSave, { skipFirestorePersist: true });
+      const immediateList = getCompanyOfferings(companyId);
+      if (immediateList && immediateList.length > 0) {
+        setOfferings(immediateList);
+      }
+      setSuccessMessage(
+        existingSameName
+          ? `Offering "${canonicalToSave.name}" already existed and was updated instead of creating a duplicate.`
+          : `Offering "${canonicalToSave.name}" saved successfully.`
+      );
+      setTimeout(() => setSuccessMessage(null), 3500);
+      if (onSaved) onSaved();
+
+      // 2. Perform Firebase Storage upload & 1MB-safe Firestore persistence
+      const result = await saveCanonicalOfferingAsync(canonicalToSave);
       if (!result.success) {
         console.warn("[CompanyStudioOfferingsView] Save warning:", result.error);
       } else {
@@ -881,6 +915,8 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
       console.error("[CompanyStudioOfferingsView] Save offering error:", err);
       setErrorMessage(err?.message || "Failed to save offering to Firebase.");
       setTimeout(() => setErrorMessage(null), 5000);
+    } finally {
+      savingOfferingLockRef.current.delete(lockKey);
     }
   };
 

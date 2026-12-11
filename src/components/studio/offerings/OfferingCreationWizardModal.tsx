@@ -100,7 +100,7 @@ import {
 import type { OKFDocument } from "@/lib/types/okf";
 import { buildOKFDocument, saveOKFDocumentToFirestore, buildCompleteOKFDocumentFromOffering } from "@/lib/services/okfService";
 import { OKFDocumentViewerModal } from "@/components/studio/knowledge/OKFDocumentViewerModal";
-import { generateDeterministicDigitalId } from "@/lib/services/offeringEntityService";
+import { generateDeterministicDigitalId, getCompanyOfferings } from "@/lib/services/offeringEntityService";
 import type { VesselDigitalIdType } from "@/lib/types";
 import { GoogleDriveBrowserModal } from "@/components/studio/knowledge/GoogleDriveBrowserModal";
 
@@ -1864,16 +1864,37 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
 
   // Save Final Offering
   const [isSavingOffering, setIsSavingOffering] = useState(false);
+  const isSavingOfferingRef = React.useRef(false);
 
   const handleFinalSave = async (publishStatus: "ACTIVE" | "DRAFT" = "ACTIVE") => {
-    if (isSavingOffering) return;
+    if (isSavingOfferingRef.current || isSavingOffering) return;
     setErrorMessage(null);
 
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
       setErrorMessage("Offering Name is required.");
       setCurrentStep("REVIEW_DRAFT");
       return;
     }
+
+    // Prevent uploading the exact same product/service more than once when creating a new offering
+    if (!isEditing) {
+      const normNewName = trimmedName.toLowerCase().replace(/\s+/g, " ");
+      const duplicateExists = getCompanyOfferings(companyId).some((o) => {
+        if (!o || String(o.status || "").toUpperCase() === "ARCHIVED") return false;
+        const oNorm = (o.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+        return oNorm === normNewName && (o.type || "product") === (offeringType || "product");
+      });
+      if (duplicateExists) {
+        setErrorMessage(
+          `"${trimmedName}" is already uploaded in your catalog. To avoid duplicates, please edit the existing offering instead of adding it again.`
+        );
+        return;
+      }
+    }
+
+    isSavingOfferingRef.current = true;
+    setIsSavingOffering(true);
 
     const isUnlimited = Boolean(
       isReservedCompany ||
@@ -1884,12 +1905,16 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
     );
 
     if (!isPassiveMode && publishStatus === "ACTIVE" && !isEditing && !isUnlimited && activeOfferingsCount >= maxActiveLimit) {
+      isSavingOfferingRef.current = false;
+      setIsSavingOffering(false);
       setErrorMessage(
         `Active offering limit (${maxActiveLimit}) reached. Please save as Draft, add as a Passive Product, or archive existing offerings first.`
       );
       return;
     }
     if (isPassiveMode && !isEditing && !isUnlimited && passiveOfferingsCount >= maxPassiveLimit) {
+      isSavingOfferingRef.current = false;
+      setIsSavingOffering(false);
       setErrorMessage(
         `Passive product limit (${maxPassiveLimit}) reached for your current plan. Please upgrade your plan to add more passive products.`
       );
@@ -2091,7 +2116,6 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       }
     });
 
-    setIsSavingOffering(true);
     try {
       await onSaveOffering(finalOffering);
       onClose();
@@ -2099,6 +2123,7 @@ export const OfferingCreationWizardModal: React.FC<OfferingCreationWizardModalPr
       console.error("[OfferingCreationWizardModal] Error saving offering:", err);
       setErrorMessage(err?.message || "Failed to save offering.");
     } finally {
+      isSavingOfferingRef.current = false;
       setIsSavingOffering(false);
     }
   };
