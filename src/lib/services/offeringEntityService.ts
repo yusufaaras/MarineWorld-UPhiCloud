@@ -1277,7 +1277,8 @@ export async function fetchCompanyOfferingsAsync(companyId: string): Promise<Com
 
       const isOfferingDeleted = (o: any): boolean => {
         if (!o) return false;
-        const keys = [o.id, o.slug, o.offeringId, o.digitalId].filter(Boolean);
+        // Match ONLY immutable unique IDs (never reusable slugs, so re-created products with the same name/slug are never hidden)
+        const keys = [o.id, o.offeringId, o.digitalId].filter(Boolean);
         return keys.some((k) => deletedIdsSet.has(String(k)));
       };
 
@@ -2336,14 +2337,18 @@ export async function deleteOfferingAsync(
     )
   );
 
-  // Persist local tombstone immediately so no other tab or cache read can resurrect this offering
+  const tombstoneKeys = Array.from(
+    new Set([offeringId, targetOffering?.id, (targetOffering as any)?.offeringId, targetDigitalId].filter(Boolean) as string[])
+  );
+
+  // Persist local tombstone immediately using unique immutable IDs (not reusable slug)
   if (typeof window !== "undefined") {
     targetCompanyIds.forEach((cId) => {
       try {
         const key = `mw_deleted_offerings_${cId.toLowerCase()}`;
         const existingRaw = localStorage.getItem(key);
         const existingArr: string[] = existingRaw ? JSON.parse(existingRaw) : [];
-        const merged = Array.from(new Set([...existingArr, ...offKeys])).slice(-200);
+        const merged = Array.from(new Set([...existingArr, ...tombstoneKeys])).slice(-200);
         localStorage.setItem(key, JSON.stringify(merged));
       } catch {}
     });
@@ -2471,7 +2476,7 @@ export async function deleteOfferingAsync(
             (s: any) => (typeof s === "string" ? !offKeys.includes(s) : !offKeys.includes(s.id) && !offKeys.includes(s.slug))
           );
           const existingDeleted: string[] = Array.isArray(data.deletedOfferingIds) ? data.deletedOfferingIds : [];
-          const updatedDeletedIds = Array.from(new Set([...existingDeleted, ...offKeys])).slice(-200);
+          const updatedDeletedIds = Array.from(new Set([...existingDeleted, ...tombstoneKeys])).slice(-200);
           return setDoc(
             compDocRef,
             cleanFirestorePayload({

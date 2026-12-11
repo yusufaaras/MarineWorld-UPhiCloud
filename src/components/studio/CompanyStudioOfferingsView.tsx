@@ -73,6 +73,7 @@ import { DeleteOfferingConfirmationModal } from "./offerings/DeleteOfferingConfi
 import { collection, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { ProductExperienceModal } from "@/components/company/ProductExperienceModal";
+import { ErrorBoundary } from "@/components/foundation/ErrorBoundary";
 
 type OfferingTab = "ALL" | "PRODUCTS" | "SERVICES" | "PASSIVE" | "CAPABILITIES" | "ARCHIVED";
 
@@ -134,7 +135,7 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
 
   // Canonical offerings state with instant zero-latency memory/localStorage hydration
   const [offerings, setOfferings] = useState<CompanyOffering[]>(() => {
-    return companyId ? getCompanyOfferings(companyId) : [];
+    return companyId ? getCompanyOfferings(companyId).filter((o) => Boolean(o && o.id)) : [];
   });
   const [capabilities, setCapabilities] = useState<string[]>([]);
   
@@ -1387,37 +1388,38 @@ export const CompanyStudioOfferingsView: React.FC<CompanyStudioOfferingsViewProp
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {displayedOfferings.map((offering, idx) => (
-                  <OfferingCardItem
-                    key={offering.id}
-                    offering={offering}
-                    orderIndex={idx + 1}
-                    totalCount={displayedOfferings.length}
-                    isFirst={idx === 0}
-                    isLast={idx === displayedOfferings.length - 1}
-                    onMovePrev={() => handleMoveOffering(offering.id, "prev")}
-                    onMoveNext={() => handleMoveOffering(offering.id, "next")}
-                    onDragStart={handleDragStart}
-                    onDragOver={handleDragOver}
-                    onDrop={handleDrop}
-                    isDragging={draggedOfferingId === offering.id}
-                    isPassiveByPlanLimit={passiveOfferingIds.has(offering.id)}
-                    maxPlanLimit={maxActiveLimit}
-                    planName={verifiedPlan.name}
-                    onUpgradePlan={() => setIsUpgradeModalOpen(true)}
-                    onEdit={handleEditOffering}
-                    onViewLive={(off) => {
-                      if (passiveOfferingIds.has(off.id)) return;
-                      setLivePreviewOffering(off);
-                    }}
-                    onManageBlueprint={(off) => {
-                      if (passiveOfferingIds.has(off.id)) return;
-                      setBlueprintModalOffering(off);
-                    }}
-                    onStatusChange={handleStatusChange}
-                    onToggleRegionalChannel={handleToggleRegionalChannel}
-                    onDelete={handleDeleteOffering}
-                  />
+                {displayedOfferings.filter((o) => Boolean(o && o.id)).map((offering, idx) => (
+                  <ErrorBoundary key={offering.id}>
+                    <OfferingCardItem
+                      offering={offering}
+                      orderIndex={idx + 1}
+                      totalCount={displayedOfferings.length}
+                      isFirst={idx === 0}
+                      isLast={idx === displayedOfferings.length - 1}
+                      onMovePrev={() => handleMoveOffering(offering.id, "prev")}
+                      onMoveNext={() => handleMoveOffering(offering.id, "next")}
+                      onDragStart={handleDragStart}
+                      onDragOver={handleDragOver}
+                      onDrop={handleDrop}
+                      isDragging={draggedOfferingId === offering.id}
+                      isPassiveByPlanLimit={passiveOfferingIds.has(offering.id)}
+                      maxPlanLimit={maxActiveLimit}
+                      planName={verifiedPlan.name}
+                      onUpgradePlan={() => setIsUpgradeModalOpen(true)}
+                      onEdit={handleEditOffering}
+                      onViewLive={(off) => {
+                        if (passiveOfferingIds.has(off.id)) return;
+                        setLivePreviewOffering(off);
+                      }}
+                      onManageBlueprint={(off) => {
+                        if (passiveOfferingIds.has(off.id)) return;
+                        setBlueprintModalOffering(off);
+                      }}
+                      onStatusChange={handleStatusChange}
+                      onToggleRegionalChannel={handleToggleRegionalChannel}
+                      onDelete={handleDeleteOffering}
+                    />
+                  </ErrorBoundary>
                 ))}
               </div>
             </>

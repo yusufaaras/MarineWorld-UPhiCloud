@@ -134,9 +134,11 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
     // Technical drawings and PDF blueprints in mediaReferences
     if (Array.isArray(offering.mediaReferences)) {
       offering.mediaReferences.forEach((m: any) => {
-        if (m.type === "drawing" || m.type === "technical_drawing" || m.url?.toLowerCase().includes(".pdf")) {
+        if (!m || typeof m !== "object") return;
+        const mUrl = typeof m.url === "string" ? m.url.toLowerCase() : "";
+        if (m.type === "drawing" || m.type === "technical_drawing" || mUrl.includes(".pdf")) {
           const id = m.id || m.filename || m.title || m.url;
-          if (id) sourcesSet.add(id);
+          if (id) sourcesSet.add(String(id));
         }
       });
     }
@@ -155,21 +157,23 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
 
     allMediaItems.forEach((m: any) => {
       if (!m) return;
-      const urlStr = (typeof m === "string" ? m : m.url || "").toLowerCase();
+      const rawUrl = typeof m === "string" ? m : typeof m.url === "string" ? m.url : "";
+      const urlStr = rawUrl.toLowerCase();
       const isPdf = urlStr.includes(".pdf");
-      const isDrawing = !isPdf && (m.type === "drawing" || m.type === "technical_drawing");
+      const isDrawing = !isPdf && typeof m === "object" && (m.type === "drawing" || m.type === "technical_drawing");
       // Visual photo/video media items
       if (!isPdf && !isDrawing) {
         const key = typeof m === "string" ? m : m.url || m.id || m.title;
-        if (key && key.trim().length > 0) {
-          mediaSet.add(key.trim());
+        const keyStr = key != null ? String(key).trim() : "";
+        if (keyStr.length > 0) {
+          mediaSet.add(keyStr);
         }
       }
     });
 
     // If no media array entries but single coverImage / primaryImage is defined (and not a PDF)
     const singleImg = (offering as any).coverImage || (offering as any).primaryImage || (offering as any).imageUrl;
-    if (mediaSet.size === 0 && singleImg && !singleImg.toLowerCase().includes(".pdf")) {
+    if (mediaSet.size === 0 && typeof singleImg === "string" && !singleImg.toLowerCase().includes(".pdf")) {
       return 1;
     }
 
@@ -451,7 +455,7 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
         {/* Bottom Banner Details */}
         <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white text-xs font-mono pointer-events-none z-10">
           <span className="text-[10px] text-slate-300 font-bold truncate">
-            {offering.code || offering.sku || `REF-${offering.id.slice(-6).toUpperCase()}`}
+            {offering.code || offering.sku || `REF-${String(offering.id || "000000").slice(-6).toUpperCase()}`}
           </span>
           {offering.price && (
             <span className="px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-400/40 text-[10px]">
@@ -589,7 +593,7 @@ export const OfferingCardItem: React.FC<OfferingCardItemProps> = ({
 
           {/* 1-Click 3-Tier Regional Ecosystem Syndication (Single Record -> Digital ID / GO·CHARTER / CO·BROKERAGE) */}
           {!isPassiveByPlanLimit && !isArchived && onToggleRegionalChannel && (() => {
-            const portLabel = (offering.registeredPort || "").split(",")[0].trim().toUpperCase();
+            const portLabel = String(offering.registeredPort || "").split(",")[0].trim().toUpperCase();
             const charterOn = Boolean(offering.charterEnabled);
             const brokerageOn = Boolean(offering.brokerageEnabled);
             return (
