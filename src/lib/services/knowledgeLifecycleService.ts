@@ -198,30 +198,60 @@ export function registerIngestedSource(
   document: DocumentEntity,
   actorId: string = "Company Operator"
 ): DocumentEntity {
-  repositoryStore.set(document.id, document);
-  syncDocToFirestore(document);
+  // Prevent creating duplicate active knowledge docs for the same offering/title
+  const normTitle = (document.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const targetId = document.productId || document.serviceId;
+  const isOfferingDoc = Boolean(targetId || document.metadata?.scope === "OFFERING");
+  let docToSave = document;
+
+  if (isOfferingDoc) {
+    const existingDuplicate = Array.from(repositoryStore.values()).find((existing) => {
+      if (existing.companyId !== document.companyId) return false;
+      if (existing.status === "DELETED" || existing.status === "ARCHIVED") return false;
+      if (existing.id === document.id) return false;
+      const exTarget = existing.productId || existing.serviceId;
+      const exTitle = (existing.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+      return Boolean(
+        (targetId && exTarget && targetId === exTarget) ||
+          (normTitle && exTitle && normTitle === exTitle)
+      );
+    });
+
+    if (existingDuplicate) {
+      docToSave = {
+        ...existingDuplicate,
+        ...document,
+        id: existingDuplicate.id,
+        version: Math.max((existingDuplicate.version || 1) + 1, document.version || 1),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  repositoryStore.set(docToSave.id, docToSave);
+  syncDocToFirestore(docToSave);
 
   logKnowledgeLifecycleEvent({
-    companyId: document.companyId,
-    sourceDocumentId: document.id,
-    sourceTitle: document.title,
+    companyId: docToSave.companyId,
+    sourceDocumentId: docToSave.id,
+    sourceTitle: docToSave.title,
     actorId,
-    action: document.groundingStatus === "GROUNDED" ? "SOURCE_GROUNDED" : "SOURCE_CREATED",
+    action: docToSave.groundingStatus === "GROUNDED" ? "SOURCE_GROUNDED" : "SOURCE_CREATED",
     previousState: { status: "DRAFT", groundingStatus: "NOT_INDEXED" },
     newState: {
-      status: document.status,
-      groundingStatus: document.groundingStatus,
-      scope: (document.metadata?.scope as string) || (document.productId || document.serviceId ? "OFFERING" : "COMPANY"),
-      targetId: document.productId || document.serviceId || undefined,
+      status: docToSave.status,
+      groundingStatus: docToSave.groundingStatus,
+      scope: (docToSave.metadata?.scope as string) || (docToSave.productId || docToSave.serviceId ? "OFFERING" : "COMPANY"),
+      targetId: docToSave.productId || docToSave.serviceId || undefined,
     },
     details: {
-      documentType: document.documentType,
-      visibility: document.visibility,
-      sourceType: document.sourceType,
+      documentType: docToSave.documentType,
+      visibility: docToSave.visibility,
+      sourceType: docToSave.sourceType,
     },
   });
 
-  return document;
+  return docToSave;
 }
 
 /**

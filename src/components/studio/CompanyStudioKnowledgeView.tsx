@@ -204,22 +204,67 @@ export const CompanyStudioKnowledgeView: React.FC<CompanyStudioKnowledgeViewProp
     };
   }, [companyId]);
 
+  // Deduplicate knowledge sources so repeated offering saves/re-ingestions never show 2-4 duplicate cards
+  const deduplicatedDocuments = React.useMemo(() => {
+    const activeOfferingIds = new Set(
+      availableOfferings.flatMap((o) => [o.id, o.slug, (o as any).offeringId].filter(Boolean) as string[])
+    );
+    const byKey = new Map<string, DocumentEntity>();
+
+    const getDocTimestamp = (d: DocumentEntity) =>
+      new Date(d.updatedAt || d.createdAt || 0).getTime() || 0;
+
+    for (const doc of documents) {
+      if (!doc || doc.status === "DELETED") continue;
+      const targetId = doc.productId || doc.serviceId;
+      const normTitle = (doc.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const isOfferingScope = Boolean(targetId || doc.metadata?.scope === "OFFERING");
+      const statusBucket = doc.status === "ARCHIVED" ? "ARCHIVED" : "ACTIVE";
+      const groupKey = isOfferingScope
+        ? `${statusBucket}:OFFERING:${normTitle || targetId || doc.id}`
+        : `${statusBucket}:${doc.documentType || "DOC"}:${normTitle || doc.id}`;
+
+      const existing = byKey.get(groupKey);
+      if (!existing) {
+        byKey.set(groupKey, doc);
+        continue;
+      }
+
+      // Prefer the doc linked to a currently-active offering, then higher version, then newer timestamp
+      const curLinked = Boolean(targetId && activeOfferingIds.has(targetId));
+      const exTarget = existing.productId || existing.serviceId;
+      const exLinked = Boolean(exTarget && activeOfferingIds.has(exTarget));
+
+      if (curLinked && !exLinked) {
+        byKey.set(groupKey, doc);
+      } else if (curLinked === exLinked) {
+        const curVer = doc.version || 1;
+        const exVer = existing.version || 1;
+        if (curVer > exVer || (curVer === exVer && getDocTimestamp(doc) >= getDocTimestamp(existing))) {
+          byKey.set(groupKey, doc);
+        }
+      }
+    }
+
+    return Array.from(byKey.values()).sort((a, b) => getDocTimestamp(b) - getDocTimestamp(a));
+  }, [documents, availableOfferings]);
+
   // Derived Statistics
-  const activeCount = documents.filter((d) => d.status === "ACTIVE").length;
-  const groundedCount = documents.filter(
+  const activeCount = deduplicatedDocuments.filter((d) => d.status === "ACTIVE").length;
+  const groundedCount = deduplicatedDocuments.filter(
     (d) => d.status === "ACTIVE" && d.groundingStatus === "GROUNDED"
   ).length;
-  const archivedCount = documents.filter((d) => d.status === "ARCHIVED").length;
+  const archivedCount = deduplicatedDocuments.filter((d) => d.status === "ARCHIVED").length;
   const openConflictsCount = conflicts.filter((c) => c.status === "OPEN").length;
 
   const linkedOfferingsCount = offerings.filter((off) =>
-    documents.some((d) => d.productId === off.id || d.serviceId === off.id)
+    deduplicatedDocuments.some((d) => d.productId === off.id || d.serviceId === off.id)
   ).length;
 
-  const linkedFacilitiesCount = documents.filter((d) => d.metadata?.facilityName || d.metadata?.facilityId).length;
+  const linkedFacilitiesCount = deduplicatedDocuments.filter((d) => d.metadata?.facilityName || d.metadata?.facilityId).length;
 
   // Filter Logic
-  const filteredDocuments = documents.filter((doc) => {
+  const filteredDocuments = deduplicatedDocuments.filter((doc) => {
     // 1. State Filter (Active / Archived / All)
     if (activeStateFilter === "ACTIVE" && doc.status === "ARCHIVED") return false;
     if (activeStateFilter === "ARCHIVED" && doc.status !== "ARCHIVED") return false;
@@ -807,7 +852,7 @@ export const CompanyStudioKnowledgeView: React.FC<CompanyStudioKnowledgeViewProp
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-bold text-graphite">Company Knowledge Sources</h3>
             <span className="text-xs font-mono text-stone">
-              ({filteredDocuments.length} shown of {documents.length} total)
+              ({filteredDocuments.length} shown of {deduplicatedDocuments.length} total)
             </span>
           </div>
         </div>
@@ -865,11 +910,11 @@ export const CompanyStudioKnowledgeView: React.FC<CompanyStudioKnowledgeViewProp
                 scopeClass = "bg-amber-500/10 text-amber-800 border-amber-500/20";
               }
 
-              // 3. Resolved Linked Entity Name
+              // 3. Resolved Linked Entity Name (never fall back to hardcoded demo product names)
               const linkedEntityName = isLinkedToOffering
-                ? targetOffering?.name || "Autonomous Subsea ROV-4 Inspection System"
+                ? targetOffering?.name || (doc.metadata?.offeringName as string) || doc.title || null
                 : isLinkedToFacility
-                ? (doc.metadata?.facilityName as string) || "North Sea Deepwater Berth 04"
+                ? (doc.metadata?.facilityName as string) || null
                 : null;
 
               return (
