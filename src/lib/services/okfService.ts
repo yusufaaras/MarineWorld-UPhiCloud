@@ -16,6 +16,7 @@ import type {
   OKFCommercialParam,
   OKFLineage,
 } from "@/lib/types/okf";
+import { buildAiBusinessInterfaceMarkdown } from "@/lib/constants/aiBusinessInterfaceSpec";
 import { db } from "@/lib/firebase";
 import {
   collection,
@@ -416,7 +417,8 @@ export function serializeToOKFMarkdown(doc: OKFDocument): string {
     markdownBody = sections.join("\n");
   }
 
-  return `${yamlFrontmatter}\n\n${markdownBody}`;
+  const aiInterfaceBlock = buildAiBusinessInterfaceMarkdown();
+  return `${yamlFrontmatter}\n\n${markdownBody}\n\n---\n\n${aiInterfaceBlock}\n`;
 }
 
 /**

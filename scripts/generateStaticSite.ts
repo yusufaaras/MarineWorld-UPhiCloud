@@ -5,6 +5,12 @@ import dotenv from "dotenv";
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { marineSector } from "../src/lib/sectors/marine";
+import {
+  buildAiBusinessInterfaceMarkdown,
+  buildAiBusinessInterfaceJson,
+  sanitizePublicOkfRecord,
+  type AiBusinessInterfaceOptions,
+} from "../src/lib/constants/aiBusinessInterfaceSpec";
 
 dotenv.config();
 
@@ -171,6 +177,7 @@ function buildFinalHtmlPage(params: {
   preloadedCompanyJson?: string;
   preloadedCompaniesJson?: string;
   preloadedEcosystemJson?: string;
+  aiInterfaceOptions?: AiBusinessInterfaceOptions;
 }): string {
   const {
     cleanBaseHtml,
@@ -185,6 +192,7 @@ function buildFinalHtmlPage(params: {
     preloadedCompanyJson,
     preloadedCompaniesJson,
     preloadedEcosystemJson,
+    aiInterfaceOptions,
   } = params;
 
   let html = cleanBaseHtml;
@@ -221,10 +229,12 @@ function buildFinalHtmlPage(params: {
     ? `\n    <script id="mw-preloaded-ecosystem">window.__MW_PRELOADED_ECOSYSTEM__=${preloadedEcosystemJson};</script>`
     : "";
 
+  const aiInterfaceHtmlBlock = `\n<section class="mw-ai-crawler-content" data-protocol="marineworld-os-ai-business-interface-v1.0" aria-label="MarineWorld OS AI Business Interface v1.0">\n<pre>${escapeHtml(buildAiBusinessInterfaceMarkdown(aiInterfaceOptions || {}))}</pre>\n</section>`;
+
   html = html.replace("</head>", `${headMeta}\n  </head>`);
   html = html.replace(
     '<div id="root"></div>',
-    `<div id="root">\n${bodyInnerHtml}\n</div>${preloadScriptTag}\n    <script id="schema-org-jsonld" type="application/ld+json">${cleanJsonLd}</script>`
+    `<div id="root">\n${bodyInnerHtml}${aiInterfaceHtmlBlock}\n</div>${preloadScriptTag}\n    <script id="schema-org-jsonld" type="application/ld+json">${cleanJsonLd}</script>`
   );
   return html;
 }
@@ -2024,9 +2034,17 @@ ${newsPubsInfo.markdownText}
 
 ## Key Staff & Executive Contacts (${effectiveTeamMembers.length})
 ${effectiveTeamMembers.map((m) => `- **${m.name || m.displayName}** (${m.role || m.jobTitle || "Executive"} - ${m.department || "Corporate"}): Email: ${m.email || m.businessEmail || "-"} | Phone: ${m.phone || m.whatsapp || "-"}`).join("\n")}
+
+---
+
+${buildAiBusinessInterfaceMarkdown()}
 `;
       fs.writeFileSync(path.join(distDir, "companies", `${target}.md`), rawMarkdown, "utf8");
-      fs.writeFileSync(path.join(distDir, "companies", `${target}.json`), JSON.stringify(comp, null, 2), "utf8");
+      const publicCompJson = sanitizePublicOkfRecord({
+        ...comp,
+        aiBusinessInterface: buildAiBusinessInterfaceJson(),
+      });
+      fs.writeFileSync(path.join(distDir, "companies", `${target}.json`), JSON.stringify(publicCompJson, null, 2), "utf8");
     }
 
     generatedCompaniesCount++;
@@ -2187,9 +2205,17 @@ ${prod.detailedDescription}
 ${prod.specifications.map((s) => `- **${s.label}**: ${s.value}`).join("\n")}
 
 ${prod.fullOkfMarkdown ? `## Full OKF Engineering Document\n${prod.fullOkfMarkdown}` : ""}
+
+---
+
+${buildAiBusinessInterfaceMarkdown()}
 `;
       fs.writeFileSync(path.join(okfDir, `${pSlug}.md`), okfMd, "utf8");
-      fs.writeFileSync(path.join(okfDir, `${pSlug}.json`), JSON.stringify(prod, null, 2), "utf8");
+      const publicProdJson = sanitizePublicOkfRecord({
+        ...prod,
+        aiBusinessInterface: buildAiBusinessInterfaceJson(),
+      });
+      fs.writeFileSync(path.join(okfDir, `${pSlug}.json`), JSON.stringify(publicProdJson, null, 2), "utf8");
 
       generatedProductsCount++;
     }
@@ -2656,6 +2682,38 @@ ${prod.fullOkfMarkdown ? `## Full OKF Engineering Document\n${prod.fullOkfMarkdo
 
       const ecoBodyHtml = buildEcoBodyForTab();
 
+      const isDmcEco =
+        String((eco as any).hubModel || "").toUpperCase() === "DIGITAL_MARINE_CITY" ||
+        String((eco as any).organizationType || "").toUpperCase() === "DIGITAL_MARINE_CITY" ||
+        /digital\s+marine\s+city|marine\s+city/i.test(`${ecoDisplayName} ${eco.legalName || ""} ${ecoSlug}`);
+      const dmcRegionSlug = isDmcEco
+        ? (
+            String((eco as any).headquartersCity || (eco as any).city || "")
+              .split(",")[0]
+              .trim() ||
+            ecoDisplayName
+              .replace(/digital\s+marine\s+city|maritime\s+city|marine\s+city/gi, "")
+              .trim()
+              .split(/\s+/)[0] ||
+            ecoSlug
+          )
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/ı/g, "i")
+            .replace(/ğ/g, "g")
+            .replace(/ü/g, "u")
+            .replace(/ş/g, "s")
+            .replace(/ö/g, "o")
+            .replace(/ç/g, "c")
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "") || ecoSlug
+        : undefined;
+      const ecoAiInterfaceOptions: AiBusinessInterfaceOptions = {
+        isDigitalMarineCity: isDmcEco,
+        regionSlug: dmcRegionSlug,
+      };
+
       const ecoMarkdown = `# ${ecoDisplayName}
 - **Legal Entity**: ${eco.legalName || ecoDisplayName}
 - **Business ID & Enrollment Code**: ${eco.enrollmentCode || eco.businessId || ecoFallbackCode}
@@ -2692,6 +2750,10 @@ ${memberCompanies
       `${i + 1}. **${mc.displayName}** (${mc.legalName} | ID: ${mc.businessId} | ${mc.country} - ${mc.address}): Email: ${mc.officialEmail} | Tel: ${mc.officialPhone} | URL: https://marineworld.city/companies/${mc.slug} — ${mc.shortDescription || mc.description}`
   )
   .join("\n")}
+
+---
+
+${buildAiBusinessInterfaceMarkdown(ecoAiInterfaceOptions)}
 `;
 
       const cleanMemberCompanies = memberCompanies.map((c: any) => ({
@@ -2746,6 +2808,7 @@ ${memberCompanies
           markdownUrl: `https://marineworld.city/companies/${t}.md`,
           jsonUrl: `https://marineworld.city/companies/${t}.json`,
           preloadedEcosystemJson: preloadedEcoDataJson,
+          aiInterfaceOptions: ecoAiInterfaceOptions,
         });
 
         const ecoDir = path.join(distDir, "companies", t);
@@ -2753,9 +2816,15 @@ ${memberCompanies
         fs.writeFileSync(path.join(ecoDir, "index.html"), targetEcoHtml, "utf8");
         fs.writeFileSync(path.join(distDir, "companies", `${t}.html`), targetEcoHtml, "utf8");
         fs.writeFileSync(path.join(distDir, "companies", `${t}.md`), ecoMarkdown, "utf8");
+        const publicEcoJson = sanitizePublicOkfRecord({
+          ...eco,
+          memberCompanies: cleanMemberCompanies,
+          ecosystemOfferings,
+          aiBusinessInterface: buildAiBusinessInterfaceJson(ecoAiInterfaceOptions),
+        });
         fs.writeFileSync(
           path.join(distDir, "companies", `${t}.json`),
-          JSON.stringify({ ...eco, memberCompanies: cleanMemberCompanies, ecosystemOfferings }, null, 2),
+          JSON.stringify(publicEcoJson, null, 2),
           "utf8"
         );
 
@@ -2771,6 +2840,7 @@ ${memberCompanies
             markdownUrl: `https://marineworld.city/companies/${t}.md`,
             jsonUrl: `https://marineworld.city/companies/${t}.json`,
             preloadedEcosystemJson: preloadedEcoDataJson,
+            aiInterfaceOptions: ecoAiInterfaceOptions,
           });
           const tabDir = path.join(ecoDir, tab);
           fs.mkdirSync(tabDir, { recursive: true });
