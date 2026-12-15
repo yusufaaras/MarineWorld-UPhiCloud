@@ -305,6 +305,38 @@ export function ProductExperienceModal({
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isInquiryModalOpen, setIsInquiryModalOpen] = useState(false);
   const [inquiryModalMode, setInquiryModalMode] = useState<"INQUIRY" | "OFFICIAL_OFFER">("INQUIRY");
+
+  const openInquiryModalWithUrl = (mode: "INQUIRY" | "OFFICIAL_OFFER") => {
+    setInquiryModalMode(mode);
+    setIsInquiryModalOpen(true);
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname.replace(/\/$/, "");
+      if (!/-rfq$/i.test(currentPath) && !/\/(rfq|offer)$/i.test(currentPath)) {
+        const activeSlug = activeOffering?.slug || activeOffering?.id;
+        const compSlug = company.slug || company.id;
+        const folder = activeOffering?.type === "service" ? "services" : "products";
+        const rfqPath =
+          activeSlug && currentPath.toLowerCase().includes(activeSlug.toLowerCase())
+            ? `${currentPath}-rfq`
+            : activeSlug
+            ? `/companies/${compSlug}/${folder}/${activeSlug}-rfq`
+            : `/companies/${compSlug}/rfq`;
+        window.history.pushState({}, "", rfqPath);
+      }
+    }
+  };
+
+  const closeInquiryModalWithUrl = () => {
+    setIsInquiryModalOpen(false);
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname;
+      if (/-rfq\/?$/i.test(currentPath)) {
+        window.history.replaceState({}, "", currentPath.replace(/-rfq\/?$/i, ""));
+      } else if (/\/(rfq|offer)\/?$/i.test(currentPath)) {
+        window.history.replaceState({}, "", currentPath.replace(/\/(rfq|offer)\/?$/i, ""));
+      }
+    }
+  };
   const [advisorInput, setAdvisorInput] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -1623,10 +1655,7 @@ export function ProductExperienceModal({
                     <button
                       type="button"
                       id="btn-request-official-offer"
-                      onClick={() => {
-                        setInquiryModalMode("OFFICIAL_OFFER");
-                        setIsInquiryModalOpen(true);
-                      }}
+                      onClick={() => openInquiryModalWithUrl("OFFICIAL_OFFER")}
                       className="flex items-center justify-center gap-2 rounded-card-xs bg-royal hover:bg-royal-dark text-white px-4 py-3 text-xs font-extrabold transition shadow-2xs cursor-pointer uppercase tracking-wider focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                       aria-label="Request official offer for this offering"
                     >
@@ -1642,8 +1671,7 @@ export function ProductExperienceModal({
                         if (onOpenConnectModal) {
                           onOpenConnectModal(activeOffering.name);
                         } else {
-                          setInquiryModalMode("INQUIRY");
-                          setIsInquiryModalOpen(true);
+                          openInquiryModalWithUrl("INQUIRY");
                         }
                       }}
                       className="flex items-center justify-center gap-2 rounded-card-xs border border-line bg-canvas hover:bg-soft text-graphite hover:text-royal px-4 py-3 text-xs font-extrabold transition shadow-2xs cursor-pointer uppercase tracking-wider focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
@@ -2566,10 +2594,7 @@ export function ProductExperienceModal({
                                 {msg.actionSuggestion.type === "RFQ" && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setInquiryModalMode("OFFICIAL_OFFER");
-                                      setIsInquiryModalOpen(true);
-                                    }}
+                                    onClick={() => openInquiryModalWithUrl("OFFICIAL_OFFER")}
                                     className="inline-flex items-center gap-1.5 rounded-card-xs bg-royal hover:bg-royal-dark text-white px-3 py-1.5 text-xs font-bold transition shadow-2xs cursor-pointer uppercase tracking-wider focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                                     aria-label="Request official offer"
                                   >
@@ -3048,12 +3073,12 @@ export function ProductExperienceModal({
       {/* Commercial Inquiry & Official Offer Modal */}
       <CommercialInquiryModal
         isOpen={isInquiryModalOpen}
-        onClose={() => setIsInquiryModalOpen(false)}
+        onClose={closeInquiryModalWithUrl}
         offering={activeOffering}
         parentCompany={company}
         initialMode={inquiryModalMode}
         onOpenAIAdvisor={(prefillPrompt) => {
-          setIsInquiryModalOpen(false);
+          closeInquiryModalWithUrl();
           setIsMobileAdvisorOpen(true);
           if (prefillPrompt) {
             handleSendMessage(prefillPrompt);

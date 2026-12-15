@@ -69,12 +69,18 @@ export function CompanyPage({
   initialModule,
   initialProductSlug,
   initialServiceSlug,
+  initialOpenRfq = false,
+  initialRfqMode = "OFFICIAL_OFFER",
+  initialOpenContacts = false,
 }: {
   config: SectorConfig;
   companySlug?: string;
   initialModule?: string;
   initialProductSlug?: string;
   initialServiceSlug?: string;
+  initialOpenRfq?: boolean;
+  initialRfqMode?: "INQUIRY" | "OFFICIAL_OFFER";
+  initialOpenContacts?: boolean;
 }) {
   const [activeModule, setActiveModule] = useState(initialModule || "overview");
   const [selectedProductSlug, setSelectedProductSlug] = useState<string | undefined>(initialProductSlug);
@@ -511,6 +517,9 @@ export function CompanyPage({
         activeModule={activeModule}
         selectedProductSlug={selectedProductSlug}
         selectedServiceSlug={selectedServiceSlug}
+        initialOpenRfq={initialOpenRfq}
+        initialRfqMode={initialRfqMode}
+        initialOpenContacts={initialOpenContacts}
         onSelectModule={handleSelectModule}
         onSelectProduct={handleSelectProduct}
         onSelectService={handleSelectService}

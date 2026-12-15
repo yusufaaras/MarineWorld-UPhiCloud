@@ -19,12 +19,14 @@ import {
   HelpCircle,
   MessageSquare,
   ChevronDown,
+  Link2,
+  Check,
 } from "lucide-react";
 
 export interface CommercialInquiryModalProps {
   isOpen: boolean;
   onClose: () => void;
-  offering: CompanyOffering;
+  offering?: CompanyOffering;
   parentCompany: CompanyProfile | CompanyEntity;
   primaryCity?: SectorCity;
   parentDomain?: IndustryDomainEntity;
@@ -47,6 +49,8 @@ export function CommercialInquiryModal({
   const [logoError, setLogoError] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState("");
+  const [copiedRfqUrl, setCopiedRfqUrl] = useState(false);
+  const [selectedOfferingId, setSelectedOfferingId] = useState<string>("");
   const [submittedData, setSubmittedData] = useState<{
     referenceId: string;
     stage: "INQUIRY" | "OFFICIAL_OFFER";
@@ -94,6 +98,8 @@ export function CommercialInquiryModal({
       setActiveStage(initialMode);
       setSubmittedData(null);
       setIsSubmitting(false);
+      setSelectedOfferingId("");
+      setCopiedRfqUrl(false);
 
       // Sync delivery location to delivery port if already present
       if (deliveryLocation && !deliveryPort) {
@@ -186,15 +192,68 @@ export function CommercialInquiryModal({
     .replace(/\.city$/i, "")
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (c: string) => c.toUpperCase());
-  const canonicalSlug = offering.slug || (offering as any).productCode || `offering-${(offering.id || "").slice(-6)}`;
-  const offeringCode = (offering as any).productCode || (offering as any).code || canonicalSlug.toUpperCase();
-  const offeringTypeLabel = offering.type
-    ? offering.type.charAt(0).toUpperCase() + offering.type.slice(1).toLowerCase()
-    : "Product";
 
-  // Derive Canonical URL
+  // Collect company offerings for optional selection when opened at company level
+  const companyAvailableOfferings: CompanyOffering[] = (() => {
+    if (offering) return [];
+    const seen = new Set<string>();
+    const list: CompanyOffering[] = [];
+    const rawSources = [
+      ...((parentCompany as any).offerings || []),
+      ...((parentCompany as any).products || []),
+      ...((parentCompany as any).services || []),
+    ];
+    for (const item of rawSources) {
+      if (!item || !item.name) continue;
+      const key = String(item.id || item.slug || item.name).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(item as CompanyOffering);
+    }
+    return list;
+  })();
+
+  const effectiveOffering: CompanyOffering | undefined =
+    offering ||
+    (selectedOfferingId
+      ? companyAvailableOfferings.find((o) => String(o.id || o.slug) === selectedOfferingId)
+      : undefined);
+
+  const isCompanyLevel = !effectiveOffering;
+  const canonicalSlug = effectiveOffering
+    ? effectiveOffering.slug || (effectiveOffering as any).productCode || `offering-${(effectiveOffering.id || "").slice(-6)}`
+    : companySlug;
+  const offeringTypeLabel = effectiveOffering
+    ? effectiveOffering.type
+      ? effectiveOffering.type.charAt(0).toUpperCase() + effectiveOffering.type.slice(1).toLowerCase()
+      : "Product"
+    : "Corporate RFQ";
+  const targetDisplayName = effectiveOffering ? effectiveOffering.name : companyDisplayName;
+
+  // Derive Canonical Direct RFQ URL (supports -rfq product suffix and company /rfq)
   const origin = typeof window !== "undefined" ? window.location.origin : "https://marineworld.city";
-  const canonicalUrl = `${origin}/offerings/${offering.slug || canonicalSlug}`;
+  const offeringFolder = effectiveOffering?.type === "service" ? "services" : "products";
+  const directRfqUrl = effectiveOffering
+    ? `${origin}/companies/${companySlug}/${offeringFolder}/${effectiveOffering.slug || canonicalSlug}-rfq`
+    : `${origin}/companies/${companySlug}/rfq`;
+
+  const handleCopyRfqUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(directRfqUrl);
+      setCopiedRfqUrl(true);
+      setTimeout(() => setCopiedRfqUrl(false), 2000);
+    } catch {
+      // Fallback for non-HTTPS contexts
+      const ta = document.createElement("textarea");
+      ta.value = directRfqUrl;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      setCopiedRfqUrl(true);
+      setTimeout(() => setCopiedRfqUrl(false), 2000);
+    }
+  };
 
   // Submit Initial Commercial Inquiry
   const handleSubmitInquiry = async (e: React.FormEvent) => {
@@ -219,7 +278,7 @@ export function CommercialInquiryModal({
     }
 
     const abuseCheck = checkFormAbuse({
-      formId: `inquiry_modal_${offering.id}`,
+      formId: `inquiry_modal_${effectiveOffering?.id || parentCompany.id}`,
       honeypotValue: honeypot,
     });
 
@@ -244,20 +303,20 @@ export function CommercialInquiryModal({
         requesterName: cleanName,
         requesterEmail: cleanEmail,
         requesterCompany: cleanOrg || "Independent Maritime Buyer",
-        productId: offering.type === "product" ? offering.id : undefined,
-        productSlug: offering.type === "product" ? canonicalSlug : undefined,
-        productName: offering.name,
-        serviceId: offering.type === "service" ? offering.id : undefined,
-        serviceSlug: offering.type === "service" ? canonicalSlug : undefined,
-        serviceName: offering.type === "service" ? offering.name : undefined,
+        productId: effectiveOffering?.type === "product" ? effectiveOffering.id : undefined,
+        productSlug: effectiveOffering?.type === "product" ? canonicalSlug : undefined,
+        productName: effectiveOffering ? effectiveOffering.name : undefined,
+        serviceId: effectiveOffering?.type === "service" ? effectiveOffering.id : undefined,
+        serviceSlug: effectiveOffering?.type === "service" ? canonicalSlug : undefined,
+        serviceName: effectiveOffering?.type === "service" ? effectiveOffering.name : undefined,
         sectorId: "marine",
         sectorCityId: primaryCity?.slug || (parentCompany as any).sectorCityIds?.[0] || "southampton",
-        subject: `Inquiry for ${offering.name}`,
+        subject: effectiveOffering ? `Inquiry for ${effectiveOffering.name}` : `Commercial Inquiry for ${companyDisplayName}`,
         message: cleanMsg,
-        source: offering.type === "product" ? "PRODUCT" : offering.type === "service" ? "SERVICE" : "COMPANY",
+        source: effectiveOffering?.type === "product" ? "PRODUCT" : effectiveOffering?.type === "service" ? "SERVICE" : "COMPANY",
         priority: "HIGH",
         inquiryKind: "INQUIRY",
-        offeringReference: offering.id,
+        offeringReference: effectiveOffering?.id,
         quantityOrScope: cleanQty || undefined,
         deliveryLocation: cleanLocation || undefined,
       });
@@ -296,7 +355,7 @@ export function CommercialInquiryModal({
     }
 
     const abuseCheck = checkFormAbuse({
-      formId: `offer_modal_${offering.id}`,
+      formId: `offer_modal_${effectiveOffering?.id || parentCompany.id}`,
       honeypotValue: honeypot,
     });
 
@@ -321,20 +380,22 @@ export function CommercialInquiryModal({
         requesterName: cleanName,
         requesterEmail: cleanEmail,
         requesterCompany: cleanOrg,
-        productId: offering.type === "product" ? offering.id : undefined,
-        productSlug: offering.type === "product" ? canonicalSlug : undefined,
-        productName: offering.name,
-        serviceId: offering.type === "service" ? offering.id : undefined,
-        serviceSlug: offering.type === "service" ? canonicalSlug : undefined,
-        serviceName: offering.type === "service" ? offering.name : undefined,
+        productId: effectiveOffering?.type === "product" ? effectiveOffering.id : undefined,
+        productSlug: effectiveOffering?.type === "product" ? canonicalSlug : undefined,
+        productName: effectiveOffering ? effectiveOffering.name : undefined,
+        serviceId: effectiveOffering?.type === "service" ? effectiveOffering.id : undefined,
+        serviceSlug: effectiveOffering?.type === "service" ? canonicalSlug : undefined,
+        serviceName: effectiveOffering?.type === "service" ? effectiveOffering.name : undefined,
         sectorId: "marine",
         sectorCityId: primaryCity?.slug || (parentCompany as any).sectorCityIds?.[0] || "southampton",
-        subject: `Official Commercial Offer Request: ${offering.name}`,
+        subject: effectiveOffering
+          ? `Official Commercial Offer Request: ${effectiveOffering.name}`
+          : `Official Commercial Offer Request (RFQ): ${companyDisplayName}`,
         message: cleanMsg,
-        source: offering.type === "product" ? "PRODUCT" : "SERVICE",
+        source: effectiveOffering?.type === "product" ? "PRODUCT" : effectiveOffering?.type === "service" ? "SERVICE" : "COMPANY",
         priority: "HIGH",
         inquiryKind: "OFFICIAL_OFFER",
-        offeringReference: offering.id,
+        offeringReference: effectiveOffering?.id,
         quantityOrScope: cleanQty || undefined,
         deliveryLocation: cleanPort || undefined,
       });
@@ -373,7 +434,7 @@ export function CommercialInquiryModal({
                 {activeStage === "OFFICIAL_OFFER" ? "Request a Quotation" : "Send an Inquiry"}
               </h2>
               <div className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug break-words">
-                {offering.name}
+                {targetDisplayName}
               </div>
               <div className="text-xs text-slate-500 font-medium space-y-0.5">
                 <div>
@@ -383,16 +444,38 @@ export function CommercialInquiryModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              id="btn-close-commercial-inquiry"
-              aria-label="Close commercial inquiry dialog"
-              onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
-              title="Close (Esc)"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                id="btn-copy-direct-rfq-url"
+                aria-label="Copy direct RFQ URL"
+                onClick={handleCopyRfqUrl}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-[#0f356c] text-[11px] font-bold transition cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                title={`Copy direct RFQ link: ${directRfqUrl}`}
+              >
+                {copiedRfqUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-emerald-700">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">RFQ URL</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                id="btn-close-commercial-inquiry"
+                aria-label="Close commercial inquiry dialog"
+                onClick={onClose}
+                className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
+                title="Close (Esc)"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           {/* Company Identity Card */}
@@ -442,6 +525,31 @@ export function CommercialInquiryModal({
 
         {/* MODAL BODY */}
         <div className="px-6 pb-6 pt-1 overflow-y-auto space-y-4 flex-1">
+          {/* Optional Offering Selector when opened at Company Level */}
+          {!submittedData && !offering && companyAvailableOfferings.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <label
+                htmlFor="select-company-rfq-offering"
+                className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
+                Target Product / Service (Optional)
+              </label>
+              <select
+                id="select-company-rfq-offering"
+                value={selectedOfferingId}
+                onChange={(e) => setSelectedOfferingId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#0f356c]/20 focus:border-[#0f356c]"
+              >
+                <option value="">General Company RFQ — {companyDisplayName}</option>
+                {companyAvailableOfferings.map((item) => (
+                  <option key={item.id || item.slug} value={String(item.id || item.slug)}>
+                    {item.name} ({item.type === "service" ? "Service" : "Product"})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* MODE SWITCH TOGGLE (Navy Active Pill) */}
           {!submittedData && (
             <div className="rounded-xl border border-slate-200 overflow-hidden grid grid-cols-2 bg-white">
@@ -505,8 +613,10 @@ export function CommercialInquiryModal({
                   <span className="font-semibold text-graphite">{companyDisplayName}</span>
                 </div>
                 <div className="flex justify-between border-b border-line/60 pb-1.5">
-                  <span className="text-mute">Offering:</span>
-                  <span className="font-semibold text-graphite truncate max-w-[200px]">{offering.name}</span>
+                  <span className="text-mute">{isCompanyLevel ? "Scope:" : "Offering:"}</span>
+                  <span className="font-semibold text-graphite truncate max-w-[200px]">
+                    {effectiveOffering ? effectiveOffering.name : `General RFQ (${companyDisplayName})`}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-mute">Response SLA:</span>
@@ -531,11 +641,11 @@ export function CommercialInquiryModal({
                 <button
                   type="button"
                   id="btn-return-offering-view"
-                  aria-label="Return to offering view"
+                  aria-label={isCompanyLevel ? "Return to company view" : "Return to offering view"}
                   onClick={onClose}
                   className="w-full sm:w-auto px-4 py-2.5 rounded-card-xs border border-line bg-white hover:bg-canvas text-graphite text-xs font-bold transition text-center uppercase tracking-wider cursor-pointer focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                 >
-                  Return to Offering
+                  {isCompanyLevel ? "Return to Company" : "Return to Offering"}
                 </button>
               </div>
             </div>
@@ -572,7 +682,7 @@ export function CommercialInquiryModal({
                     aria-label="Consult specialist about commercial scope"
                     onClick={() => {
                       onClose();
-                      onOpenAIAdvisor(`What is the availability, lead time, and typical commercial scope for ${offering.name}?`);
+                      onOpenAIAdvisor(`What is the availability, lead time, and typical commercial scope for ${targetDisplayName}?`);
                     }}
                     className="inline-flex items-center gap-1 text-xs font-bold text-[#0f356c] hover:underline cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-royal focus-visible:outline-hidden"
                   >

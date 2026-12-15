@@ -46,6 +46,7 @@ interface OfferingStandalonePageProps {
   slug: string;
   sectorCityHint?: string;
   companyHint?: string;
+  initialModal?: "rfq" | "offer" | "inquiry" | "connect";
   onNavigate?: (path: string) => void;
 }
 
@@ -54,6 +55,7 @@ export function OfferingStandalonePage({
   slug,
   sectorCityHint,
   companyHint,
+  initialModal,
   onNavigate,
 }: OfferingStandalonePageProps) {
   const effectiveCompanyHint =
@@ -73,13 +75,82 @@ export function OfferingStandalonePage({
   );
   const [isLoading, setIsLoading] = useState<boolean>(() => !resolved);
 
-  // Modals state
-  const [isRequestOfferOpen, setIsRequestOfferOpen] = useState(false);
-  const [isRFQOpen, setIsRFQOpen] = useState(false);
+  // Modals state (auto-open when entered via independent RFQ / Offer / Connect URL)
+  const [isRequestOfferOpen, setIsRequestOfferOpen] = useState(
+    initialModal === "rfq" || initialModal === "offer"
+  );
+  const [isRFQOpen, setIsRFQOpen] = useState(initialModal === "inquiry");
   const [isShareOpen, setIsShareOpen] = useState(false);
-  const [isConnectOpen, setIsConnectOpen] = useState(false);
+  const [isConnectOpen, setIsConnectOpen] = useState(initialModal === "connect");
   const [activeViewerDoc, setActiveViewerDoc] = useState<OfferingGroundingSource | null>(null);
   const [activeLightboxMedia, setActiveLightboxMedia] = useState<OfferingMediaItem | null>(null);
+
+  useEffect(() => {
+    if (initialModal === "rfq" || initialModal === "offer") {
+      setIsRequestOfferOpen(true);
+      setIsRFQOpen(false);
+    } else if (initialModal === "inquiry") {
+      setIsRFQOpen(true);
+      setIsRequestOfferOpen(false);
+    } else if (initialModal === "connect") {
+      setIsConnectOpen(true);
+    }
+  }, [initialModal, slug]);
+
+  const pushRfqUrlOnOpen = () => {
+    if (typeof window === "undefined") return;
+    const currentPath = window.location.pathname.replace(/\/$/, "");
+    if (!/-rfq$/i.test(currentPath) && !/\/(rfq|offer)(\/|$)/i.test(currentPath)) {
+      const folder = resolved?.offering?.type === "service" ? "services" : "products";
+      const targetSlug = resolved?.offering?.slug || slug;
+      const nextPath =
+        currentPath.toLowerCase().includes(targetSlug.toLowerCase())
+          ? `${currentPath}-rfq`
+          : `/${folder}/${targetSlug}-rfq`;
+      window.history.pushState({}, "", nextPath);
+    }
+  };
+
+  const handleOpenOfferModal = () => {
+    setIsRequestOfferOpen(true);
+    pushRfqUrlOnOpen();
+  };
+
+  const handleOpenRfqModal = () => {
+    setIsRFQOpen(true);
+    pushRfqUrlOnOpen();
+  };
+
+  const cleanRfqUrlOnClose = () => {
+    if (typeof window === "undefined") return;
+    const currentPath = window.location.pathname;
+    const currentSearch = new URLSearchParams(window.location.search);
+    const hasRfqParam =
+      currentSearch.has("rfq") ||
+      currentSearch.get("modal") === "rfq" ||
+      currentSearch.get("modal") === "offer" ||
+      currentSearch.get("action") === "rfq";
+
+    if (/-rfq\/?$/i.test(currentPath)) {
+      const basePath = currentPath.replace(/-rfq\/?$/i, "") || `/products/${slug}`;
+      window.history.replaceState({}, "", basePath);
+    } else if (/\/(rfq|offer)\/?$/i.test(currentPath)) {
+      const basePath = currentPath.replace(/\/(rfq|offer)\/?$/i, "") || `/products/${slug}`;
+      window.history.replaceState({}, "", basePath);
+    } else if (/\/rfq\/[^/]+\/?$/i.test(currentPath)) {
+      const targetBase = resolved?.offering?.type === "service"
+        ? `/services/${resolved.offering.slug || slug}`
+        : `/products/${resolved?.offering?.slug || slug}`;
+      window.history.replaceState({}, "", targetBase);
+    } else if (hasRfqParam) {
+      currentSearch.delete("rfq");
+      currentSearch.delete("modal");
+      currentSearch.delete("action");
+      currentSearch.delete("mode");
+      const qs = currentSearch.toString();
+      window.history.replaceState({}, "", qs ? `${currentPath}?${qs}` : currentPath);
+    }
+  };
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -126,10 +197,14 @@ export function OfferingStandalonePage({
 
     // If this is a passive (Inventory URL / Link-Only) offering, normalize the browser URL
     // to its globally unique Digital ID route (/{port}/yacht-id/{digitalId}) so slug collisions never occur
+    // (Skip while opened via an independent /rfq or /offer URL so the direct RFQ link stays intact)
     if (isPassiveOffering(offering) && typeof window !== "undefined") {
       const vesselInfo = resolveVesselDigitalIdInfo(offering, parentCompany);
       const currentPath = window.location.pathname;
       if (
+        !initialModal &&
+        !/-rfq\/?$/i.test(currentPath) &&
+        !/\/(rfq|offer)(\/|$)/i.test(currentPath) &&
         !currentPath.includes(vesselInfo.digitalId) &&
         !/\/(digital-id|yacht-id|vessel-id|id)\//i.test(currentPath)
       ) {
@@ -368,8 +443,8 @@ export function OfferingStandalonePage({
         parentCompany={parentCompany}
         canonicalUrl={canonicalUrl}
         onOpenShare={() => setIsShareOpen(true)}
-        onRequestOffer={() => setIsRequestOfferOpen(true)}
-        onOpenRFQ={() => setIsRFQOpen(true)}
+        onRequestOffer={handleOpenOfferModal}
+        onOpenRFQ={handleOpenRfqModal}
       />
 
       {/* Main Structural Body */}
@@ -384,8 +459,8 @@ export function OfferingStandalonePage({
         <OfferingAIAdvisorPanel
           offering={offering}
           parentCompany={parentCompany}
-          onRequestOffer={() => setIsRequestOfferOpen(true)}
-          onOpenRFQ={() => setIsRFQOpen(true)}
+          onRequestOffer={handleOpenOfferModal}
+          onOpenRFQ={handleOpenRfqModal}
           onConnectCompany={() => setIsConnectOpen(true)}
         />
 
@@ -405,8 +480,8 @@ export function OfferingStandalonePage({
         <OfferingCommercialBar
           offering={offering}
           parentCompany={parentCompany}
-          onRequestOffer={() => setIsRequestOfferOpen(true)}
-          onOpenRFQ={() => setIsRFQOpen(true)}
+          onRequestOffer={handleOpenOfferModal}
+          onOpenRFQ={handleOpenRfqModal}
           onConnectCompany={() => setIsConnectOpen(true)}
           onOpenShare={() => setIsShareOpen(true)}
         />
@@ -445,14 +520,20 @@ export function OfferingStandalonePage({
       {/* Modals */}
       <RequestOfferModal
         isOpen={isRequestOfferOpen}
-        onClose={() => setIsRequestOfferOpen(false)}
+        onClose={() => {
+          setIsRequestOfferOpen(false);
+          cleanRfqUrlOnClose();
+        }}
         offering={offering}
         parentCompany={parentCompany}
       />
 
       <CommercialRFQModal
         isOpen={isRFQOpen}
-        onClose={() => setIsRFQOpen(false)}
+        onClose={() => {
+          setIsRFQOpen(false);
+          cleanRfqUrlOnClose();
+        }}
         offering={offering}
         parentCompany={parentCompany}
       />

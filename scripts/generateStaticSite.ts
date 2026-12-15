@@ -306,6 +306,9 @@ const COMPANY_SUB_TABS = [
   "locations",
   "network",
   "connect",
+  "contacts",
+  "connects",
+  "rfq",
   "governance",
   "publications",
   "business-twin",
@@ -1172,6 +1175,7 @@ async function runStaticGeneration() {
           ${comp.enrolledOrganizationName ? `<li><strong>Affiliated Ecosystem Organization:</strong> <a href="${escapeHtml(comp.enrolledOrganizationUrl)}"><strong>${escapeHtml(comp.enrolledOrganizationName)}</strong></a> (${escapeHtml(comp.enrolledOrganizationLegalName)} — Code: <code>${escapeHtml(comp.enrolledOrganizationCode)}</code>).</li>` : `<li><strong>Sovereign Platform Organization:</strong> <a href="https://marineworld.city/"><strong>MarineWorld.City</strong></a> (${escapeHtml(comp.primarySectorCityId.toUpperCase())}.CITY).</li>`}
           <li><strong>OKF Seal ID:</strong> <code>${escapeHtml(p.sealId)}</code> (${escapeHtml(p.sealStatus)} • ${escapeHtml(p.okfVersion)}) ${p.sealHash ? `| <strong>SHA-256:</strong> <code>${escapeHtml(p.sealHash.slice(0, 24))}...</code>` : ""}.</li>
           <li><strong>Full OKF Datasheet Endpoints:</strong> <a href="https://marineworld.city/products/${escapeHtml(p.slug)}">HTML Page</a> | <a href="https://marineworld.city/api/okf/${escapeHtml(comp.slug)}/${escapeHtml(p.slug)}.md">OKF Markdown</a> | <a href="https://marineworld.city/api/okf/${escapeHtml(comp.slug)}/${escapeHtml(p.slug)}.json">OKF JSON</a>.</li>
+          <li><strong>Direct RFQ Modal URL:</strong> <a href="https://marineworld.city/companies/${escapeHtml(comp.slug)}/products/${escapeHtml(p.slug)}-rfq">Request Official Quotation (RFQ) for ${escapeHtml(p.name)}</a> (<code>https://marineworld.city/companies/${escapeHtml(comp.slug)}/products/${escapeHtml(p.slug)}-rfq</code>).</li>
         </ul>
         ${certsHtml}
         ${appsHtml}
@@ -1796,6 +1800,7 @@ async function runStaticGeneration() {
               <tr><th>Official Telephone (HQ)</th><td><a href="tel:${escapeHtml(comp.officialPhone)}">${escapeHtml(comp.officialPhone || "-")}</a></td></tr>
               <tr><th>Official Corporate Email</th><td><a href="mailto:${escapeHtml(comp.officialEmail)}">${escapeHtml(comp.officialEmail || "-")}</a></td></tr>
               <tr><th>Official Corporate Website</th><td><a href="${escapeHtml(comp.officialWebsite || canonicalUrl)}">${escapeHtml(comp.officialWebsite || canonicalUrl)}</a></td></tr>
+              <tr><th>Direct RFQ &amp; Connect Endpoints</th><td><a href="https://marineworld.city/companies/${escapeHtml(comp.slug)}/contacts">Company Contacts &amp; Direct Reach</a> (<code>https://marineworld.city/companies/${escapeHtml(comp.slug)}/contacts</code>) | <a href="https://marineworld.city/companies/${escapeHtml(comp.slug)}/rfq">Request Official Quotation (RFQ)</a> (<code>https://marineworld.city/companies/${escapeHtml(comp.slug)}/rfq</code>)</td></tr>
               <tr><th>Headquarters Location</th><td>${escapeHtml(comp.address)}${comp.city ? `, ${escapeHtml(comp.city)}` : ""} (${escapeHtml(comp.country)})</td></tr>
               <tr><th>Verified Products &amp; Models (${comp.offerings.length})</th><td>${comp.offerings.length > 0 ? comp.offerings.map((p) => `<strong>${escapeHtml(p.name)}</strong> (${escapeHtml(p.category)} — ${escapeHtml(p.price)} ${escapeHtml(p.currency)})`).join(" • ") : "Custom Maritime Engineering & Equipment"}</td></tr>
               <tr><th>Verified Maritime Services</th><td>${escapeHtml(servicesInfo.summaryLine)}</td></tr>
@@ -2000,6 +2005,8 @@ async function runStaticGeneration() {
 - **Official Phone**: ${comp.officialPhone}
 - **Official Email**: ${comp.officialEmail}
 - **Official Website**: ${comp.officialWebsite}
+- **Direct Connect / Contacts Drawer URL**: https://marineworld.city/companies/${comp.slug}/contacts
+- **Direct RFQ URL (Live RFQ Modal)**: https://marineworld.city/companies/${comp.slug}/rfq
 - **Capabilities**: ${comp.capabilities.join(", ")}
 - **Specialized Domains**: ${comp.specializedDomains.join(", ")}
 - **Markets & Regions Served**: ${comp.operatingRegions.join(", ")} | ${comp.countriesServed.join(", ")}
@@ -2013,6 +2020,7 @@ ${comp.offerings
   .map(
     (p) => `### ${p.name} (${p.entityType} - ${p.category})
 - **URL**: https://marineworld.city/products/${p.slug}
+- **Direct RFQ URL (Live RFQ Modal)**: https://marineworld.city/companies/${comp.slug}/products/${p.slug}-rfq
 - **Price / Terms**: ${p.price} (${p.currency} - ${p.pricingModel})
 - **Warranty**: ${p.warranty} | **Incoterms**: ${p.incoterms} | **Lead Time**: ${p.leadTime} | **MOQ**: ${p.minOrderQty}
 - **OKF Seal**: ${p.sealId} (${p.sealStatus}) | SHA-256: ${p.sealHash}
@@ -2042,6 +2050,14 @@ ${buildAiBusinessInterfaceMarkdown()}
       fs.writeFileSync(path.join(distDir, "companies", `${target}.md`), rawMarkdown, "utf8");
       const publicCompJson = sanitizePublicOkfRecord({
         ...comp,
+        contactsUrl: `https://marineworld.city/companies/${comp.slug}/contacts`,
+        connectUrl: `https://marineworld.city/companies/${comp.slug}/contacts`,
+        rfqUrl: `https://marineworld.city/companies/${comp.slug}/rfq`,
+        offerings: comp.offerings.map((o) => ({
+          ...o,
+          canonicalUrl: `https://marineworld.city/products/${o.slug}`,
+          rfqUrl: `https://marineworld.city/companies/${comp.slug}/products/${o.slug}-rfq`,
+        })),
         aiBusinessInterface: buildAiBusinessInterfaceJson(),
       });
       fs.writeFileSync(path.join(distDir, "companies", `${target}.json`), JSON.stringify(publicCompJson, null, 2), "utf8");
@@ -2144,7 +2160,10 @@ ${buildAiBusinessInterfaceMarkdown()}
               <strong>Headquarters:</strong> ${escapeHtml(comp.address)}, ${escapeHtml(comp.country)}<br/>
               <strong>Telephone:</strong> <a href="tel:${escapeHtml(comp.officialPhone)}">${escapeHtml(comp.officialPhone)}</a> |
               <strong>Email:</strong> <a href="mailto:${escapeHtml(comp.officialEmail)}">${escapeHtml(comp.officialEmail)}</a> |
-              <strong>Website:</strong> <a href="${escapeHtml(comp.officialWebsite || canonicalUrl)}">${escapeHtml(comp.officialWebsite || canonicalUrl)}</a>
+              <strong>Website:</strong> <a href="${escapeHtml(comp.officialWebsite || canonicalUrl)}">${escapeHtml(comp.officialWebsite || canonicalUrl)}</a><br/>
+              <strong>Direct Product RFQ Modal:</strong> <a href="https://marineworld.city/companies/${escapeHtml(comp.slug)}/products/${escapeHtml(pSlug)}-rfq">Request Official Quotation (RFQ) for ${escapeHtml(prod.name)}</a> |
+              <strong>Company Contacts (Direct Reach):</strong> <a href="https://marineworld.city/companies/${escapeHtml(comp.slug)}/contacts">Connect with ${escapeHtml(comp.displayName)}</a> |
+              <strong>Company RFQ Modal:</strong> <a href="https://marineworld.city/companies/${escapeHtml(comp.slug)}/rfq">General RFQ to ${escapeHtml(comp.displayName)}</a>
             </p>
           </section>
         </main>
@@ -2189,6 +2208,9 @@ ${buildAiBusinessInterfaceMarkdown()}
 - **Affiliated Ecosystem Organization**: ${comp.enrolledOrganizationName ? `${comp.enrolledOrganizationName} (${comp.enrolledOrganizationLegalName} | Code: ${comp.enrolledOrganizationCode} | URL: ${comp.enrolledOrganizationUrl})` : `MarineWorld.City (${comp.primarySectorCityId.toUpperCase()}.CITY)`}
 - **Company Profile**: ${canonicalUrl}
 - **Product URL**: ${prodUrl}
+- **Direct RFQ URL (Live RFQ Modal)**: https://marineworld.city/companies/${comp.slug}/products/${pSlug}-rfq
+- **Company Contacts (Direct Reach) URL**: https://marineworld.city/companies/${comp.slug}/contacts
+- **Company RFQ URL**: https://marineworld.city/companies/${comp.slug}/rfq
 - **OKF Seal ID**: ${prod.sealId} (${prod.sealStatus})
 - **OKF SHA-256 Hash**: ${prod.sealHash}
 - **Category**: ${prod.category}
@@ -2213,6 +2235,10 @@ ${buildAiBusinessInterfaceMarkdown()}
       fs.writeFileSync(path.join(okfDir, `${pSlug}.md`), okfMd, "utf8");
       const publicProdJson = sanitizePublicOkfRecord({
         ...prod,
+        canonicalUrl: prodUrl,
+        rfqUrl: `https://marineworld.city/companies/${comp.slug}/products/${pSlug}-rfq`,
+        companyContactsUrl: `https://marineworld.city/companies/${comp.slug}/contacts`,
+        companyRfqUrl: `https://marineworld.city/companies/${comp.slug}/rfq`,
         aiBusinessInterface: buildAiBusinessInterfaceJson(),
       });
       fs.writeFileSync(path.join(okfDir, `${pSlug}.json`), JSON.stringify(publicProdJson, null, 2), "utf8");

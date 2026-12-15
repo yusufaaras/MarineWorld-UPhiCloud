@@ -827,9 +827,9 @@ export function CompanyConnectPortalModal({
       <ShareProtocolModal
         isOpen={isShareCompanyOpen}
         onClose={() => setIsShareCompanyOpen(false)}
-        title={`Share ${displayName}`}
-        url={companyUrl}
-        description="Anyone with this link can view this company page."
+        title={`Share ${displayName} Direct Reach & Contacts`}
+        url={`${typeof window !== "undefined" ? window.location.origin : "https://marineworld.city"}/companies/${company.slug || company.id}/contacts`}
+        description="Anyone with this link opens the company's Direct Reach & Contacts drawer directly."
         geminiPrompt={richGeminiPrompt}
       />
     </>

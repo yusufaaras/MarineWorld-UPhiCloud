@@ -123,6 +123,40 @@ export default function App() {
     // Canonical clean route path without trailing slashes and query strings
     const cleanRoutePath = path.split("?")[0].replace(/\/$/, "");
     const trimmedRoutePath = cleanRoutePath;
+    const urlSearchParams = new URLSearchParams(window.location.search);
+    const queryModeParam = (urlSearchParams.get("mode") || "").toLowerCase();
+    const resolvedRfqMode: "INQUIRY" | "OFFICIAL_OFFER" =
+      queryModeParam === "inquiry" ? "INQUIRY" : "OFFICIAL_OFFER";
+    const queryModalParam = (
+      urlSearchParams.get("modal") ||
+      urlSearchParams.get("action") ||
+      ""
+    ).toLowerCase();
+    const hasQueryRfqIntent =
+      urlSearchParams.has("rfq") ||
+      queryModalParam === "rfq" ||
+      queryModalParam === "offer" ||
+      queryModalParam === "official-offer" ||
+      queryModalParam === "inquiry";
+    const hasQueryContactsIntent =
+      urlSearchParams.has("contacts") ||
+      urlSearchParams.has("connects") ||
+      queryModalParam === "contacts" ||
+      queryModalParam === "connects" ||
+      queryModalParam === "connect";
+    const resolvedQueryOfferingModal: "rfq" | "offer" | "inquiry" | "connect" | undefined =
+      urlSearchParams.has("rfq") ||
+      queryModalParam === "rfq" ||
+      queryModalParam === "offer" ||
+      queryModalParam === "official-offer"
+        ? queryModeParam === "inquiry"
+          ? "inquiry"
+          : "rfq"
+        : queryModalParam === "inquiry"
+        ? "inquiry"
+        : queryModalParam === "connect"
+        ? "connect"
+        : undefined;
 
     // Never render client-side SPA fallback for native /api endpoints
     if (path.startsWith("/api/")) {
@@ -270,15 +304,29 @@ export default function App() {
       }
     }
 
-    // CANONICAL STANDALONE PRODUCT & SERVICE ROUTES ({slug}.{sector}.marineworld.city / /products/:slug / /services/:slug):
+    // CANONICAL STANDALONE PRODUCT & SERVICE ROUTES ({slug}.{sector}.marineworld.city / /products/:slug / /products/:slug-rfq / /products/:slug/rfq):
     if (path.startsWith("/products/") || path.startsWith("/services/") || path.startsWith("/offerings/")) {
       const parts = path.split("/").filter(Boolean);
-      const offeringSlug = parts[1];
+      const rawOfferingSlug = parts[1];
+      const hasRfqSuffix = Boolean(rawOfferingSlug && /-rfq$/i.test(rawOfferingSlug));
+      const offeringSlug = hasRfqSuffix ? rawOfferingSlug.replace(/-rfq$/i, "") : rawOfferingSlug;
+      const subAction = (parts[2] || "").toLowerCase();
+      const initialModal: "rfq" | "offer" | "inquiry" | "connect" | undefined =
+        hasRfqSuffix || subAction === "rfq" || subAction === "offer"
+          ? queryModeParam === "inquiry"
+            ? "inquiry"
+            : "rfq"
+          : subAction === "inquiry"
+          ? "inquiry"
+          : subAction === "connect"
+          ? "connect"
+          : resolvedQueryOfferingModal;
       if (offeringSlug) {
         return (
           <OfferingStandalonePage
             config={config}
             slug={offeringSlug}
+            initialModal={initialModal}
             onNavigate={(newPath) => {
               window.history.pushState({}, "", newPath);
               setPath(newPath);
@@ -297,11 +345,18 @@ export default function App() {
         const parts = path.split("/").filter(Boolean);
         companyHint = parts[1];
       }
+      const isRfqPath = /\/(rfq|offer)\/?$/i.test(cleanRoutePath);
+      const queryInitialModal = isRfqPath
+        ? queryModeParam === "inquiry"
+          ? "inquiry"
+          : "rfq"
+        : resolvedQueryOfferingModal;
       return (
         <OfferingStandalonePage
           config={config}
           slug={queryOfferingSlug}
           companyHint={companyHint}
+          initialModal={queryInitialModal}
           onNavigate={(newPath) => {
             window.history.pushState({}, "", newPath);
             setPath(newPath);
@@ -818,16 +873,63 @@ export default function App() {
       return <FlagshipPropertyPage config={config} cityId={cityId} regionSlug={regionSlug} />;
     }
 
-    // 4. /companies/:companySlug / :moduleSlug / :productSlug | :serviceSlug (or /company/:slug) -> Company Operating Environment or Public Organization Profile
+    // 4. /companies/:companySlug / :moduleSlug / :productSlug | :serviceSlug (or /company/:slug) -> Company Operating Environment, Independent RFQ / Contacts Routes, or Public Organization Profile
     if ((path.startsWith("/companies/") || path.startsWith("/company/")) && !path.startsWith("/company/studio") && !path.startsWith("/company/onboarding") && !path.startsWith("/company/billing") && !path.startsWith("/company/invoices")) {
       const parts = path.split("/").filter(Boolean);
-      const companySlug = (parts[1] || "crest-group-materials").replace(/[.,;:]+$/, "");
+      const rawCompanySlug = (parts[1] || "crest-group-materials").replace(/[.,;:]+$/, "");
+      const hasCompanyRfqSuffix = /-rfq$/i.test(rawCompanySlug);
+      const companySlug = hasCompanyRfqSuffix ? rawCompanySlug.replace(/-rfq$/i, "") : rawCompanySlug;
       const explicitModuleSlug = parts[2];
+      const lowerModule = (explicitModuleSlug || "").toLowerCase();
       const searchParams = new URLSearchParams(window.location.search);
       const queryProduct = searchParams.get("product") || searchParams.get("offering") || undefined;
       const queryService = searchParams.get("service") || searchParams.get("offering") || undefined;
-      const productSlug = parts[2] === "products" ? (parts[3] || queryProduct) : queryProduct;
-      const serviceSlug = parts[2] === "services" ? (parts[3] || queryService) : queryService;
+      const productSlug = lowerModule === "products" ? (parts[3] || queryProduct) : queryProduct;
+      const serviceSlug = lowerModule === "services" ? (parts[3] || queryService) : queryService;
+
+      // INDEPENDENT COMPANY + OFFERING RFQ URLS:
+      // - /companies/:companySlug/rfq/:offeringSlug
+      // - /companies/:companySlug/products/:offeringSlug-rfq (and /services/, /offerings/)
+      // - /companies/:companySlug/products/:offeringSlug/rfq (and /services/, /offerings/)
+      if (
+        (lowerModule === "rfq" || lowerModule === "offer") &&
+        parts[3]
+      ) {
+        const rfqOfferingSlug = decodeURIComponent(parts[3]).replace(/[.,;:]+$/, "").replace(/-rfq$/i, "");
+        return (
+          <OfferingStandalonePage
+            config={config}
+            slug={rfqOfferingSlug}
+            companyHint={companySlug}
+            initialModal={queryModeParam === "inquiry" ? "inquiry" : "rfq"}
+            onNavigate={(newPath) => {
+              window.history.pushState({}, "", newPath);
+              setPath(newPath);
+            }}
+          />
+        );
+      }
+
+      if (
+        (lowerModule === "products" || lowerModule === "services" || lowerModule === "offerings") &&
+        parts[3] &&
+        (/-rfq$/i.test(parts[3]) || ["rfq", "offer", "inquiry"].includes((parts[4] || "").toLowerCase()))
+      ) {
+        const rfqOfferingSlug = decodeURIComponent(parts[3]).replace(/[.,;:]+$/, "").replace(/-rfq$/i, "");
+        const actionSeg = (parts[4] || "").toLowerCase();
+        return (
+          <OfferingStandalonePage
+            config={config}
+            slug={rfqOfferingSlug}
+            companyHint={companySlug}
+            initialModal={actionSeg === "inquiry" || queryModeParam === "inquiry" ? "inquiry" : "rfq"}
+            onNavigate={(newPath) => {
+              window.history.pushState({}, "", newPath);
+              setPath(newPath);
+            }}
+          />
+        );
+      }
 
       const institutionalOrg = getEcosystemOrganizationById(companySlug);
       const isInstitutional =
@@ -858,16 +960,31 @@ export default function App() {
         );
       }
 
-      const existingCompany = getCompanyRecordSync(companySlug);
+      const isCompanyRfqRoute =
+        hasCompanyRfqSuffix ||
+        lowerModule === "rfq" ||
+        lowerModule === "offer" ||
+        hasQueryRfqIntent;
+      const isCompanyContactsRoute =
+        lowerModule === "contacts" ||
+        lowerModule === "connects" ||
+        hasQueryContactsIntent;
 
       return (
         <CompanyPage
           key={companySlug}
           config={config}
           companySlug={companySlug}
-          initialModule={explicitModuleSlug}
+          initialModule={
+            lowerModule === "rfq" || lowerModule === "offer" || lowerModule === "contacts" || lowerModule === "connects"
+              ? "overview"
+              : explicitModuleSlug
+          }
           initialProductSlug={productSlug}
           initialServiceSlug={serviceSlug}
+          initialOpenRfq={isCompanyRfqRoute}
+          initialRfqMode={queryModalParam === "inquiry" ? "INQUIRY" : resolvedRfqMode}
+          initialOpenContacts={isCompanyContactsRoute}
         />
       );
     }
@@ -912,6 +1029,71 @@ export default function App() {
           entityType={state?.requestedSlug ? "company" : "page"}
         />
       );
+    }
+
+    // 6.5. /:companySlug/rfq, /:companySlug/rfq/:offeringSlug, /:companySlug/contacts, /:companySlug/connects -> Short Direct Business Twin Action Routes
+    const shortRfqParts = cleanNormalizedPath.split("/").filter(Boolean);
+    if (
+      (shortRfqParts.length === 2 || shortRfqParts.length === 3) &&
+      ["rfq", "offer", "contacts", "connects"].includes(shortRfqParts[1].toLowerCase())
+    ) {
+      const candidateSlug = shortRfqParts[0].toLowerCase().replace(/[.,;:]+$/, "");
+      const shortAction = shortRfqParts[1].toLowerCase();
+      const SHORT_RFQ_EXCLUDED_ROOTS = new Set([
+        "companies",
+        "company",
+        "products",
+        "services",
+        "offerings",
+        "cities",
+        "sectors",
+        "industries",
+        "studio",
+        "admin",
+        "api",
+        "workspace",
+        "ecosystem",
+        "billing",
+        "commercial",
+      ]);
+      if (!SHORT_RFQ_EXCLUDED_ROOTS.has(candidateSlug)) {
+        if (shortAction === "contacts" || shortAction === "connects") {
+          return (
+            <CompanyPage
+              key={candidateSlug}
+              config={config}
+              companySlug={candidateSlug}
+              initialModule="overview"
+              initialOpenContacts={true}
+            />
+          );
+        }
+        if (shortRfqParts.length === 3 && shortRfqParts[2]) {
+          const rfqOfferingSlug = decodeURIComponent(shortRfqParts[2]).replace(/[.,;:]+$/, "").replace(/-rfq$/i, "");
+          return (
+            <OfferingStandalonePage
+              config={config}
+              slug={rfqOfferingSlug}
+              companyHint={candidateSlug}
+              initialModal={queryModeParam === "inquiry" ? "inquiry" : "rfq"}
+              onNavigate={(newPath) => {
+                window.history.pushState({}, "", newPath);
+                setPath(newPath);
+              }}
+            />
+          );
+        }
+        return (
+          <CompanyPage
+            key={candidateSlug}
+            config={config}
+            companySlug={candidateSlug}
+            initialModule="overview"
+            initialOpenRfq={true}
+            initialRfqMode={queryModalParam === "inquiry" ? "INQUIRY" : resolvedRfqMode}
+          />
+        );
+      }
     }
 
     // 7. /:companySlug -> Business Twin direct URL (e.g. /azimut-yacht)
@@ -978,11 +1160,16 @@ export default function App() {
           return <SectorCityEntrancePage config={config} citySlug={matchedSectorCitySlug} />;
         }
 
+        const hasRootRfqSuffix = /-rfq$/i.test(candidateSlug);
+        const cleanCandidateSlug = hasRootRfqSuffix ? candidateSlug.replace(/-rfq$/i, "") : candidateSlug;
         return (
           <CompanyPage
-            key={candidateSlug}
+            key={cleanCandidateSlug}
             config={config}
-            companySlug={candidateSlug}
+            companySlug={cleanCandidateSlug}
+            initialOpenRfq={hasRootRfqSuffix || hasQueryRfqIntent}
+            initialRfqMode={queryModalParam === "inquiry" ? "INQUIRY" : resolvedRfqMode}
+            initialOpenContacts={hasQueryContactsIntent}
           />
         );
       }

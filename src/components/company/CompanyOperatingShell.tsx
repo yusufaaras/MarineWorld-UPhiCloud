@@ -5,6 +5,7 @@ import { CompanySovereignHeader } from "./CompanySovereignHeader";
 import { CompanySolutionsModule } from "./CompanySolutionsModule";
 import { CompanyDashboardView } from "./CompanyDashboardView";
 import { CompanyConnectPortalModal } from "./CompanyConnectPortalModal";
+import { CommercialInquiryModal } from "./CommercialInquiryModal";
 import { ShareProtocolModal } from "./ShareProtocolModal";
 import { CompanyBusinessTwinAIModal } from "./CompanyBusinessTwinAIModal";
 import {
@@ -34,6 +35,9 @@ export function CompanyOperatingShell({
   activeModule = "company",
   selectedProductSlug,
   selectedServiceSlug,
+  initialOpenRfq = false,
+  initialRfqMode = "OFFICIAL_OFFER",
+  initialOpenContacts = false,
   onSelectModule,
   onSelectProduct,
   onSelectService,
@@ -45,13 +49,87 @@ export function CompanyOperatingShell({
   activeModule?: string;
   selectedProductSlug?: string;
   selectedServiceSlug?: string;
+  initialOpenRfq?: boolean;
+  initialRfqMode?: "INQUIRY" | "OFFICIAL_OFFER";
+  initialOpenContacts?: boolean;
   onSelectModule: (moduleSlug: string) => void;
   onSelectProduct?: (productSlug: string | undefined) => void;
   onSelectService?: (serviceSlug: string | undefined) => void;
 }) {
-  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(initialOpenContacts);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isTwinModalOpen, setIsTwinModalOpen] = useState(false);
+  const [isCompanyRfqModalOpen, setIsCompanyRfqModalOpen] = useState(initialOpenRfq);
+
+  useEffect(() => {
+    if (initialOpenRfq) {
+      setIsCompanyRfqModalOpen(true);
+    }
+  }, [initialOpenRfq, company.id]);
+
+  useEffect(() => {
+    if (initialOpenContacts) {
+      setIsConnectModalOpen(true);
+    }
+  }, [initialOpenContacts, company.id]);
+
+  const handleOpenConnectModal = () => {
+    setIsConnectModalOpen(true);
+    if (typeof window !== "undefined") {
+      const targetSlug = company.slug ?? company.id;
+      const contactsPath = `/companies/${targetSlug}/contacts`;
+      if (!/\/(contacts|connects)\/?$/i.test(window.location.pathname)) {
+        window.history.pushState({}, "", contactsPath);
+      }
+    }
+  };
+
+  const handleCloseConnectModal = () => {
+    setIsConnectModalOpen(false);
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname;
+      const currentSearch = new URLSearchParams(window.location.search);
+      const hasContactsParam =
+        currentSearch.has("contacts") ||
+        currentSearch.get("modal") === "contacts" ||
+        currentSearch.get("modal") === "connect";
+      if (/\/(contacts|connects)\/?$/i.test(currentPath)) {
+        const basePath =
+          currentPath.replace(/\/(contacts|connects)\/?$/i, "") ||
+          `/companies/${company.slug ?? company.id}`;
+        window.history.replaceState({}, "", basePath);
+      } else if (hasContactsParam) {
+        currentSearch.delete("contacts");
+        currentSearch.delete("modal");
+        const qs = currentSearch.toString();
+        window.history.replaceState({}, "", qs ? `${currentPath}?${qs}` : currentPath);
+      }
+    }
+  };
+
+  const handleCloseCompanyRfqModal = () => {
+    setIsCompanyRfqModalOpen(false);
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname;
+      const currentSearch = new URLSearchParams(window.location.search);
+      const hasRfqParam =
+        currentSearch.has("rfq") ||
+        currentSearch.get("modal") === "rfq" ||
+        currentSearch.get("modal") === "offer" ||
+        currentSearch.get("action") === "rfq";
+      if (/\/(rfq|offer)\/?$/i.test(currentPath)) {
+        const basePath = currentPath.replace(/\/(rfq|offer)\/?$/i, "") || `/companies/${company.slug ?? company.id}`;
+        window.history.replaceState({}, "", basePath);
+      } else if (hasRfqParam) {
+        currentSearch.delete("rfq");
+        currentSearch.delete("modal");
+        currentSearch.delete("action");
+        currentSearch.delete("mode");
+        const qs = currentSearch.toString();
+        window.history.replaceState({}, "", qs ? `${currentPath}?${qs}` : currentPath);
+      }
+    }
+  };
 
   // Automatically scroll to the top of the workspace whenever activeModule changes
   useEffect(() => {
@@ -106,7 +184,7 @@ export function CompanyOperatingShell({
             parentDomain={parentDomain}
             config={config}
             onSelectModule={onSelectModule}
-            onOpenConnectModal={() => setIsConnectModalOpen(true)}
+            onOpenConnectModal={handleOpenConnectModal}
             onOpenTwinModal={() => setIsTwinModalOpen(true)}
             onOpenShareModal={() => setIsShareModalOpen(true)}
           />
@@ -169,7 +247,7 @@ export function CompanyOperatingShell({
             parentDomain={parentDomain}
             config={config}
             onSelectModule={onSelectModule}
-            onOpenConnectModal={() => setIsConnectModalOpen(true)}
+            onOpenConnectModal={handleOpenConnectModal}
             onOpenTwinModal={() => setIsTwinModalOpen(true)}
             onOpenShareModal={() => setIsShareModalOpen(true)}
           />
@@ -190,7 +268,7 @@ export function CompanyOperatingShell({
         selectedServiceName={selectedService?.name}
         onSelectModule={onSelectModule}
         offeringsCount={totalOfferings}
-        onOpenConnectModal={() => setIsConnectModalOpen(true)}
+        onOpenConnectModal={handleOpenConnectModal}
         onOpenTwinModal={() => setIsTwinModalOpen(true)}
         onOpenShareModal={() => setIsShareModalOpen(true)}
       />
@@ -207,10 +285,25 @@ export function CompanyOperatingShell({
       {/* Real Company Connect Portal Modal / Slide-over Drawer */}
       <CompanyConnectPortalModal
         isOpen={isConnectModalOpen}
-        onClose={() => setIsConnectModalOpen(false)}
+        onClose={handleCloseConnectModal}
         company={company}
         primaryCity={primaryCity}
         parentDomain={parentDomain}
+      />
+
+      {/* Independent Company-Level Commercial RFQ / Official Offer Modal */}
+      <CommercialInquiryModal
+        isOpen={isCompanyRfqModalOpen}
+        onClose={handleCloseCompanyRfqModal}
+        offering={(selectedProduct || selectedService) as any}
+        parentCompany={company}
+        primaryCity={primaryCity}
+        parentDomain={parentDomain}
+        initialMode={initialRfqMode}
+        onOpenAIAdvisor={() => {
+          handleCloseCompanyRfqModal();
+          setIsTwinModalOpen(true);
+        }}
       />
 
       {/* Share Modal */}
@@ -227,7 +320,7 @@ export function CompanyOperatingShell({
         isOpen={isTwinModalOpen}
         onClose={() => setIsTwinModalOpen(false)}
         company={company}
-        onOpenConnectModal={() => setIsConnectModalOpen(true)}
+        onOpenConnectModal={handleOpenConnectModal}
         onSelectModule={onSelectModule}
       />
     </div>
